@@ -48,6 +48,7 @@ The 2.0.0.220 binaries are identical in archive.org's installer and in the Museu
 | Smith, Farnham & Drucker, "The Social Life of Small Graphical Chat Spaces", CHI 2000 | `microsoft.com/en-us/research/wp-content/uploads/1999/09/The-Social-Life-of-Small-Graphical-Chat-Spaces.pdf` |
 | IRCX draft (Microsoft's IRC extensions) | `irchelp.org/protocol/ircx.html` |
 | `.wdb` world format notes and renders | flatplaces.net ("Not Quite 3D"), Phil Richards |
+| Microsoft's own `.wdb` reader, `vwgcache/readwdb.cpp`, in the Virtual Worlds 1.5 source (Microsoft Research Source License; a reference only, its code is not used) | `source.exe` from vworlds.org, Wayback Machine capture of 17 April 2001, SHA-256 `5c8f617b93056643fa2b9148520f23c13fa4c371a05ffcb675b170b63f8dd521` |
 
 ## Related tools
 

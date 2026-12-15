@@ -66,6 +66,8 @@ tools/extract_originals.sh   extracts and checks the V-Chat binaries from your i
 
 V-Worlds, the Virtual Worlds Group's later platform, does not need a decompilation. Microsoft released its 1.5 source in February 2000 under the Microsoft Research Source License. cmoski's [VWorlds Revival](https://github.com/cmoski/vworlds-revival-pub) builds that source on Visual Studio 2022. That license requires changes to the V-Worlds code to stay under its own non-commercial terms. None of that code is part of OpenVChat.
 
+One part of the V-Worlds source does concern V-Chat: `vwgcache/readwdb.cpp` reads V-Chat's `.wdb` world files (same `WDBV` stamp, version 4). OpenVChat uses it only as a reference for the format; see [docs/binary-notes.md](docs/binary-notes.md).
+
 ## Credits
 
 OpenVChat is developed by Andrei Kiralv with AI collaborators, credited by name in [NOTICE](NOTICE).

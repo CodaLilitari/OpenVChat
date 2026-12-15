@@ -86,6 +86,12 @@ These details come from the decompiled code. Exact offsets will be confirmed whe
 - **Errors:** `0x80070057` (`E_INVALIDARG`) and four of its own, `0x83E90001` to `0x83E90004` (buffer too small, file not opened, bad header, bad key block).
 - **Inferred use:** `vcgfx20.dll` decodes with it while loading images, and `vchat20.exe` encodes with it and checks names. So it most likely ties custom avatars to their creator's name; `UploadSignature=%d` in `vchat20.exe` fits that. This still needs confirming with a real custom avatar.
 
+## The `.wdb` world format: Microsoft's own reader exists
+
+All 30 `world.wdb` files in the Museum installer start with the stamp `WDBV` and the version `4`. The V-Worlds 1.5 source, which Microsoft published in 2000, has a reader for exactly that stamp and version: `vwgcache/readwdb.cpp` (645 lines). It defines `dwArchiveStamp` as `'W','D','B','V'` and `dwArchiveVersion` as `0x00000004`. It reads the file with MFC's `CArchive` into Direct3D Retained Mode frames. Its structures cover materials and textures (`CMatList`, `MatEntry`), per-face material and wrap flags (`FaceInfo`), lights (`LightInfo`), frames and meshes (`ReadFrame`, `ReadMesh`). V-Worlds' geometry cache loads any file ending in `.wdb` through it (`vwgcache/vwgcacho.cpp`).
+
+So the parts of the format that flatplaces.net could not decode, such as the light records, are described in Microsoft's source. That source is under the Microsoft Research Source License, whose terms OpenVChat's Apache-2.0 license cannot take on. OpenVChat may use it as a reference to write a format description in its own words, but must not copy its code.
+
 ## Open questions
 
 1. Where DirectDraw, Direct3D and `d3drm.dll` come in: `vcgfx20.dll` imports none of them, so it probably loads them at run time.
