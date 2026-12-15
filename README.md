@@ -1,0 +1,77 @@
+# OpenVChat
+
+A reverse-engineering and reimplementation project for **Microsoft V-Chat 2.0** (Virtual Worlds Group, Microsoft Research, 1995–2001), in the spirit of [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2) and [OpenOutwars](https://github.com/CodaLilitari/OpenOutwars).
+
+## Project status
+
+**Phase 1 (survey) started on 15 December 2026. No code has been replaced yet.**
+
+- **Target build:** V-Chat **2.0.0.220** (24 March 1998). The MS V-Chat Museum installer and archive.org item `2.0.0.220-vchat-2-l` both ship it.
+- **Reference builds:** 2.0.0.217 (3 February 1998), 2.0.0.172 beta (11 December 1997) and 1.1.0243 (6 March 1997). They are used to tell code from data and to follow functions across versions.
+- **Compiler:** Visual C++ 5.0 (linker 5.10), with MFC 4.2 (`MFC42.DLL`) and `MSVCRT.DLL`.
+- **Analysis:** Ghidra 12.2 has analyzed the four V-Chat-specific modules: 2,840 functions, not counting import thunks and exception-unwind stubs. Their symbol maps are in [`symbols/`](symbols/).
+
+Nobody else has published a V-Chat decompilation, reimplementation or symbol map as of 15 December 2026. GitHub and the web were searched; see [docs/sources.md](docs/sources.md).
+
+## Module map (2.0.0.220)
+
+| Module | What it is | Size | Plan |
+| --- | --- | --- | --- |
+| `vchat20.exe` | The MFC client: windows, chat log, world and avatar downloads over WinINet, sound (waveOut and ACM), and the IRC session logic | 2,128 functions, 296 KB of code | Hook and replace functions in batches |
+| `chatwrap.dll` | "IRC Chat Wrapper DLL": C++ classes `CChatSocket`, `CChatChannel` and `CChatMember`. Its 231 exports carry full C++ names and parameter types | 297 functions, 45 KB | Full drop-in replacement |
+| `vcgfx20.dll` | "V-Chat Graphics Library": an ATL COM server with a type library (`IVCGfx`, `IVCScene`, `IVCAvatar`, `IVCRender`) | 395 functions, 73 KB | Drop-in COM server; a modern renderer later |
+| `vchathlp.dll` | A small codec: it XORs data with an LCG keystream keyed by a 5-byte key and a name of up to 64 characters. Most likely it wraps custom avatars with their creator's name (still to confirm). 6 exports, by ordinal only | 20 functions, 3.9 KB | Exact drop-in; it will also host the hook engine |
+| `vchcomp.dll` | zlib **1.0.4**, 27 exports | — | Build zlib with the same exports |
+| `vchpng.dll` | libpng **0.95**, 94 exports | — | Build libpng with the same exports |
+
+More detail is in [docs/binary-notes.md](docs/binary-notes.md).
+
+## Approach
+
+The idea is the same as OpenOutwars Phase 2: run C replacements inside the original program and compare each one with the code it replaces.
+
+V-Chat already splits itself into five DLLs of its own, so most of it can be replaced one module at a time with drop-in DLLs that export the same names and ordinals. The replacement `vchathlp.dll` will also carry the hook engine that swaps `vchat20.exe`'s functions for C versions, the way OpenOutwars' `dinput.dll` does for `outwars.exe`. `vchathlp.dll` is the smallest module, and both `vchat20.exe` and `vcgfx20.dll` load it.
+
+Two constraints are already known:
+
+- `chatwrap.dll` passes MFC `CString` objects across its interface. Its replacement must use `MFC42.DLL`'s `CString` (imported by ordinal), not a string type of its own, so that memory allocated on one side is freed on the same heap.
+- The program and its DLLs are 32-bit. As with OpenOutwars, the 64-bit, multi-platform client is a later phase.
+
+## Roadmap
+
+| Phase | Goal | Status |
+| --- | --- | --- |
+| 1. Survey | Build inventory, module map, symbol maps, interface headers | in progress |
+| 2. Drop-ins | `vchcomp`, `vchpng` and `vchathlp` first, each matching the original byte for byte in tests. Then `chatwrap`, then `vcgfx20` | next |
+| 3. Hook | Replace `vchat20.exe` functions in batches, with a replacement ledger | — |
+| 4. Modernize | TLS and today's IRC servers in `chatwrap`, renderer, sound | — |
+| 5. Standalone | 64-bit, multi-platform client that reads your own V-Chat files | — |
+
+## Your own files
+
+OpenVChat contains none of V-Chat's files. [`tools/extract_originals.sh`](tools/extract_originals.sh) pulls the binaries out of an installer you supply and checks them against the hashes in [docs/sources.md](docs/sources.md).
+
+## Repository layout
+
+```
+include/chatwrap.h           chatwrap.dll's interface, rebuilt from its 231 export names
+symbols/                     symbol maps for the four modules of 2.0.0.220 (CSV, tool-neutral)
+docs/binary-notes.md         build inventory and findings
+docs/sources.md              where each original file comes from, with SHA-256 hashes
+tools/ghidra/ExportAll.java  headless Ghidra script that produced the symbol maps
+tools/extract_originals.sh   extracts and checks the V-Chat binaries from your installer
+```
+
+## Related: V-Worlds
+
+V-Worlds, the Virtual Worlds Group's later platform, does not need a decompilation. Microsoft released its 1.5 source in February 2000 under the Microsoft Research Source License. cmoski's [VWorlds Revival](https://github.com/cmoski/vworlds-revival-pub) builds that source on Visual Studio 2022. That license requires changes to the V-Worlds code to stay under its own non-commercial terms. None of that code is part of OpenVChat.
+
+## Credits
+
+OpenVChat is developed by Andrei Kiralv with AI collaborators, credited by name in [NOTICE](NOTICE).
+
+Microsoft V-Chat was developed by the Virtual Worlds Group at Microsoft Research and distributed by Microsoft from 1995 to 2001. This project is not affiliated with or endorsed by Microsoft. All trademarks belong to their owners.
+
+## License
+
+[Apache License 2.0](LICENSE) with the [OpenVChat AI Attribution Addendum](LICENSE-ADDENDUM.md). Redistributions, modified or not, must keep the credits in [NOTICE](NOTICE), including those for the project's AI collaborators.

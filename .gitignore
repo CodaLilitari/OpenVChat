@@ -1,0 +1,16 @@
+# V-Chat's own files never go in the repository.
+originals/
+workbench/
+*.exe
+*.dll
+*.cab
+*.wdb
+*.adf
+*.pal
+*.png
+*.wav
+
+# Ghidra projects and decompiler output (they contain Microsoft's code).
+*.gpr
+*.rep/
+*.decomp.c

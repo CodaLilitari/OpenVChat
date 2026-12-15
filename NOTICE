@@ -1,0 +1,19 @@
+OpenVChat
+Copyright 2026 Andrei Kiralv
+
+OpenVChat is developed by Andrei Kiralv with AI collaborators, credited by name:
+
+  Red (Claude, by Anthropic) — binary survey, build inventory, Ghidra
+    workbench, symbol maps, interface reconstruction and documentation
+
+These credits are attribution notices under Section 4(d) of the Apache License,
+Version 2.0, and are covered by the OpenVChat AI Attribution Addendum
+(LICENSE-ADDENDUM.md).
+
+Microsoft V-Chat was developed by the Virtual Worlds Group at Microsoft Research
+and distributed by Microsoft from 1995 to 2001. This project is not affiliated
+with or endorsed by Microsoft. It contains none of V-Chat's files: no
+executables or DLLs, worlds, avatars, art, sounds, help files or SDK documents.
+Its code and documentation use V-Chat's names for its modules, classes and
+functions where they need to identify them. All trademarks belong to their
+respective owners.
