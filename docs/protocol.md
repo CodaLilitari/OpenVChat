@@ -39,6 +39,8 @@ Places and avatars are CTCP messages tagged `X-VCHAT`, followed by a space and b
 
 A client broadcasts its place to the channel. Each broadcast is rate-limited, and every fifth one also sends the server a `PING`. A client also sends its place straight to a member who has just joined.
 
+The rate limit is adaptive (session+`0xd8`, in milliseconds). It starts at 1000 on each (re)connect (`0x0040e225`); the broadcaster (`0x004186d0`) skips a place while less than the interval has passed since the last one. Every fifth broadcast — or every broadcast while the interval sits at its 8000 ms cap — also sends `PING <server>` (format at `0x004702b8`) and stamps the time. When the `PONG` comes back (chatwrap `HandlePongMessage`, event `0xfd2`, handled at `0x004188ff`), the round trip becomes the new interval: taken as-is when it shrank, averaged with the old value when it grew, and clamped to [1000, 8000] ms either way. Receivers do not interpolate: a received place is stored and handed straight to the avatar's graphics object (`0x004182a2` → `0x004330fc`), so remote avatars snap from place to place and all smoothness comes from this sender-side rate. An agent should pace places the same way — `presence.py`'s one place a second while walking matches the client's floor.
+
 **Public avatar** (type 1, built at `0x004184cc`):
 
 | Type | Field |
@@ -62,5 +64,4 @@ It then wraps the body in `0x01` bytes and sends it as a `PRIVMSG` (or a `NOTICE
 
 ## Still unknown
 
-- How often clients broadcast places (the interval at offset `0xd8` of the session object) and how smoothly receivers move avatars between places.
-- How custom avatars travel: the `VCH%04X.TMP` files, `MRUAvatarServers` and `UploadSignature` point to an avatar server.
+{}- How custom avatars travel: the `VCH%04X.TMP` files, `MRUAvatarServers` and `UploadSignature` point to an avatar server.
