@@ -35,6 +35,7 @@ SetCompressor /SOLID lzma
 Section "OpenVChat 64-bit Client" SecMain
   SetOutPath "$INSTDIR"
   File "${CLIENT_EXE}"
+  File /nonfatal "..\..\build\client\Release\*.dll"
   File "..\..\LICENSE"
   File "..\..\LICENSE-ADDENDUM.md"
   File "..\..\NOTICE"
@@ -59,6 +60,7 @@ Section "Uninstall"
   RMDir "$SMPROGRAMS\OpenVChat"
 
   Delete "$INSTDIR\openvchat-client.exe"
+  Delete "$INSTDIR\*.dll"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\LICENSE-ADDENDUM.md"
   Delete "$INSTDIR\NOTICE"
