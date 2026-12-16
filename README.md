@@ -4,7 +4,7 @@ A reverse-engineering and reimplementation project for **Microsoft V-Chat 2.0** 
 
 ## Project status
 
-**Phase 1 (survey) started on 15 December 2026. Phase 2 has begun: the first drop-in, `vchathlp.dll`, is in [`src/vchathlp`](src/vchathlp/) and matches the original byte for byte in its checks; the client itself is not replaced yet.**
+**Phase 1 (survey) started on 15 December 2026. Phase 2 has begun: drop-ins for `vchathlp.dll`, `vchcomp.dll` and `vchpng.dll` are in [`src/`](src/), `chatwrap.dll` implements every method the client imports, and `vcgfx20.dll` is a loadable skeleton. None has run inside the real client yet; [docs/live-test.md](docs/live-test.md) is the plan for that session.**
 
 - **Target build:** V-Chat **2.0.0.220** (24 March 1998). The MS V-Chat Museum installer and archive.org item `2.0.0.220-vchat-2-l` both ship it.
 - **Reference builds:** 2.0.0.217 (3 February 1998), 2.0.0.172 beta (11 December 1997) and 1.1.0243 (6 March 1997). They are used to tell code from data and to follow functions across versions.
@@ -55,7 +55,7 @@ Two constraints are already known:
 | Phase | Goal | Status |
 | --- | --- | --- |
 | 1. Survey | Build inventory, module map, symbol maps, interface headers | in progress |
-| 2. Drop-ins | `vchcomp`, `vchpng` and `vchathlp` first, each matching the original byte for byte in tests. Then `chatwrap`, then `vcgfx20` | first three done ([`src/`](src/)); `chatwrap` next |
+| 2. Drop-ins | `vchcomp`, `vchpng` and `vchathlp` first, each matching the original byte for byte in tests. Then `chatwrap`, then `vcgfx20` | first three done; `chatwrap` complete but untried in the client; `vcgfx20` a skeleton ([`src/`](src/)) |
 | 3. Hook | Replace `vchat20.exe` functions in batches, with a replacement ledger | — |
 | 4. Modernize | TLS and today's IRC servers in `chatwrap`, renderer, sound | — |
 | 5. Standalone | 64-bit, multi-platform client that reads your own V-Chat files | — |
@@ -75,9 +75,9 @@ A third track opens the worlds to AI agents ([docs/agents.md](docs/agents.md)):
 | --- | --- | --- |
 | 1. Agent tools | An MCP server to describe, map, check and build worlds and make avatars, and a scripting interface for the Blender add-on | done ([`python/openvchat_mcp/`](python/openvchat_mcp/)) |
 | 2. Protocol | V-Chat's IRC messages for places, avatars and gestures | read from the binaries, not yet tested against the client ([docs/protocol.md](docs/protocol.md)) |
-| 3. Presence | Agents join worlds as avatars that V-Chat users see | draft (`presence.py`) |
+| 3. Presence | Agents join worlds as avatars that V-Chat users see | done against test IRC servers, offered as eleven `vchat_*` tools, also over HTTP |
 | 4. Live test | An agent and the real V-Chat 2.0 client in one channel | next |
-| 5. V-Worlds | The same hooks for the V-Worlds fork | later |
+| 5. V-Worlds | The same hooks for the V-Worlds fork | prototype in the fork (`tools/agent/`), tested against a fake world |
 
 ## Your own files
 
@@ -108,7 +108,8 @@ tools/build_blender_addon.py builds the add-on's installable zip
 src/vchathlp/                Phase 2 drop-in for vchathlp.dll (plain C, six ordinal exports)
 src/vchcomp/                 Phase 2 drop-in for vchcomp.dll (era-correct zlib 1.0.4 rebuild)
 src/vchpng/                  Phase 2 drop-in for vchpng.dll (era-correct libpng 0.95 rebuild)
-src/chatwrap/                Phase 2 chatwrap.dll skeleton (61 client imports, exact mangling; no networking yet)
+src/chatwrap/                Phase 2 chatwrap.dll: the client's 61 imports, exact mangling, plain IRC and IRCX
+src/vcgfx20/                 Phase 2 vcgfx20.dll skeleton: the original's five exports; renders nothing yet
 ```
 
 ## Related: V-Worlds

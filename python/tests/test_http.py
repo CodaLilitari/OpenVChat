@@ -168,6 +168,8 @@ class HttpRpc(HttpBase, unittest.TestCase):
     def test_non_loopback_bind_needs_a_token(self):
         with self.assertRaises(ValueError):
             http_transport.make_server("0.0.0.0", 0, self.mcp)
+        with self.assertRaises(ValueError):           # a tunnel makes loopback reachable from anywhere
+            http_transport.make_server("127.0.0.1", 0, self.mcp, public_host="example.trycloudflare.com")
         self.assertEqual([t["name"] for t in http_transport.filter_tools(tools.TOOLS, "presence")],
                          [t["name"] for t in tools.TOOLS if t["name"].startswith("vchat_")])
 

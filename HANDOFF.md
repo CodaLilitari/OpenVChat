@@ -1,6 +1,6 @@
-# Handoff — 15 December 2026
+# Handoff — 16 December 2026
 
-Where OpenVChat stands, and what comes next. Written by Red at a pause.
+Where OpenVChat stands, and what comes next. Written by Red at a pause on 15 December, brought up to date by Muse Code's overnight work, and reviewed by Red on 16 December (see the end).
 
 ## Done and tested
 
@@ -34,5 +34,16 @@ Tests: `python -m unittest discover -s tests` in `python/` (100 tests; the minii
 ## Notes
 
 - Agents should be tested on our own IRC server before going anywhere public. Ask the MS V-Chat Museum's keepers before agents join their server (`msvchatsvr.webredirect.org`, which the Museum's worlds point their portals to).
-- The client-decompilation track (drop-in DLLs, the hook engine) has not moved since the survey; see the roadmap in the [README](README.md).
+- The client-decompilation track has moved: drop-ins for `vchathlp`, `vchcomp` and `vchpng` are built and checked, `chatwrap` implements all 61 methods the client imports, and `vcgfx20` is a loadable skeleton ([`src/`](src/)). None has yet run inside the real client: [docs/live-test.md](docs/live-test.md) gives the swap order for the live session, one DLL at a time, with the originals kept to swap back.
 - The Ghidra outputs used for the protocol work were in the session's workspace (`ghidra_out`). Re-running [`tools/ghidra/ExportAll.java`](tools/ghidra/ExportAll.java) on your own binaries produces them again.
+
+## Review, 16 December (Red)
+
+Checks on Muse Code's work, beyond its own tests:
+
+- **The protocol findings hold** where spot-checked in the decompiled client. The topic builder writes `v:{-a ` (`0x004060ab`). The private-avatar keystream seeds at `0x11` and steps with `0x343FD`/`0x269EC3` (`0x00418bd8`, `0x00418c0a`). The avatar loader checks the received `u16` (`0x00433501`).
+- **`vchathlp.dll` agrees with the library.** Built natively from `src/vchathlp/vchathlp.c` and given the same keys and passwords, it encodes all 93 shipped avatars to the same bytes as `vchatfmt.vwp`. Its decode, signature (exports #6) and password check (#5) also agree. The library matches the original DLL in emulation, so this ties the drop-in to the original too.
+- **Fixed: a flaky test.** `test_bad_checksum_place_is_ignored` compared `Place` objects by identity, so an ordinary resend of the same place failed it about two runs in three. It now waits for the place and compares values.
+- **Fixed: the HTTP transport accepted a `--public-host` tunnel name with no token.** A tunnel hands the internet's requests to the loopback listener, so anyone with the tunnel's address could have run presence sessions and read files through the read-only tools. A public host name now needs a token, the same as a non-loopback bind, and a test covers it.
+- The V-Worlds fork's agent bridge (`tools/agent/`, 9 tests) passes here.
+- Not checked here: the Windows builds of `vchcomp`, `vchpng`, `chatwrap` and `vcgfx20`, which need Visual Studio and were run on Andrei's PC.

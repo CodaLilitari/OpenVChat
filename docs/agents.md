@@ -72,7 +72,7 @@ python -m openvchat_mcp --http 8765
 
 (with `python/` on `PYTHONPATH`, as above). `POST /mcp` carries the JSON-RPC messages, `GET /health` says the server is up, and `GET /mcp?session=<id>` streams one presence session's events as server-sent events, paced by the server at about 20 a second (`interval_ms` asks for slower, never faster; `count` ends after that many; `since` or `Last-Event-ID` resumes). `--both` serves stdio at the same time.
 
-It binds `127.0.0.1` unless `--host` says otherwise, and refuses a non-loopback bind without a token. Set the token with `--http-token` or the `OPENVCHAT_HTTP_TOKEN` environment variable; callers send `Authorization: Bearer <token>` (`/health` is exempt). `Host` and `Origin` must name this machine or the `--public-host` tunnel name. Because some tools write files, HTTP by default offers only the `vchat_*` and read-only tools (`--http-tools safe`, the default; also `presence`, `read-only` and `all`).
+It binds `127.0.0.1` unless `--host` says otherwise, and refuses a non-loopback bind, or a `--public-host` tunnel name, without a token: a tunnel hands the internet's requests to the loopback listener. Set the token with `--http-token` or the `OPENVCHAT_HTTP_TOKEN` environment variable; callers send `Authorization: Bearer <token>` (`/health` is exempt). `Host` and `Origin` must name this machine or the `--public-host` tunnel name. Because some tools write files, HTTP by default offers only the `vchat_*` and read-only tools (`--http-tools safe`, the default; also `presence`, `read-only` and `all`).
 
 Hosted agents still cannot reach `127.0.0.1`. To connect one, by hand:
 

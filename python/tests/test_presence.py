@@ -338,12 +338,15 @@ class PresenceLive(unittest.TestCase):
                  what="PONG in the server inbox")
 
     def test_bad_checksum_place_is_ignored(self):
-        before = member(self.beta, "alpha").place
+        wait_for(lambda: member(self.beta, "alpha") and member(self.beta, "alpha").place,
+                 what="beta sees alpha's place")
         data = bytearray(chatproto.encode_place(chatproto.Place(9.0, 9.0, 9.0, 0)))
         data[3] ^= 1
         self.alpha.send(b"PRIVMSG #room :" + chatproto.ctcp("X-VCHAT", bytes(data)))
         time.sleep(0.3)
-        self.assertIs(member(self.beta, "alpha").place, before)
+        # Alpha may resend its real place meanwhile (a new, equal Place), so compare values, not identity.
+        p = member(self.beta, "alpha").place
+        self.assertNotEqual((p.x, p.y, p.z, p.heading), (9.0, 9.0, 9.0, 0))
 
     def test_nick_change_and_part(self):
         self.server.rename("beta", "gamma")

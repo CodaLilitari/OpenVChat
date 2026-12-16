@@ -8,8 +8,8 @@ survive between requests without any HTTP session of their own.
 
 Safety, because these tools can connect out and write files:
 
-- Binds 127.0.0.1 unless told otherwise, and refuses a non-loopback bind
-  without a bearer token.
+- Binds 127.0.0.1 unless told otherwise, and refuses a non-loopback bind, or a
+  --public-host tunnel name, without a bearer token.
 - The token comes from --http-token or the OPENVCHAT_HTTP_TOKEN environment
   variable, and is compared with hmac.compare_digest. /health needs no token.
 - Host and Origin must name this machine (localhost, 127.0.0.1, ::1) or the
@@ -260,6 +260,11 @@ def make_server(host, port, mcp, token=None, public_host=None, manager=None):
     """A ThreadingHTTPServer for mcp (a server.Server), not yet serving."""
     if not is_loopback(host) and not token:
         raise ValueError(f"refusing to bind {host} without a token: pass --http-token "
+                         f"or set OPENVCHAT_HTTP_TOKEN")
+    if public_host and not token:
+        # A tunnel delivers the internet's requests to a loopback listener, so loopback alone
+        # proves nothing once a public name is allowed in.
+        raise ValueError(f"refusing to accept {public_host} without a token: pass --http-token "
                          f"or set OPENVCHAT_HTTP_TOKEN")
     httpd = _Httpd((host, int(port)), _Handler)
     httpd.daemon_threads = True
