@@ -10,7 +10,7 @@ if errorlevel 1 (
   call "%VS%\VC\Auxiliary\Build\vcvarsall.bat" x86 || exit /b 1
 )
 if not exist build mkdir build
-cl /nologo /W4 /O2 /LD /DVCHATHLP_DLL vchathlp.c /Fe:build\vchathlp.dll /link /DEF:vchathlp.def || exit /b 1
+cl /nologo /W4 /WX /O2 /LD /DVCHATHLP_DLL vchathlp.c /Fo:build\ /Fe:build\vchathlp.dll /link /DEF:vchathlp.def || exit /b 1
 dumpbin /nologo /exports build\vchathlp.dll
-cl /nologo /W4 /O2 vchathlp.c check.c /Fe:build\check.exe || exit /b 1
+cl /nologo /W4 /WX /O2 vchathlp.c check.c /Fo:build\ /Fe:build\check.exe || exit /b 1
 build\check.exe
