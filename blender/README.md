@@ -70,6 +70,10 @@ Put the folder in V-Chat's `Worlds` folder. The export reports what it changed o
 
 Flat, convex polygons go out whole, as V-Chat's own worlds have them; others are split into triangles. Meshes too large for one V-Chat mesh are split. Textures keep their size when they came in with a V-Chat world and already suit the client; others are scaled to powers of two no larger than the largest side you chose. An animated texture is scaled frame by frame.
 
+## For scripts and agents
+
+`vchat_worlds.api` does all of this from Python, with plain values in and out: `import_world`, `export_world`, `describe_scene`, `set_world`, `set_object`, `describe_world` and `check_world`. [docs/agents.md](../docs/agents.md) has an example.
+
 ## Round trips
 
 Importing a world and exporting it again gives the same world. The tests check this for all 53 shipped worlds: frame names and order, every frame's place, geometry, texture coordinates and facing per texture, lights, spins, walls, height limits and hotlinks. To keep worlds that exact, the importer stores a few details on objects, materials and lights as custom properties starting with `vchat_`. They do no harm in worlds you make yourself.

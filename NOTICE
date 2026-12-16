@@ -7,7 +7,9 @@ OpenVChat is developed by Andrei Kiralv with AI collaborators, credited by name:
     workbench, symbol maps, interface reconstruction, survey of the
     companion tools, file-format analysis, the vchatfmt format library,
     the emulator test harness, the avatar editor and its sample character
-    Pip, the Blender world builder, and documentation
+    Pip, the Blender world builder, the tools for AI agents (the MCP server,
+    world descriptions, maps and the world builder from descriptions), the
+    reading of V-Chat's IRC protocol, and documentation
 
 These credits are attribution notices under Section 4(d) of the Apache License,
 Version 2.0, and are covered by the OpenVChat AI Attribution Addendum

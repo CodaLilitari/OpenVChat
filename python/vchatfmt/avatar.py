@@ -176,3 +176,70 @@ def to_vwp(av: Avatar, password, key=None) -> bytes:
 def save_vwp(av: Avatar, path, password, key=None):
     with open(path, "wb") as f:
         f.write(to_vwp(av, password, key))
+
+
+def from_pictures(pictures) -> Avatar:
+    """An avatar from ordinary pictures (image.Image), sharing one palette.
+
+    One picture of 128 x 2560 is taken as a ready strip; any other single picture
+    is used for all twenty frames (an avatar that stands still); twenty pictures
+    give one frame each. Each picture is scaled to fit 128 x 128, standing on the
+    bottom edge, centred. See-through pixels become V-Chat's green.
+    """
+    from . import image, quantize
+    pictures = list(pictures)
+    if len(pictures) == 1 and (pictures[0].width, pictures[0].height) == (WIDTH, HEIGHT):
+        strip = pictures[0]
+    else:
+        if len(pictures) == 1:
+            pictures = pictures * FRAME_COUNT
+        if len(pictures) != FRAME_COUNT:
+            raise FormatError(f"give one picture or {FRAME_COUNT}, not {len(pictures)}")
+        pictures = _trimmed(pictures)
+        strip = image.Image.blank(WIDTH, HEIGHT)
+        fitted = {}
+        for n, pic in enumerate(pictures):
+            if id(pic) not in fitted:
+                scale = min(FRAME_SIZE / pic.width, FRAME_SIZE / pic.height)
+                w, h = max(1, round(pic.width * scale)), max(1, round(pic.height * scale))
+                fitted[id(pic)] = (pic.resized(w, h), w, h)
+            small, w, h = fitted[id(pic)]
+            strip.paste(small, (FRAME_SIZE - w) // 2, n * FRAME_SIZE + FRAME_SIZE - h)
+    indexed = quantize.to_indexed(strip, max_colours=255)
+    if TRANSPARENT not in [tuple(c) for c in indexed.palette]:
+        indexed.palette.append(TRANSPARENT)       # V-Chat expects green in an avatar's palette
+    return Avatar(indexed)
+
+
+def _opaque_box(pic):
+    """(x0, y0, x1, y1) around the picture's visible pixels, or None if there are none."""
+    x0, y0, x1, y1 = pic.width, pic.height, -1, -1
+    for y in range(pic.height):
+        row = pic.rgba[4 * y * pic.width:4 * (y + 1) * pic.width]
+        xs = [x for x in range(pic.width) if row[4 * x + 3] >= 128]
+        if xs:
+            x0, x1 = min(x0, xs[0]), max(x1, xs[-1])
+            y0, y1 = min(y0, y), max(y1, y)
+    return (x0, y0, x1 + 1, y1 + 1) if x1 >= 0 else None
+
+
+def _trimmed(pictures):
+    """The pictures without see-through margins. Pictures of one size share one box, so gestures stay in place."""
+    sizes = {(p.width, p.height) for p in pictures}
+    boxes = {}
+    for p in pictures:
+        if id(p) not in boxes:
+            boxes[id(p)] = _opaque_box(p)
+    if len(sizes) == 1:
+        found = [b for b in boxes.values() if b]
+        if not found:
+            return pictures
+        box = (min(b[0] for b in found), min(b[1] for b in found), max(b[2] for b in found), max(b[3] for b in found))
+        boxes = {k: box for k in boxes}
+    out, done = [], {}
+    for p in pictures:
+        if id(p) not in done:
+            b = boxes[id(p)]
+            done[id(p)] = p.crop(b[0], b[1], b[2] - b[0], b[3] - b[1]) if b else p
+        out.append(done[id(p)])
+    return out

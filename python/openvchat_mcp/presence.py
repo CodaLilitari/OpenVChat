@@ -1,0 +1,545 @@
+"""Being in a V-Chat world: an IRC session that speaks V-Chat's avatar messages.
+
+STATUS: DRAFT. Written from the protocol in docs/protocol.md but not yet run against
+an IRC server or the real client, and not yet offered as MCP tools. See HANDOFF.md.
+
+A Session joins a channel the way V-Chat 2.0 does: it announces an avatar and a
+place, answers newcomers directly, plays gestures as chat actions and walks by
+sending places. It keeps track of everyone else's avatar, place and gestures, and
+of what was said, as events an agent can read.
+
+When it knows which world folder a channel shows, it also knows the world: where
+avatars arrive, the walls that stop them, the height limits, the portals and links.
+"""
+import collections
+import math
+import re
+import socket
+import ssl
+import threading
+import time
+
+from vchatfmt import chatproto, hotlinks, worldfolder
+
+WALK_SPEED = 3.0          # units a second
+STEP_SECONDS = 1.0        # one place message a second while walking, to stay clear of flood limits
+SEND_GAP = 0.6            # seconds between lines once the burst allowance is spent
+BURST = 4
+CLOSE_TO = 1.5            # how far from a thing go_to stops
+
+
+class PresenceError(Exception):
+    pass
+
+
+class Member:
+    def __init__(self, nick):
+        self.nick = nick
+        self.place = None
+        self.avatar = None
+        self.last_gesture = None
+        self.vchat = False         # has sent V-Chat's own messages
+
+    def as_dict(self, me=None):
+        out = {"nick": self.nick, "uses_vchat": self.vchat}
+        if self.avatar:
+            out["avatar"] = self.avatar
+        if self.place:
+            p = self.place
+            out["at"] = [round(p.x, 2), round(p.y, 2), round(p.z, 2)]
+            out["facing"] = worldfolder.compass(p.bearing)
+            if me:
+                dx, dz = p.x - me.x, p.z - me.z
+                out["distance"] = round(math.hypot(dx, dz), 1)
+                out["direction"] = worldfolder.compass(worldfolder.bearing(dx, dz)) if out["distance"] > 0.05 else "here"
+        if self.last_gesture:
+            out["last_gesture"] = self.last_gesture
+        return out
+
+
+def _crosses(a, b, c, d):
+    """Where segment a-b meets segment c-d, as a fraction along a-b, or None."""
+    rx, rz = b[0] - a[0], b[1] - a[1]
+    sx, sz = d[0] - c[0], d[1] - c[1]
+    denom = rx * sz - rz * sx
+    if abs(denom) < 1e-12:
+        return None
+    t = ((c[0] - a[0]) * sz - (c[1] - a[1]) * sx) / denom
+    u = ((c[0] - a[0]) * rz - (c[1] - a[1]) * rx) / denom
+    return t if 0.0 <= t <= 1.0 and 0.0 <= u <= 1.0 else None
+
+
+class Session:
+    def __init__(self, server, port=6667, nick="agent", avatar=None, password=None, tls=False,
+                 worlds_root=None, realname="OpenVChat agent"):
+        self.server, self.port, self.tls = server, int(port), bool(tls)
+        self.nick, self.avatar, self.password = nick, avatar, password
+        self.realname = realname
+        self.worlds_root = worlds_root
+        self.sock = None
+        self.lock = threading.RLock()
+        self.changed = threading.Condition(self.lock)
+        self.events = collections.deque(maxlen=400)
+        self.seq = 0
+        self.read_upto = 0
+        self.registered = False
+        self.closed = False
+        self.channel = None
+        self.joined = False
+        self.members = {}
+        self.world = None
+        self.me = chatproto.Place(0.0, 0.0, 0.0, 64)
+        self.sent_times = collections.deque(maxlen=BURST)
+        self.send_lock = threading.Lock()
+        self.reader = None
+        self.error = None
+
+    # ---- the connection ----------------------------------------------------------------------------
+
+    def connect(self, timeout=20.0):
+        raw = socket.create_connection((self.server, self.port), timeout=timeout)
+        if self.tls:
+            raw = ssl.create_default_context().wrap_socket(raw, server_hostname=self.server)
+        raw.settimeout(None)
+        self.sock = raw
+        self.reader = threading.Thread(target=self._read_loop, name="vchat-irc", daemon=True)
+        self.reader.start()
+        if self.password:
+            self.send(f"PASS {self.password}")
+        self.send(f"NICK {self.nick}")
+        self.send(f"USER {re.sub(r'[^A-Za-z0-9]', '', self.nick)[:9] or 'agent'} 0 * :{self.realname}")
+        deadline = time.time() + timeout
+        with self.lock:
+            while not self.registered and not self.closed and time.time() < deadline:
+                self.changed.wait(0.5)
+            if not self.registered:
+                raise PresenceError(self.error or f"{self.server} did not welcome us within {timeout:.0f} s")
+
+    def send(self, line, pace=True):
+        """Sends one IRC line, keeping to a few lines a second so servers do not take it for flooding."""
+        data = line.encode("cp1252", "replace") if isinstance(line, str) else line
+        with self.send_lock:
+            if pace and len(self.sent_times) == BURST:
+                wait = self.sent_times[0] + BURST * SEND_GAP - time.time()
+                if wait > 0:
+                    time.sleep(wait)
+            if self.closed or self.sock is None:
+                raise PresenceError("not connected")
+            self.sock.sendall(data[:510] + b"\r\n")
+            self.sent_times.append(time.time())
+
+    def close(self, message="Leaving"):
+        if self.sock and not self.closed:
+            try:
+                self.send(f"QUIT :{message}", pace=False)
+            except Exception:
+                pass
+        self.closed = True
+        try:
+            if self.sock:
+                self.sock.close()
+        except OSError:
+            pass
+
+    # ---- events ------------------------------------------------------------------------------------
+
+    def _event(self, kind, **fields):
+        with self.lock:
+            self.seq += 1
+            fields.update({"n": self.seq, "kind": kind, "time": time.strftime("%H:%M:%S")})
+            self.events.append(fields)
+            self.changed.notify_all()
+
+    def new_events(self):
+        with self.lock:
+            out = [e for e in self.events if e["n"] > self.read_upto]
+            if out:
+                self.read_upto = out[-1]["n"]
+            return out
+
+    def wait(self, seconds):
+        """New events, waiting up to seconds for the first one."""
+        deadline = time.time() + max(0.0, seconds)
+        with self.lock:
+            while self.seq <= self.read_upto and not self.closed and time.time() < deadline:
+                self.changed.wait(min(1.0, deadline - time.time()))
+        return self.new_events()
+
+    # ---- reading -----------------------------------------------------------------------------------
+
+    def _read_loop(self):
+        buf = b""
+        try:
+            while not self.closed:
+                chunk = self.sock.recv(4096)
+                if not chunk:
+                    break
+                buf += chunk
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    line = line.rstrip(b"\r")
+                    if line:
+                        try:
+                            self._handle(line)
+                        except Exception as error:      # one odd line must not end the session
+                            self._event("error", text=f"could not read a line from the server: {error}")
+        except OSError as error:
+            if not self.closed:
+                self.error = str(error)
+        with self.lock:
+            was = self.closed
+            self.closed = True
+            self.joined = False
+            self.changed.notify_all()
+        if not was:
+            self._event("disconnected", text=self.error or "the server closed the connection")
+
+    @staticmethod
+    def _parse(line):
+        prefix = b""
+        if line.startswith(b":"):
+            prefix, _, line = line[1:].partition(b" ")
+        trailing = None
+        if b" :" in line:
+            line, _, trailing = line.partition(b" :")
+        params = line.split()
+        if trailing is not None:
+            params.append(trailing)
+        command = params[0].decode("ascii", "replace").upper() if params else ""
+        nick = prefix.split(b"!", 1)[0].decode("cp1252", "replace")
+        return nick, command, params[1:]
+
+    def _same(self, a, b):
+        return a.lower() == b.lower()
+
+    def _handle(self, line):
+        nick, command, params = self._parse(line)
+        text = lambda b: b.decode("cp1252", "replace")          # noqa: E731
+        if command == "PING":
+            self.send(b"PONG :" + (params[-1] if params else b""), pace=False)
+        elif command == "001":
+            with self.lock:
+                if params:
+                    self.nick = text(params[0])
+                self.registered = True
+                self.changed.notify_all()
+        elif command in ("433", "432"):
+            if not self.registered:
+                self.nick = (self.nick + "_")[:30]
+                self.send(f"NICK {self.nick}")
+        elif command == "ERROR":
+            self.error = text(params[-1]) if params else "the server ended the session"
+        elif command == "JOIN":
+            channel = text(params[0])
+            if self._same(nick, self.nick):
+                with self.lock:
+                    self.channel, self.joined = channel, True
+                    self.members = {}
+                    self.changed.notify_all()
+            else:
+                with self.lock:
+                    self.members[nick.lower()] = Member(nick)
+                self._event("arrived", who=nick)
+                self._announce(nick)               # as V-Chat does: tell the newcomer our avatar and place
+        elif command == "353" and len(params) >= 4:
+            with self.lock:
+                for name in text(params[-1]).split():
+                    name = name.lstrip("@+%&~.")
+                    if name and not self._same(name, self.nick):
+                        self.members.setdefault(name.lower(), Member(name))
+        elif command in ("PART", "KICK"):
+            who = text(params[1]) if command == "KICK" and len(params) > 1 else nick
+            if self._same(who, self.nick):
+                with self.lock:
+                    self.joined = False
+                    self.changed.notify_all()
+                self._event("left", channel=text(params[0]), by=nick if command == "KICK" else None)
+            else:
+                with self.lock:
+                    self.members.pop(who.lower(), None)
+                self._event("left", who=who)
+        elif command == "QUIT":
+            with self.lock:
+                self.members.pop(nick.lower(), None)
+            self._event("left", who=nick, why=text(params[-1]) if params else "")
+        elif command == "NICK" and params:
+            new = text(params[-1])
+            with self.lock:
+                if self._same(nick, self.nick):
+                    self.nick = new
+                elif nick.lower() in self.members:
+                    m = self.members.pop(nick.lower())
+                    m.nick = new
+                    self.members[new.lower()] = m
+            self._event("renamed", who=nick, now=new)
+        elif command in ("PRIVMSG", "NOTICE") and len(params) >= 2:
+            self._message(nick, text(params[0]), params[1], command == "NOTICE")
+        elif command in ("404", "473", "474", "475", "471", "403"):
+            self._event("refused", text=text(params[-1]) if params else command)
+
+    def _message(self, nick, target, body, notice):
+        to_me = not target.startswith(("#", "&", "%", "+"))
+        member = None
+        with self.lock:
+            if nick.lower() in self.members:
+                member = self.members[nick.lower()]
+        found = chatproto.split_ctcp(body)
+        if found:
+            tag, data = found
+            if tag == chatproto.CTCP_TAG:
+                note = chatproto.decode(data)
+                if note is None or member is None:
+                    return
+                with self.lock:
+                    member.vchat = True
+                    if isinstance(note, chatproto.Place):
+                        first = member.place is None
+                        member.place = note
+                    else:
+                        first = False
+                        if note.file:
+                            member.avatar = note.file
+                        elif note.private:
+                            member.avatar = "(a private avatar)"
+                if first:
+                    self._event("appeared", who=nick, **{"at": [round(note.x, 2), round(note.y, 2), round(note.z, 2)]})
+            elif tag == "ACTION":
+                words = data.decode("cp1252", "replace")
+                if words in chatproto.GESTURE_ACTIONS:
+                    if member:
+                        member.last_gesture = words
+                    self._event("gesture", who=nick, gesture=words)
+                else:
+                    self._event("action", who=nick, text=words, private=to_me)
+            elif tag == "VERSION" and not notice:
+                self.send(f"NOTICE {nick} :\x01VERSION OpenVChat agent (V-Chat 2.0 protocol)\x01")
+            elif tag == "PING" and not notice:
+                self.send(b"NOTICE " + nick.encode("cp1252") + b" :" + chatproto.ctcp("PING", data))
+            return
+        said = body.decode("cp1252", "replace")
+        if notice and not member:
+            self._event("notice", who=nick or self.server, text=said)
+        elif to_me:
+            self._event("whisper", who=nick, text=said)
+        else:
+            self._event("said", who=nick, text=said)
+
+    # ---- V-Chat's own messages ---------------------------------------------------------------------
+
+    def _vchat(self, target, data):
+        self.send(b"PRIVMSG " + target.encode("cp1252") + b" :" + chatproto.ctcp(chatproto.CTCP_TAG, data))
+
+    def _announce(self, target=None):
+        target = target or self.channel
+        if not target:
+            return
+        if self.avatar:
+            self._vchat(target, chatproto.encode_avatar(chatproto.AvatarNote(self.avatar)))
+        self._vchat(target, chatproto.encode_place(self.me))
+
+    # ---- what an agent can do ----------------------------------------------------------------------
+
+    def resolve_world(self, channel):
+        """The world folder a channel shows: V-Chat's channels are named #V-Chat and the world's name."""
+        if not self.worlds_root:
+            return None
+        name = channel.lstrip("#&%+")
+        candidates = [name, re.sub(r"(?i)^v-?chat", "", name)]
+        for folder in worldfolder.find_worlds(self.worlds_root):
+            base = folder.rstrip("\\/").replace("\\", "/").split("/")[-1].lower()
+            if base in [c.lower() for c in candidates if c]:
+                return folder
+        return None
+
+    def join(self, channel, world=None, timeout=15.0):
+        if not channel.startswith(("#", "&", "%", "+")):
+            channel = "#" + channel
+        folder = world or self.resolve_world(channel)
+        self.world = worldfolder.open_world(folder) if folder else None
+        if self.joined and self.channel and not self._same(self.channel, channel):
+            self.send(f"PART {self.channel}")
+        with self.lock:
+            self.joined = False
+        self.send(f"JOIN {channel}")
+        deadline = time.time() + timeout
+        with self.lock:
+            while not (self.joined and self.channel and self._same(self.channel, channel)) \
+                    and not self.closed and time.time() < deadline:
+                self.changed.wait(0.5)
+            if not self.joined:
+                raise PresenceError(f"could not join {channel}")
+        self.me = self._entry()
+        self._announce()
+        self._event("joined", channel=channel, world=self.world.name if self.world else None)
+        return self.status()
+
+    def _entry(self):
+        if self.world:
+            view = self.world.viewpoint("avatar")
+            if view:
+                p = view["position"]
+                return chatproto.Place(p[0], p[1], p[2], chatproto.heading_from_bearing(view["bearing"]))
+            w = self.world.world
+            return chatproto.Place(0.0, (w.bottom + w.top) / 2 if w.top > w.bottom else 0.0, 0.0, 64)
+        return chatproto.Place(0.0, 0.0, 0.0, 64)
+
+    def _need_channel(self):
+        if self.closed:
+            raise PresenceError("not connected")
+        if not self.joined:
+            raise PresenceError("not in a channel; join one first")
+
+    def say(self, words):
+        self._need_channel()
+        words = " ".join(str(words).split("\n"))
+        for i in range(0, len(words), 400):
+            self.send(f"PRIVMSG {self.channel} :{words[i:i + 400]}")
+        self._event("said", who=self.nick, text=words)
+
+    def whisper(self, nick, words):
+        if self.closed:
+            raise PresenceError("not connected")
+        self.send(f"PRIVMSG {nick} :{' '.join(str(words).splitlines())[:400]}")
+        self._event("whispered", to=nick, text=words)
+
+    def gesture(self, name):
+        self._need_channel()
+        action = chatproto.gesture_action(name)
+        if not action:
+            raise PresenceError(f"no gesture called {name}; use wave, smile, flirt, shrug, sad, angry or silly")
+        self.send(f"PRIVMSG {self.channel} :\x01ACTION {action}\x01")
+        self._event("gesture", who=self.nick, gesture=action)
+        return action
+
+    def act(self, words):
+        self._need_channel()
+        self.send(f"PRIVMSG {self.channel} :\x01ACTION {' '.join(str(words).splitlines())[:400]}\x01")
+        self._event("action", who=self.nick, text=words)
+
+    def face(self, bearing):
+        self._need_channel()
+        self.me.heading = chatproto.heading_from_bearing(bearing)
+        self._vchat(self.channel, chatproto.encode_place(self.me))
+        return self.status()
+
+    def _blocked(self, start, end):
+        """How far along start-end (0 to 1) the first wall is, or None."""
+        if not self.world:
+            return None
+        first = None
+        for w in self.world.world.walls:
+            t = _crosses(start, end, (w.x1, w.z1), (w.x2, w.z2))
+            if t is not None and (first is None or t < first):
+                first = t
+        return first
+
+    def walk_to(self, x, z, face_there=True):
+        """Walks in a straight line, stopped by the world's walls. Returns where it ended and why."""
+        self._need_channel()
+        start = (self.me.x, self.me.z)
+        end = (float(x), float(z))
+        dist = math.hypot(end[0] - start[0], end[1] - start[1])
+        stopped = None
+        t = self._blocked(start, end)
+        if t is not None:
+            keep = max(0.0, t * dist - 0.3)
+            end = (start[0] + (end[0] - start[0]) * keep / dist, start[1] + (end[1] - start[1]) * keep / dist)
+            stopped = "a wall"
+            dist = keep
+        if dist > 1e-6:
+            self.me.heading = chatproto.heading_from_bearing(worldfolder.bearing(end[0] - start[0], end[1] - start[1]))
+        steps = max(1, int(math.ceil(dist / (WALK_SPEED * STEP_SECONDS))))
+        for i in range(1, steps + 1):
+            f = i / steps
+            self.me.x = start[0] + (end[0] - start[0]) * f
+            self.me.z = start[1] + (end[1] - start[1]) * f
+            self._vchat(self.channel, chatproto.encode_place(self.me))
+            if i < steps:
+                time.sleep(STEP_SECONDS)
+        out = self.status()
+        out["walked"] = round(dist, 2)
+        if stopped:
+            out["stopped_by"] = stopped
+        return out
+
+    def _thing(self, name):
+        if not self.world:
+            raise PresenceError("this channel's world is not known; join with its world folder")
+        found = self.world.place(name)
+        if not found:
+            raise PresenceError(f"{self.world.name} has nothing called {name}")
+        return found
+
+    def go_to(self, name):
+        _, centre, _ = self._thing(name)
+        dx, dz = centre[0] - self.me.x, centre[2] - self.me.z
+        dist = math.hypot(dx, dz)
+        keep = max(0.0, dist - CLOSE_TO)
+        x, z = self.me.x + dx * keep / dist if dist else self.me.x, self.me.z + dz * keep / dist if dist else self.me.z
+        out = self.walk_to(x, z)
+        if dist:
+            self.me.heading = chatproto.heading_from_bearing(worldfolder.bearing(dx, dz))
+            self._vchat(self.channel, chatproto.encode_place(self.me))
+        out["facing"] = worldfolder.compass(self.me.bearing)
+        return out
+
+    def use_portal(self, name):
+        """Takes a portal: walks up to it, then goes to the channel (and server) it leads to."""
+        self._thing(name)
+        link = None
+        for l in self.world.links:
+            if l.kind == hotlinks.PORTAL and l.object.lower() == name.lower():
+                link = l
+        if not link:
+            raise PresenceError(f"{name} is not a portal")
+        if not link.enabled:
+            raise PresenceError(f"{name} is switched off")
+        self.go_to(name)
+        if not self._same(link.server, self.server) and link.server not in ("", "localhost"):
+            self._event("portal", text=f"{name} leads to {link.channel} on another server, {link.server}")
+            return {"portal": name, "leads_to": link.channel, "server": link.server,
+                    "note": "That channel is on another server: connect there to follow it."}
+        return self.join(link.channel)
+
+    def leave(self):
+        if self.joined and self.channel:
+            self.send(f"PART {self.channel}")
+        with self.lock:
+            self.joined = False
+
+    def status(self):
+        with self.lock:
+            me = self.me
+            out = {"nick": self.nick, "server": f"{self.server}:{self.port}", "connected": not self.closed,
+                   "channel": self.channel if self.joined else None,
+                   "world": self.world.name if self.world else None,
+                   "me": {"at": [round(me.x, 2), round(me.y, 2), round(me.z, 2)],
+                          "facing": worldfolder.compass(me.bearing), "bearing": round(me.bearing, 1),
+                          "avatar": self.avatar}}
+        return out
+
+    def look(self, radius=20.0):
+        """Who and what is around: everyone in the channel, and the world's things near you."""
+        out = self.status()
+        with self.lock:
+            out["people"] = sorted((m.as_dict(self.me) for m in self.members.values()),
+                                   key=lambda m: m.get("distance", 1e9))
+        if self.world:
+            d = self.world.describe(max_objects=400)
+            near = []
+            for o in d["objects"]:
+                dx, dz = o["at"][0] - self.me.x, o["at"][2] - self.me.z
+                dist = math.hypot(dx, dz)
+                if dist <= radius:
+                    item = {"name": o["name"], "distance": round(dist, 1),
+                            "direction": worldfolder.compass(worldfolder.bearing(dx, dz)) if dist > 0.05 else "here"}
+                    for key in ("portal", "link", "spins", "animated"):
+                        if key in o:
+                            item[key] = o[key]
+                    near.append(item)
+            out["nearby"] = sorted(near, key=lambda i: i["distance"])[:25]
+            out["portals"] = [{"object": p["object"], "leads_to": p["channel"], "walk_in": p["walk_in"],
+                               "distance": round(math.hypot(p["at"][0] - self.me.x, p["at"][2] - self.me.z), 1)}
+                              for p in d["portals"]]
+        out["events"] = self.new_events()
+        return out

@@ -13,6 +13,7 @@ A reverse-engineering and reimplementation project for **Microsoft V-Chat 2.0** 
 - **Formats:** avatars, private avatars, gestures and worlds are written up in [docs/formats.md](docs/formats.md). The `.wdb` description reads all 53 world files we have to their last byte.
 - **Format library:** [`python/vchatfmt`](python/) reads and writes those formats in pure Python. Every shipped world, avatar, hotlink file and palette goes through it unchanged. Its private-avatar code matches the original `vchathlp.dll` byte for byte, run in an emulator.
 - **World builder:** a [Blender add-on](blender/) opens V-Chat worlds and makes new ones. All 53 shipped worlds come back unchanged when imported and exported again.
+- **For AI agents:** an [MCP server](docs/agents.md) lets agents describe, map, check and build worlds and make avatars. V-Chat's own IRC messages for places, avatars and gestures are decoded ([docs/protocol.md](docs/protocol.md)), and joining a world as an avatar is in progress. [HANDOFF.md](HANDOFF.md) says where things stand.
 
 Nobody else has published a V-Chat decompilation, reimplementation or symbol map as of 15 December 2026. GitHub and the web were searched; see [docs/sources.md](docs/sources.md).
 
@@ -88,6 +89,9 @@ tools/vchathlp_emu.py        runs your vchathlp.dll in a CPU emulator, to test c
 python/vchatfmt/             format library: worlds, avatars, private avatars, palettes, hotlinks
 python/tests/                its tests, with optional checks against your own V-Chat files
 web/avatar-editor/           browser avatar editor: open, crop, key, preview gestures, save .png or .vwp
+python/openvchat_mcp/        MCP server that gives AI agents the worlds and avatars (docs/agents.md)
+docs/agents.md               setting up the MCP server and the add-on's scripting interface
+docs/protocol.md             V-Chat's IRC messages for places, avatars and gestures
 blender/vchat_worlds/        Blender add-on: import V-Chat worlds and export Blender scenes as worlds
 blender/tests/               its tests, including a round trip of every world you have
 tools/build_blender_addon.py builds the add-on's installable zip

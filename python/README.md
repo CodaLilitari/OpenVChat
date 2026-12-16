@@ -12,6 +12,14 @@
 | `palette` | `world.pal` | Reads and writes RIFF palettes, and says why V-Chat would reject one |
 | `hotlinks` | `hotlinks.txt` | Reads and writes web links and portals, with the client's own parsing rules |
 | `obj` | — | Exports a world's geometry as OBJ, with a material file naming its textures |
+| `image` | `.png`, `.gif` | Full-colour pictures: reads every kind of PNG and GIF, writes PNG, resizes |
+| `quantize` | — | Reduces pictures to 8-bit palettes, and makes world palettes |
+| `worldfolder` | world folders | Describes a whole world in words and data, and lists what V-Chat would have trouble with |
+| `mapview` | — | Draws a top-down map of a world |
+| `build` | world folders | Builds a world from a plain description, with no 3D tools |
+| `chatproto` | — | V-Chat's IRC messages for places, avatars and gestures ([protocol.md](../docs/protocol.md)) |
+
+[`openvchat_mcp`](openvchat_mcp/) serves these to AI agents over the Model Context Protocol; see [docs/agents.md](../docs/agents.md).
 
 ## How it was checked
 

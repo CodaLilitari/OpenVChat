@@ -369,5 +369,44 @@ class Authoring(unittest.TestCase):
                         self.assertEqual(len(unmatched(corners_b[tex], corners_a[tex], 1e-5)), 0)
 
 
+class ScriptingInterface(unittest.TestCase):
+    """The api module that agents and scripts use from inside Blender."""
+
+    @unittest.skipUnless(bpy is not None, "needs bpy")
+    def test_build_import_edit_export(self):
+        from vchat_worlds import api
+        from vchatfmt import build
+        spec = {"things": [{"kind": "room", "name": "hall", "size": [10, 4, 8]},
+                           {"kind": "box", "name": "crate", "at": [2, 0, 1], "size": [1, 1, 1], "surface": "#806040"},
+                           {"kind": "portal", "name": "portal01", "at": [0, 0, 3.9], "size": [1.5, 2.5],
+                            "server": "irc.example.org", "channel": "#Lobby"}],
+                "entry": {"at": [0, -3], "facing": 0}}
+        with tempfile.TemporaryDirectory() as tmp:
+            build.build_world(spec, os.path.join(tmp, "Built"))
+            fresh_scene()
+            report = api.import_world(os.path.join(tmp, "Built"))
+            self.assertEqual(report["counts"]["missing"], 0)
+            scene = api.describe_scene()
+            by_name = {o["vchat_name"]: o for o in scene["objects"]}
+            self.assertEqual(by_name["avatar"]["role"], "ENTRY")
+            self.assertEqual(by_name["portal01"]["portal"]["channel"], "#Lobby")
+            # V-Chat's (x, y up, z north) and Blender's (x, y north, z up) agree about where the crate is.
+            self.assertEqual(by_name["crate"]["vchat_place"][0], 2.0)
+            self.assertEqual(by_name["crate"]["vchat_place"][2], 1.0)
+            crate = [o for o in scene["objects"] if o["vchat_name"] == "crate"][0]["object"]
+            changed = api.set_object(crate, spin=50, link="url", address="https://example.org/", description="A crate")
+            self.assertEqual(changed["link"]["url"], "https://example.org/")
+            api.set_world(background="#203040", about="Edited by a script.", ambient=None)
+            out = api.export_world(os.path.join(tmp, "Edited"))
+            self.assertEqual(out["problems"], [])
+            described = api.describe_world(out["folder"])
+            self.assertIn("Edited by a script", described["text"])
+            self.assertEqual(described["data"]["background"], "#203040")
+            self.assertEqual(described["data"]["spinning"], ["crate"])
+            self.assertEqual([w["object"] for w in described["data"]["web_links"]], ["crate"])
+            with self.assertRaises(ValueError):
+                api.set_object(crate, colour="red")
+
+
 if __name__ == "__main__":
     unittest.main()
