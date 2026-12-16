@@ -50,3 +50,36 @@ its keepers' permission — `vchat_connect` refuses that host.
 
 File the outcome under HANDOFF step 3 with the screenshots kept outside the
 repo (they contain game graphics).
+
+## Drop-in swap test (after the stock-client pass above works)
+
+Builds (from each `src\` folder): `vchathlp\build.bat`;
+`vchcomp\build.ps1`, `vchpng\build.ps1`, `chatwrap\build.ps1`,
+`vcgfx20\build.ps1`. Each produces `src\<name>\build\<name>.dll` and
+runs its own checks first — never swap in a DLL whose checks are red.
+
+One at a time, relaunches between swaps; keep the client's own copy
+renamed beside it (`<name>.dll.orig` in whichever folder the install
+put it — install dir or SysWOW64) so any step rolls back instantly:
+
+1. `vchathlp.dll` — byte-verified codec; expect no visible change.
+2. `vchcomp.dll`, then `vchpng.dll` — era-source rebuilds with exact
+   export sets; watch avatar/world texture loads.
+3. `chatwrap.dll` — the real gate. Known risks, in order: the client
+   allocates chatwrap classes with **its own `sizeof`** while ours
+   are pimpl-sized; `CString` values crossing the boundary pair
+   allocators across CRT heaps (UCRT vs the client's MSVCRT/MFC42).
+   If it crashes on connect, record the faulting module/offset from
+   Event Viewer before rolling back — that offset decides whether
+   the fix is layout or allocator work. If it runs, repeat step 6
+   above and compare behavior (join, chat both ways, gestures).
+4. `vcgfx20.dll` — **observation only**: it is a COM skeleton that
+   renders nothing. Success here means the client starts, gets past
+   `CreateVCGfx` and its Init call, and fails somewhere visible and
+   recordable (which call, what HRESULT path) — that trace is the
+   specification for renderer work. Roll back immediately after.
+5. `vcgfx20` + `chatwrap` together only if each survived alone.
+
+Also on the list for this session: the V-Worlds runtime retest
+(`vworlds-revival-pub` `docs/runtime-retest-2026-12.md` — Admin
+install, `vwprops` registration, Spuck/MUD/Basic-client checks).
