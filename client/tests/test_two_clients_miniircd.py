@@ -52,31 +52,45 @@ def get_bytes(url):
 
 
 def start_miniircd(state_dir, port):
+    extra = ["--setuid", "root"] if hasattr(os, "geteuid") and os.geteuid() == 0 else []
+    ircd_args = ["--listen", "127.0.0.1", "--ports", str(port), "--state-dir", state_dir] + extra
     try:
-        import miniircd
-        cmd = [sys.executable, miniircd.__file__]
+        import miniircd  # noqa: F401
+        # Avoid slow mDNS reverse-DNS stalls in socket.getfqdn("127.0.0.1") on macOS CI runners.
+        bootstrap = (
+            "import socket, sys, miniircd; "
+            "_orig = socket.getfqdn; "
+            "socket.getfqdn = lambda n='': 'localhost' if n in ('', '127.0.0.1', '::1') else _orig(n); "
+            "miniircd.main()"
+        )
+        cmd = [sys.executable, "-c", bootstrap] + ircd_args
     except ImportError:
         exe = shutil.which("miniircd")
         if not exe:
             raise RuntimeError("miniircd not found")
-        cmd = [exe]
-    extra = ["--setuid", "root"] if hasattr(os, "geteuid") and os.geteuid() == 0 else []
+        cmd = [exe] + ircd_args
     proc = subprocess.Popen(
-        cmd + ["--listen", "127.0.0.1", "--ports", str(port), "--state-dir", state_dir] + extra,
+        cmd,
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
     )
-    deadline = time.time() + 10
+    deadline = time.time() + 20
     while time.time() < deadline:
         try:
             socket.create_connection(("127.0.0.1", port), timeout=1).close()
             return proc
         except OSError:
             if proc.poll() is not None:
-                raise RuntimeError("miniircd exited unexpectedly")
+                err = proc.stderr.read().decode("utf-8", "replace") if proc.stderr else ""
+                raise RuntimeError(f"miniircd exited unexpectedly ({proc.returncode}): {err}")
             time.sleep(0.1)
     proc.terminate()
-    raise RuntimeError("miniircd did not listen in time")
+    try:
+        _, err_b = proc.communicate(timeout=3)
+        err = err_b.decode("utf-8", "replace") if err_b else ""
+    except Exception:
+        err = ""
+    raise RuntimeError(f"miniircd did not listen in time: {err}")
 
 
 def main():
