@@ -4,7 +4,7 @@ A reverse-engineering and reimplementation project for **Microsoft V-Chat 2.0** 
 
 ## Project status
 
-**Phase 1 (survey) started on 15 December 2026. Phase 2 has begun: drop-ins for `vchathlp.dll`, `vchcomp.dll` and `vchpng.dll` are in [`src/`](src/), `chatwrap.dll` implements every method the client imports, and `vcgfx20.dll` is a loadable skeleton. None has run inside the real client yet; [docs/live-test.md](docs/live-test.md) is the plan for that session.**
+**The standalone 64-bit SDL3 client (`openvchat-client`), `libvchat`, open avatar publish server, MCP agent hooks, and Blender/web content tools are built, CI-tested across Windows, Linux, macOS, and WebAssembly, and live-verified on Windows 11 Build 26300 — including full bidirectional 3D avatar, movement, gesture, chat, and whisper interoperability with the real 1998 Microsoft `vchat20.exe` (2.0.0.220) client ([docs/live-test.md](docs/live-test.md)). Phase 2 drop-in DLLs for the original 32-bit client (`vchathlp.dll`, `vchcomp.dll`, `vchpng.dll`, `chatwrap.dll`, and the `vcgfx20.dll` skeleton) are in [`src/`](src/) and await drop-in swap testing inside `vchat20.exe`.**
 
 - **Target build:** V-Chat **2.0.0.220** (24 March 1998). The MS V-Chat Museum installer and archive.org item `2.0.0.220-vchat-2-l` both ship it.
 - **Reference builds:** 2.0.0.217 (3 February 1998), 2.0.0.172 beta (11 December 1997) and 1.1.0243 (6 March 1997). They are used to tell code from data and to follow functions across versions.
@@ -18,6 +18,20 @@ A reverse-engineering and reimplementation project for **Microsoft V-Chat 2.0** 
 - **For AI agents:** an [MCP server](docs/agents.md) (23 tools) lets agents describe, map, check and build worlds, make avatars, join worlds over IRC, and attach directly to a running 64-bit SDL3 client (`vchat_attach_client`) to drive it and see what it renders in 3D. V-Chat's own IRC messages for places, avatars and gestures are decoded ([docs/protocol.md](docs/protocol.md)). [HANDOFF.md](HANDOFF.md) says where things stand.
 
 Nobody else has published a V-Chat decompilation, reimplementation or symbol map as of 15 December 2026. GitHub and the web were searched; see [docs/sources.md](docs/sources.md).
+
+## Screenshots
+
+Captured live on Windows 11 Build `26300` against the MS V-Chat Museum `Lobby` world over local `miniircd`:
+
+| 64-bit `openvchat-client` — Modern (`SDL3 GPU: direct3d12`) | 64-bit `openvchat-client` — Classic (nearest-neighbor + `world.pal`) |
+| --- | --- |
+| ![OpenVChat Modern Direct3D 12 renderer in Lobby](docs/images/openvchat-lobby-modern-d3d12.png) | ![OpenVChat Classic renderer in Lobby](docs/images/openvchat-lobby-classic.png) |
+
+| Stock 1998 `vchat20.exe` seeing OpenVChat's `Duggan.png` walk & wave | 64-bit `openvchat-client` (D3D12) seeing 1998 `vchat20.exe`'s `CLUCK.PNG` |
+| --- | --- |
+| ![Stock 1998 Microsoft V-Chat 2.0 seeing OpenVChat's Duggan avatar waving with live chat and whisper](docs/images/vchat20-interop-duggan-wave.png) | ![64-bit OpenVChat Direct3D 12 client seeing stock 1998 vchat20.exe Cluck avatar in Lobby](docs/images/openvchat-interop-sees-vchat20.png) |
+
+> *Note: The screenshots in `docs/images/` depict Microsoft V-Chat 2.0 (1998) artwork and UI solely for documentation and interoperability verification; they are excluded from the repository's Apache-2.0 source license. OpenVChat ships none of Microsoft's binaries or world/avatar data files.*
 
 ## Module map (2.0.0.220)
 
@@ -60,7 +74,7 @@ Two constraints are already known:
 | 2. Drop-ins | `vchcomp`, `vchpng` and `vchathlp` first, each matching the original byte for byte in tests. Then `chatwrap`, then `vcgfx20` | first three done; `chatwrap` complete but untried in the client; `vcgfx20` a skeleton ([`src/`](src/)) |
 | 3. Hook | Replace `vchat20.exe` functions in batches, with a replacement ledger | — |
 | 4. Modernize | TLS and today's IRC servers in `chatwrap`, renderer, sound | — |
-| 5. Standalone | 64-bit, multi-platform client on SDL3 that reads your own V-Chat files, with a classic and a modern renderer | `libvchat`, `openvchat-client` (Classic + Modern GPU, TTS/accessibility, Emscripten WebAssembly + WS-IRC gateway), open avatar publish server, and CI portable zips / Windows NSIS installer are built and CI-tested on Windows, Linux, macOS and WebAssembly ([`libvchat/`](libvchat/), [`client/`](client/), [`python/openvchat_avatar_server/`](python/openvchat_avatar_server/), [HANDOFF-vespera.md](HANDOFF-vespera.md)); live interop test against the real V-Chat 2.0 client still to run |
+| 5. Standalone | 64-bit, multi-platform client on SDL3 that reads your own V-Chat files, with a classic and a modern renderer | **done & live-verified** — `libvchat`, `openvchat-client` (Classic + Modern SDL3 GPU, TTS/accessibility, Emscripten WebAssembly + WS-IRC gateway), open avatar publish server, and CI portable zips / Windows NSIS installer are built and CI-tested on Windows, Linux, macOS and WebAssembly ([`libvchat/`](libvchat/), [`client/`](client/), [`python/openvchat_avatar_server/`](python/openvchat_avatar_server/), [HANDOFF-vespera.md](HANDOFF-vespera.md)), and live-verified interoperating with real 1998 `vchat20.exe` on Windows 11 ([docs/live-test.md](docs/live-test.md)) |
 
 Alongside the client phases, a second track covers content:
 
@@ -76,14 +90,14 @@ A third track opens the worlds to AI agents ([docs/agents.md](docs/agents.md)):
 | Step | Goal | Status |
 | --- | --- | --- |
 | 1. Agent tools | An MCP server to describe, map, check and build worlds and make avatars, and a scripting interface for the Blender add-on | done ([`python/openvchat_mcp/`](python/openvchat_mcp/)) |
-| 2. Protocol | V-Chat's IRC messages for places, avatars and gestures | read from the binaries, not yet tested against the client ([docs/protocol.md](docs/protocol.md)) |
-| 3. Presence | Agents join worlds as avatars that V-Chat users see | done against test IRC servers and running 64-bit SDL3 clients, offered as twelve `vchat_*` tools (including `vchat_attach_client` with live 3D rendered views), also over HTTP |
-| 4. Live test | An agent and the real V-Chat 2.0 client in one channel | next |
-| 5. V-Worlds | The same hooks for the V-Worlds fork | prototype in the fork (`tools/agent/`), tested against a fake world |
+| 2. Protocol | V-Chat's IRC messages for places, avatars and gestures | **done & live-verified** against real 1998 `vchat20.exe`, including `world.adf` URL topics and live-captured wire regression tests ([docs/protocol.md](docs/protocol.md)) |
+| 3. Presence | Agents join worlds as avatars that V-Chat users see | **done** — works against real IRC servers (`miniircd`), stock 1998 `vchat20.exe`, and running 64-bit SDL3 clients; offered as twelve `vchat_*` tools (including `vchat_attach_client` with live 3D rendered views), over stdio or HTTP |
+| 4. Live test | An agent / OpenVChat client and the real V-Chat 2.0 client in one channel | **done** — live-verified on Windows 11 Build 26300: bidirectional 3D avatar visibility, movement, wave gesture, chat, and whispers with 0 crashes ([docs/live-test.md](docs/live-test.md)) |
+| 5. V-Worlds | The same hooks for the V-Worlds fork | **done & live-verified** in [vworlds-revival-pub](https://github.com/CodaLilitari/vworlds-revival-pub) (`tools/agent/`, `scripts/agent_smoke.vbs`, live two-client `OnTell` speech delivery, plus 64-bit SDL3, Edge WebView2, and QuickJS-ng) |
 
 ## Your own files
 
-OpenVChat contains none of V-Chat's files. [`tools/extract_originals.sh`](tools/extract_originals.sh) pulls the binaries out of an installer you supply, including Avatar Wizard and V-Chat Author, and checks them against the hashes in [docs/sources.md](docs/sources.md).
+OpenVChat ships none of V-Chat's binaries or world/avatar data files (only documentation screenshots of live interoperability live in `docs/images/`). [`tools/extract_originals.sh`](tools/extract_originals.sh) pulls the binaries out of an installer you supply, including Avatar Wizard and V-Chat Author, and checks them against the hashes in [docs/sources.md](docs/sources.md).
 
 ## Repository layout
 
@@ -105,6 +119,7 @@ python/openvchat_mcp/        MCP server that gives AI agents the worlds and avat
 python/openvchat_avatar_server/ Open avatar publish server speaking V-Chat 2.0's HTTP+FTP protocol + REST API
 docs/agents.md               setting up the MCP server and the add-on's scripting interface
 docs/protocol.md             V-Chat's IRC messages for places, avatars, gestures, and avatar publishing
+docs/images/                 Live Windows 11 screenshots (Classic/Modern D3D12 & 1998 vchat20.exe interop)
 blender/vchat_worlds/        Blender add-on: import V-Chat worlds and export Blender scenes as worlds
 blender/tests/               its tests, including a round trip of every world you have
 tools/build_blender_addon.py builds the add-on's installable zip

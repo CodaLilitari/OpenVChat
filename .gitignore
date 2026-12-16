@@ -8,6 +8,9 @@ workbench/
 *.adf
 *.pal
 *.png
+# Documentation screenshots under docs/images/ are explicitly allowed (not V-Chat avatars).
+!docs/images/
+!docs/images/*.png
 *.wav
 
 # Ghidra projects and decompiler output (they contain Microsoft's code).

@@ -48,7 +48,7 @@ its keepers' permission — `vchat_connect` refuses that host.
 - **Live-discovered reproduction notes for Windows 11 + `miniircd`**:
   1. Stock `chatwrap.dll` sends pre-registration `MODE :ISIRCX\r\n` and stalls 20s if unanswered; `miniircd` ignores pre-registration `MODE`, so reply `:localhost 451 * :You have not registered\r\n` via a tiny loopback proxy (or use an RFC-1459 IRCd that sends `451`).
   2. `vchat20.exe` maps the topic's `-a <url>` token (`v:{-a http://127.0.0.1:18899/lobby/world.adf}`) via `Worlds\artwork.map` and checks `world.adf` over plain HTTP (1998 WinInet cannot follow GitHub Pages' HTTP→HTTPS TLS 1.3 redirect, and Windows 11 `VirtualStore` fails `CFile::Open` on `.pal` writes under `Program Files (x86)`). Serving `NewWorlds/` on `http://127.0.0.1:18899` and mapping that URL in `artwork.map` to a writable `Lobby` folder outside `Program Files (x86)` enters 3D mode cleanly without UAC.
-  3. Screenshots are kept outside git under `C:\Users\Andrei\Downloads\V-Chat\live-test-0ae77ae\screenshots\`.
+  3. Selected README screenshots are committed in [`docs/images/`](images/) for documentation and interoperability verification (excluded from the Apache-2.0 source license); full raw wire logs and original Museum world/binary files remain outside git under `C:\Users\Andrei\Downloads\V-Chat\live-test-0ae77ae\`.
 
 ## Drop-in swap test (after the stock-client pass above works)
 

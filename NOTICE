@@ -28,7 +28,8 @@ OpenVChat is developed by Andrei Kiralv with AI collaborators, credited by name:
     publish server (V-Chat 2.0 HTTP+FTP protocol and REST API), the
     Emscripten WebAssembly browser build and RFC 6455 WebSocket-to-IRC
     gateway, cross-platform CI portable zip and Windows NSIS installer
-    packaging, and documentation
+    packaging, live Windows 11 bidirectional interoperability verification
+    against stock V-Chat 2.0, and documentation
 
 These credits are attribution notices under Section 4(d) of the Apache License,
 Version 2.0, and are covered by the OpenVChat AI Attribution Addendum
@@ -36,8 +37,10 @@ Version 2.0, and are covered by the OpenVChat AI Attribution Addendum
 
 Microsoft V-Chat was developed by the Virtual Worlds Group at Microsoft Research
 and distributed by Microsoft from 1995 to 2001. This project is not affiliated
-with or endorsed by Microsoft. It contains none of V-Chat's files: no
-executables or DLLs, worlds, avatars, art, sounds, help files or SDK documents.
-Its code and documentation use V-Chat's names for its modules, classes and
-functions where they need to identify them. All trademarks belong to their
-respective owners.
+with or endorsed by Microsoft. It contains none of V-Chat's executables, DLLs,
+worlds, avatars, art, sounds, help files, or SDK documents (the screenshots
+under docs/images/ depict live interoperability with Microsoft V-Chat 2.0
+artwork and UI solely for documentation and verification, and are excluded
+from the Apache-2.0 source license). Its code and documentation use V-Chat's
+names for its modules, classes and functions where they need to identify them.
+All trademarks belong to their respective owners.
