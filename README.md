@@ -35,7 +35,7 @@ More detail is in [docs/binary-notes.md](docs/binary-notes.md).
 | Avatar Wizard 2.0 | `AvaWiz2.exe` 2.0.0.108 | Builds avatars from ordinary images; saves public `.png` and password-locked `.vwp` avatars | Replaced by the browser [avatar editor](web/avatar-editor/) |
 | V-Chat Author 1.1 | `author11.exe` 1.10.0005 | Imports 3D Studio models, sets cameras, walls and height limits, and saves `.wdb` worlds | A Blender add-on built on `vchatfmt`, so Blender's own importers (glTF, OBJ, 3DS) feed it |
 
-Both are separate programs, so they will be replaced by new tools rather than hooked. The V-Chat SDK 1.0 beta documentation (1995) survives and is used as a reference. [docs/tools.md](docs/tools.md) has the survey.
+Both are separate programs, so they will be replaced by new tools rather than hooked. The avatar editor is live at **https://codalilitari.github.io/OpenVChat/avatar-editor/**. The V-Chat SDK 1.0 beta documentation (1995) survives and is used as a reference. [docs/tools.md](docs/tools.md) has the survey.
 
 ## Approach
 

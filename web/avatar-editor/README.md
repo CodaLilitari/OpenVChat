@@ -1,6 +1,8 @@
 # Avatar editor
 
-An open replacement for Avatar Wizard 2.0. It runs in any modern browser, on a phone too, and needs no install or server: open `index.html`, or serve this folder from any static host. Your pictures never leave your device.
+An open replacement for Avatar Wizard 2.0. It runs in any modern browser, on a phone too, and needs no install or server. Your pictures never leave your device.
+
+**Use it at https://codalilitari.github.io/OpenVChat/avatar-editor/**, or open `index.html` from this folder. Every push that changes `web/` republishes the site, after the codec tests pass (`.github/workflows/pages.yml`).
 
 What it does:
 
