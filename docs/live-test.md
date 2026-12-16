@@ -39,17 +39,16 @@ its keepers' permission — `vchat_connect` refuses that host.
 
 ## Pass bar (record each with a screenshot or log line)
 
-- The agent's avatar is visible in the client's 3D view (not `default.png`
-  fallback), moves when it walks, and plays the wave gesture.
-- Chat and whisper text arrive in the client's log; client chat reaches
-  `vchat_wait`/`vchat_look` events.
-- Event Viewer shows no new Application Error (1000) for `vchat20.exe`
-  (`0xc0000409`/`0xc0000005`) during the session.
-- Note the exact topic line the client itself writes when it creates a
-  channel, and how often places arrive (settles the last protocol unknowns).
+**Status: PASSED live on 16 December 2026 (Windows 11 Build `26300.10253`, Vespera + Andrei)** between stock 1998 `vchat20.exe` (`2.0.0.220`, nick `VChatStock`, avatar `CLUCK.PNG`) and 64-bit SDL3 `openvchat-client.exe` (Modern `SDL3 GPU: direct3d12`, nick `VesperaOVC`, avatar `Duggan.png`) over local `miniircd 2.3` (`127.0.0.1:6667`, `#V-ChatLobby`):
 
-File the outcome under HANDOFF step 3 with the screenshots kept outside the
-repo (they contain game graphics).
+- **Avatar visibility, movement & wave gesture in stock `vchat20.exe` — PASS**: `VesperaOVC`'s `Duggan.png` avatar (not `default.png`) appeared in `vchat20.exe`'s 3D Lobby (`vchat20_sees_openvchat_pos1.png`), walked across the room to a new position, turned to face `VChatStock`, and played the live wave gesture (`vchat20_sees_openvchat_wave.png`).
+- **Reverse visibility in 64-bit `openvchat-client.exe` — PASS**: `openvchat-client.exe` decoded stock `vchat20.exe`'s `X-VCHAT` packets (`CLUCK.PNG`, `at=[-9.78,-1.91,-3.71]`, heading `36`) and rendered `VChatStock`'s `CLUCK.PNG` avatar in 3D Direct3D 12 (`openvchat_sees_vchat20.png`).
+- **Chat, whisper & gestures both ways — PASS**: `vchat20.exe` logged `VesperaOVC says "Hello V-Chat 2.0 from 64-bit OpenVChat!"`, `VesperaOVC whispers to VChatStock: "Private whisper from VesperaOVC!"`, and `VesperaOVC waves.`; `openvchat-client.exe` received `VChatStock`'s chat (`Hello OpenVChat from stock 1998 V-Chat 2.0!`) and `\x01ACTION waves\x01` (`last_gesture="waves"`).
+- **Zero crashes — PASS**: `vchat20.exe` exited cleanly via `File -> Exit` with 0 Application Error events.
+- **Live-discovered reproduction notes for Windows 11 + `miniircd`**:
+  1. Stock `chatwrap.dll` sends pre-registration `MODE :ISIRCX\r\n` and stalls 20s if unanswered; `miniircd` ignores pre-registration `MODE`, so reply `:localhost 451 * :You have not registered\r\n` via a tiny loopback proxy (or use an RFC-1459 IRCd that sends `451`).
+  2. `vchat20.exe` maps the topic's `-a <url>` token (`v:{-a http://127.0.0.1:18899/lobby/world.adf}`) via `Worlds\artwork.map` and checks `world.adf` over plain HTTP (1998 WinInet cannot follow GitHub Pages' HTTP→HTTPS TLS 1.3 redirect, and Windows 11 `VirtualStore` fails `CFile::Open` on `.pal` writes under `Program Files (x86)`). Serving `NewWorlds/` on `http://127.0.0.1:18899` and mapping that URL in `artwork.map` to a writable `Lobby` folder outside `Program Files (x86)` enters 3D mode cleanly without UAC.
+  3. Screenshots are kept outside git under `C:\Users\Andrei\Downloads\V-Chat\live-test-0ae77ae\screenshots\`.
 
 ## Drop-in swap test (after the stock-client pass above works)
 

@@ -265,7 +265,33 @@ class PresenceUnits(unittest.TestCase):
         # closes with "}" and may carry a " -c" token after the world name.
         self.assertEqual(presence.topic_world("v:{-a Lobby}"), "Lobby")
         self.assertEqual(presence.topic_world("v:{-a Lobby -c 1}"), "Lobby")
+        # Real V-Chat 2.0 servers put a world.adf URL in `-a` (verified live against vchat20.exe).
+        self.assertEqual(
+            presence.topic_world("Welcome to Lobby v:{-a http://msvchat.github.io/vchat/worlds/lobby/world.adf}"),
+            "lobby",
+        )
+        self.assertEqual(
+            presence.topic_world("v:{-a http://127.0.0.1:18899/Lobby/world.adf -c}"),
+            "Lobby",
+        )
         self.assertIsNone(presence.topic_world("just chat"))
+
+    def test_stock_vchat20_live_wire_capture(self):
+        # Exact X-VCHAT packets captured live from 1998 Microsoft vchat20.exe (2.0.0.220) on Windows 11.
+        av_ctcp = b"\x01X-VCHAT \\a\\aU%\\a\xe0\xa8\xc0CLUCK.PNG\x100\x100\x100\x01"
+        tag, data = chatproto.split_ctcp(av_ctcp)
+        self.assertEqual(tag, "X-VCHAT")
+        av = chatproto.decode(data)
+        self.assertEqual((av.file, av.extra, av.private), ("CLUCK.PNG", 0, False))
+
+        pl_ctcp = b"\x01X-VCHAT \x100\\aU Xn\x1c\xc1X9\xf4\xbf\x10n\x88m\xc0$\x01"
+        tag2, data2 = chatproto.split_ctcp(pl_ctcp)
+        self.assertEqual(tag2, "X-VCHAT")
+        pl = chatproto.decode(data2)
+        self.assertAlmostEqual(pl.x, -9.776939, places=3)
+        self.assertAlmostEqual(pl.y, -1.907999, places=3)
+        self.assertAlmostEqual(pl.z, -3.711428, places=3)
+        self.assertEqual(pl.heading, 36)
 
     def test_private_avatar_round_trip(self):
         note = chatproto.AvatarNote("Mine.vwp", extra=0x1234, private=True)

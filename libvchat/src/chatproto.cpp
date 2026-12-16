@@ -448,8 +448,36 @@ std::optional<std::string> topic_world(const std::string& topic) {
             while (s < e && std::isspace(static_cast<unsigned char>(world[s]))) ++s;
             while (e > s && std::isspace(static_cast<unsigned char>(world[e - 1]))) --e;
             world = world.substr(s, e - s);
-            if (!world.empty()) return world;
-            return std::nullopt;
+            if (world.empty()) return std::nullopt;
+            // Real V-Chat 2.0 channels commonly put a world.adf URL in `-a`, e.g.
+            // `v:{-a http://msvchat.github.io/vchat/worlds/lobby/world.adf}`.
+            // Normalize such URLs/paths to the world's folder segment (`lobby`).
+            std::string path = world;
+            const size_t scheme = path.find("://");
+            if (scheme != std::string::npos) {
+                const size_t slash = path.find('/', scheme + 3);
+                path = (slash != std::string::npos) ? path.substr(slash + 1) : std::string();
+            }
+            const size_t q = path.find_first_of("?#");
+            if (q != std::string::npos) path.resize(q);
+            std::vector<std::string> parts;
+            std::string cur;
+            for (char ch : path) {
+                if (ch == '/' || ch == '\\') {
+                    if (!cur.empty()) { parts.push_back(cur); cur.clear(); }
+                } else {
+                    cur.push_back(ch);
+                }
+            }
+            if (!cur.empty()) parts.push_back(cur);
+            if (!parts.empty() && ascii_lower(parts.back()) == "world.adf") {
+                parts.pop_back();
+            }
+            if (scheme != std::string::npos || world.find('/') != std::string::npos || world.find('\\') != std::string::npos) {
+                if (!parts.empty()) return parts.back();
+                return std::nullopt;
+            }
+            return world;
         }
     }
     return std::nullopt;

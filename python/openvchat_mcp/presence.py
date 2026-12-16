@@ -62,7 +62,9 @@ class Member:
 
 def topic_world(topic):
     """The world a channel topic names, or None: V-Chat reads it from a v:{-a <world> block
-    in the topic (vchat20.exe 0x00414cff, built by 0x004060ab), never from the channel's name."""
+    in the topic (vchat20.exe 0x00414cff, built by 0x004060ab), never from the channel's name.
+    When `-a` holds a world.adf URL (as real V-Chat 2.0 servers send), returns the world's
+    folder segment (e.g. `http://.../worlds/lobby/world.adf` -> `lobby`)."""
     if not topic:
         return None
     mark = topic.find("v:{")
@@ -71,7 +73,21 @@ def topic_world(topic):
     tokens = topic[mark + 3:].split()
     for i, token in enumerate(tokens[:-1]):
         if token.lower() == "-a":
-            return tokens[i + 1].rstrip("}").strip() or None
+            raw = tokens[i + 1].rstrip("}").strip()
+            if not raw:
+                return None
+            is_url_or_path = "://" in raw or "/" in raw or "\\" in raw
+            if not is_url_or_path:
+                return raw
+            path = raw
+            if "://" in path:
+                after = path.split("://", 1)[1]
+                path = after.split("/", 1)[1] if "/" in after else ""
+            path = path.split("?", 1)[0].split("#", 1)[0]
+            parts = [p for p in path.replace("\\", "/").split("/") if p]
+            if parts and parts[-1].lower() == "world.adf":
+                parts.pop()
+            return parts[-1] if parts else None
     return None
 
 

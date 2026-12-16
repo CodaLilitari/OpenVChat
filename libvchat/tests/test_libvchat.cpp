@@ -460,7 +460,42 @@ void test_chatproto() {
 
     CHECK_EQ(topic_world("Welcome! v:{-a Lobby}").value(), std::string("Lobby"));
     CHECK_EQ(topic_world("v:{-a Gallery -c}").value(), std::string("Gallery"));
+    CHECK_EQ(topic_world("Welcome to Lobby v:{-a http://msvchat.github.io/vchat/worlds/lobby/world.adf}").value(),
+             std::string("lobby"));
+    CHECK_EQ(topic_world("v:{-a http://127.0.0.1:18899/Lobby/world.adf -c}").value(), std::string("Lobby"));
     CHECK(!topic_world("Plain chat channel").has_value());
+
+    // Live-captured wire packets from real 1998 Microsoft vchat20.exe (2.0.0.220)
+    {
+        const std::vector<uint8_t> stock_av_wire = {
+            0x01, 'X','-','V','C','H','A','T',' ',
+            '\\','a','\\','a','U','%','\\','a',0xE0,0xA8,0xC0,
+            'C','L','U','C','K','.','P','N','G',0x10,'0',0x10,'0',0x10,'0', 0x01
+        };
+        const auto sp = split_ctcp(stock_av_wire);
+        CHECK(sp.has_value() && sp->tag == "X-VCHAT");
+        const auto dec = decode(sp->data);
+        CHECK(dec.has_value() && std::holds_alternative<AvatarNote>(*dec));
+        const auto& av = std::get<AvatarNote>(*dec);
+        CHECK_EQ(av.file, std::string("CLUCK.PNG"));
+        CHECK_EQ(av.extra, uint16_t(0));
+        CHECK(!av.is_private);
+
+        const std::vector<uint8_t> stock_pl_wire = {
+            0x01, 'X','-','V','C','H','A','T',' ',
+            0x10,'0','\\','a','U',' ','X','n',0x1C,0xC1,'X','9',0xF4,0xBF,
+            0x10,'n',0x88,'m',0xC0,'$', 0x01
+        };
+        const auto spp = split_ctcp(stock_pl_wire);
+        CHECK(spp.has_value() && spp->tag == "X-VCHAT");
+        const auto decp = decode(spp->data);
+        CHECK(decp.has_value() && std::holds_alternative<Place>(*decp));
+        const auto& pl = std::get<Place>(*decp);
+        CHECK(std::abs(pl.x - (-9.776939f)) < 1e-3f);
+        CHECK(std::abs(pl.y - (-1.907999f)) < 1e-3f);
+        CHECK(std::abs(pl.z - (-3.711428f)) < 1e-3f);
+        CHECK_EQ(pl.heading, uint8_t(36));
+    }
 
     // Bearing / heading
     CHECK_EQ(heading_from_bearing(0.0), uint8_t(64));
