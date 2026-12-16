@@ -121,7 +121,7 @@ The client keeps each world in its own folder, with a shared folder for things e
   Worlds\<world>\
     Data\       world.wdb, world.pal, hotlinks.txt, about.txt
     Images\     textures (.gif)
-    Sounds\     sound.htm and its .wav and .mid files
+    Sounds\     sound.htm and its .wav files
     Avatars\    avatars only this world offers
   Shared\
     Avatars\    avatars every world offers
@@ -252,9 +252,14 @@ The client can also save this file (`IVCScene::SaveHotlinks`), for homespaces. I
 
 In 2.0, a world's sounds are not loaded by file name. `sound.htm` is a small web page holding one ActiveX object, CLSID `29C8D820-0835-11D1-BE97-0000F803A923`. `vchat20.exe` itself contains that class ID and the names of the node types, ProgIDs beginning `DSDS.1.0.MediaNode`. The page's parameters build a graph of nodes:
 
-- `Channel` nodes, one for each event: `BACKGND`, `COLLIDE`, `ENTRY`, `EXIT` and `PORTAL`. The client also names a `TRANSITION` event.
-- `URLWav` and `MIDISrc` nodes, which name the sound files (`song.wav`, `song2.wav`, `song.mid`, `collide.wav`, `enter.wav`, `exit.wav`, `portal.wav`).
-- `Loop` nodes, which repeat them.
+- `Channel` nodes, one for each event the client fires: `BACKGND01` (the world's background sound, started on entry), `COLLIDE01` (bumping into a wall), `ENTRY01` (someone arrives), `EXIT01` (someone leaves) and `PORTAL01` (taking a portal). The client also names a `TRANSITION` event.
+- `URLWav` nodes, each naming one `.wav` file in the world's `Sounds` folder or `Shared\Sounds` (`song.wav`, `song2.wav`, `collide.wav`, `enter.wav`, `exit.wav`, `portal.wav` and so on), with a `CacheTime`.
+- `Loop` nodes, with `Iterations:-1` to repeat forever, for background songs.
+- `Mix` nodes, which play several inputs at once (DefHomespace's two background songs, for example).
+
+Each node is a `PARAM` named `Nodes(n)`, its value a type and comma-separated `key:value` settings. Each `Connections(n)` wires an output to an input as `node:pin-node:pin`. `Shared\Sounds\Sound.htm` is the default: the four event sounds and no background.
+
+Every shipped world's sounds are WAV files: across the 30 `sound.htm` files there are only `Channel`, `URLWav`, `Loop` and `Mix` nodes, and the sound folders hold 105 `.wav` files and nothing else. The client knows more node types (its ProgIDs name `MIDISrc`, `Reverb`, `Sequence`, `Append`, `Envelope`, `Clip`, `Speed`, `Splitter` and `Resample`), but no shipped world uses them. A replacement only has to play WAVs, loop them and mix them.
 
 The 1995 SDK, written for V-Chat 1.0, simply had a world ship sound files with fixed names, most of them the ones above.
 

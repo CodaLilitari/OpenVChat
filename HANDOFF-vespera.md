@@ -50,7 +50,8 @@ Measure before you change, and keep each lane on its own branch. A, D and E can 
 - Finish line: every world, avatar, palette and hotlinks file round-trips byte for byte, matching `python/tests`.
 
 **B. The new client, 64-bit on SDL3.**
-- It needs a window, input (keyboard, mouse, gamepad), audio, the IRC session (port `python/openvchat_mcp/presence.py`), world loading from the user's own V-Chat folder, and avatars as camera-facing sprites that play V-Chat's gesture timelines. It also needs chat, the member list, whispers, portals and hotlinks.
+- It needs a window, input (keyboard, mouse, gamepad), world sounds, the IRC session (port `python/openvchat_mcp/presence.py`), world loading from the user's own V-Chat folder, and avatars as camera-facing sprites that play V-Chat's gesture timelines. It also needs chat, the member list, whispers, portals and hotlinks.
+- World sounds come from each world's `Sounds\sound.htm`, a small node graph for Microsoft's MediaGraph ActiveX control. Read the graph's parameters and play it through SDL3 audio. Every shipped world uses only WAV files: event sounds, looping background songs and a mixer. [docs/formats.md](docs/formats.md#soundhtm) has the details.
 - Pick the UI toolkit (Dear ImGui over SDL3 is the quick option) and say why in the docs.
 - Put a renderer interface in front of two backends:
   - **classic:** looks like V-Chat. Nearest sampling, the world's palette, and the drawing qualities from the `.wdb` (unlit, flat, Gouraud, wire).
@@ -94,7 +95,6 @@ Ask him before the rest:
 - Linux and macOS builds of the new client (SDL3 makes this cheap)
 - A browser build: SDL3 under Emscripten, with an IRC gateway over WebSocket
 - An open avatar server that speaks the publish handshake in `docs/protocol.md`, since Microsoft's is gone
-- World sounds through SDL3 audio with a small MIDI synthesizer, in place of the MediaGraph ActiveX
 - Accessibility: chat for screen readers, text-to-speech, gestures announced in text
 - Hardening the fork's network code against hostile input (fuzzing its marshalling and protocol)
 - A portable zip and an installer built by CI
