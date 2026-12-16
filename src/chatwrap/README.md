@@ -1,7 +1,8 @@
 # chatwrap.dll drop-in (Phase 2, socket core)
 
-**Status: loadable, plain-IRC core working; IRCX and most message
-types still missing.** This builds a 32-bit `chatwrap.dll` exporting
+**Status: loadable; every client-imported method implemented
+(plain IRC and the IRCX reply/send surface); unproven against the
+real client.** This builds a 32-bit `chatwrap.dll` exporting
 the 61 symbols `vchat20.exe` imports, under their exact MSVC mangled
 names. `ChatInitialize`/`Terminate`, `Connect`, `Login`, `JoinChannel`,
 channel/member messaging, `CWMSG` queues (`Peek`/`Wait`/`FreeMessage`),
@@ -13,18 +14,20 @@ reply family (login `0xfa3`, WHOIS/WHO/LIST/MOTD results, generic
 every setter out with the original's operator gates), and the
 `WhoIs`/`ListChannels`/`SendMOTDRequest`/`Kick` sends behave against
 real and scripted IRC servers
-(`check.exe live`, two sockets through miniircd). Unimplemented
-operations return `E_NOTIMPL` (0x80004001). The full inventory and
-build order are in [docs/chatwrap-dropin-plan.md](../../docs/chatwrap-dropin-plan.md).
+(`check.exe live`/`modes`/`numerics` through miniircd and the
+scripted `fakeircd.py`). The full inventory and build order are in
+[docs/chatwrap-dropin-plan.md](../../docs/chatwrap-dropin-plan.md).
 
 Not yet proven against the real client: object layouts are this
-implementation's own (pimpl) and `ChatStatus` values are unrecovered.
-The CWMSG payload conventions now follow the original's
-`Handle*Message`/`Handle*CTCP` decompilation exactly: channel
-`0xfc1`/`0xfc3` carry member/text/nick-on-lookup-failure, direct
-`0xfc2`/`0xfc4` carry unresolved/sender/text, and CTCP diverts to
-`0xfd1`/`0xfd0` with a `{member, nick, 0, data, len, notice}` payload
-(all exercised by `check.exe live`).
+implementation's own (pimpl), and the original's Connect-time
+`MODE ISIRCX` probe (with its 20-second wait) is deliberately not
+replicated — `IsIRCX` latches only if a server volunteers an 800.
+The CWMSG payload conventions follow the original's decompilation
+exactly, cross-checked against its own copy/free switch tables:
+channel `0xfc1`/`0xfc3` carry member/text/nick-on-lookup-failure,
+direct `0xfc2`/`0xfc4` carry a recipient string array, sender and
+text, and CTCP diverts to `0xfd1`/`0xfd0` with a
+`{member, nick, recipients, data, len, notice}` payload.
 
 ## Build
 

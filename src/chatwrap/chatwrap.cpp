@@ -2,8 +2,11 @@
  *
  * Working: ChatInitialize/ChatTerminate (Winsock), Connect, Login,
  * JoinChannel, Leave, channel/member SendCTCP + SendMessageA,
- * SendPrivMessage(List), raw Send, Close, IsConnected/IsIRCX (plain IRC
- * only, so 0), WhoIs/ListChannels/SendMOTDRequest, Kick, channel
+ * SendPrivMessage(List), raw Send, Close, IsConnected/IsIRCX (the
+ * original's HRESULT-style 0=yes; latches on an 800 reply — the
+ * Connect-time MODE ISIRCX probe with its 20 s wait is deliberately
+ * not replicated), IRCX LISTX/PROP sends and replies,
+ * WhoIs/ListChannels/SendMOTDRequest, Kick, channel
  * modes end to end (MODE/324/367/368 in; SetMode/SetKey/SetUserLimit/
  * SetSecurity/AddBan/RemoveBan/ListBans/SetStatus out, with the
  * original's operator gates), GetNickName/GetServer/GetName/GetTopic/
@@ -91,6 +94,14 @@
 #define CWMSG_INVITE_RECEIVED 0xfae
 #define CWMSG_INVITING 0xfc8
 #define CWMSG_YOURE_OPERATOR 0xfc9
+#define CWMSG_PROP_ITEM 0xfd3
+#define CWMSG_PROP_END 0xfd4
+#define CWMSG_IRCX_REPLY 0xfd5
+#define CWMSG_LISTX_ITEM 0xfd6
+#define CWMSG_LISTX_PICS 0xfd7
+#define CWMSG_LISTX_END 0xfd8
+#define CWMSG_LISTX_TRUNCATED 0xfd9
+#define CHAT_E_NOTIRCX ((long)0x8004001CL) /* ListX on a plain-IRC server */
 #define CWMSG_CHANNEL_MESSAGE 0xfc1 /* +2 for NOTICE (0xfc3) */
 #define CWMSG_DIRECT_MESSAGE 0xfc2  /* +2 for NOTICE (0xfc4) */
 #define CWMSG_DIRECT_CTCP 0xfd0
@@ -280,6 +291,29 @@ struct MessageQueue {
                             dup_ptr_or_null(reinterpret_cast<const char *>(src[k])));
                 }
                 out->dwParam1 = reinterpret_cast<unsigned long>(copy);
+            } else if (m->wType == CWMSG_PROP_ITEM) {
+                out->dwParam1 = reinterpret_cast<unsigned long>(
+                    dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam1)));
+                out->dwParam2 = reinterpret_cast<unsigned long>(
+                    dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam2)));
+                out->dwParam3 = reinterpret_cast<unsigned long>(
+                    dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam3)));
+            } else if (m->wType == CWMSG_LISTX_ITEM) {
+                unsigned long *src =
+                    reinterpret_cast<unsigned long *>(m->dwParam1);
+                unsigned long *copy = static_cast<unsigned long *>(calloc(5, 4));
+                if (src && copy) {
+                    for (int k = 0; k < 5; k++)
+                        copy[k] = src[k];
+                    for (int k = 0; k < 3; k++)
+                        copy[k] = reinterpret_cast<unsigned long>(
+                            dup_ptr_or_null(reinterpret_cast<const char *>(src[k])));
+                }
+                out->dwParam1 = reinterpret_cast<unsigned long>(copy);
+            } else if (m->wType == CWMSG_PROP_END ||
+                       m->wType == CWMSG_LISTX_PICS) {
+                out->dwParam1 = reinterpret_cast<unsigned long>(
+                    dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam1)));
             } else if (m->wType == CWMSG_INVITE_RECEIVED ||
                        m->wType == CWMSG_INVITING) {
                 out->dwParam1 = reinterpret_cast<unsigned long>(
@@ -384,6 +418,7 @@ struct SocketImpl {
     CRITICAL_SECTION lock;
     bool loggedIn;
     bool whoisMemberUpdated; /* first 311 of a batch fills member names */
+    bool isIrcx;             /* an 800 reply was seen */
     bool whoMemberUpdated;   /* same gate for 352, reset by 315 */
     std::string server;
     std::string nick;
@@ -391,7 +426,7 @@ struct SocketImpl {
     std::vector<CChatChannel *> channels;
     SocketImpl()
         : sock(INVALID_SOCKET), thread(NULL), stopEvent(NULL), loggedIn(false),
-          whoisMemberUpdated(false), whoMemberUpdated(false)
+          whoisMemberUpdated(false), whoMemberUpdated(false), isIrcx(false)
     {
         InitializeCriticalSection(&lock);
     }
@@ -754,7 +789,7 @@ void handle_line(CChatSocket *self, SocketImpl *impl, const std::string &text)
          * adopts the echoed nick and posts 0xfa3, then dispatches. */
         int code = atoi(line.command.c_str());
         const std::vector<std::string> &pa = line.params;
-        if (!impl->loggedIn) {
+        if (!impl->loggedIn && code != 800) {
             EnterCriticalSection(&impl->lock);
             impl->loggedIn = true;
             if (!pa.empty() && !pa[0].empty())
@@ -997,6 +1032,60 @@ void handle_line(CChatSocket *self, SocketImpl *impl, const std::string &text)
             return;
         case 376:
             impl->queue.post(new_message(CWMSG_MOTD_END, 0, 0, 0));
+            return;
+        case 800:
+            impl->isIrcx = true;
+            impl->queue.post(new_message(CWMSG_IRCX_REPLY, 0, 0, 0));
+            return;
+        case 812: {
+            if (pa.size() < 6)
+                break;
+            unsigned long *record =
+                static_cast<unsigned long *>(calloc(5, 4));
+            if (record) {
+                record[0] =
+                    reinterpret_cast<unsigned long>(dup_ptr_or_null(pa[1].c_str()));
+                record[1] =
+                    reinterpret_cast<unsigned long>(dup_ptr_or_null(pa[5].c_str()));
+                record[2] =
+                    reinterpret_cast<unsigned long>(dup_ptr_or_null(pa[2].c_str()));
+                record[3] = static_cast<unsigned long>(atoi(pa[3].c_str()));
+                record[4] = static_cast<unsigned long>(atoi(pa[4].c_str()));
+            }
+            impl->queue.post(new_message(
+                CWMSG_LISTX_ITEM, reinterpret_cast<unsigned long>(record), 0, 0));
+            return;
+        }
+        case 813:
+            if (pa.size() < 2)
+                break;
+            impl->queue.post(new_message(
+                CWMSG_LISTX_PICS,
+                reinterpret_cast<unsigned long>(dup_ptr_or_null(pa[1].c_str())),
+                0, 0));
+            return;
+        case 816:
+            impl->queue.post(new_message(CWMSG_LISTX_TRUNCATED, 0, 0, 0));
+            return;
+        case 817:
+            impl->queue.post(new_message(CWMSG_LISTX_END, 0, 0, 0));
+            return;
+        case 818:
+            if (pa.size() < 4)
+                break;
+            impl->queue.post(new_message(
+                CWMSG_PROP_ITEM,
+                reinterpret_cast<unsigned long>(dup_ptr_or_null(pa[1].c_str())),
+                reinterpret_cast<unsigned long>(dup_ptr_or_null(pa[2].c_str())),
+                reinterpret_cast<unsigned long>(dup_ptr_or_null(pa[3].c_str()))));
+            return;
+        case 819:
+            if (pa.size() < 2)
+                break;
+            impl->queue.post(new_message(
+                CWMSG_PROP_END,
+                reinterpret_cast<unsigned long>(dup_ptr_or_null(pa[1].c_str())),
+                0, 0));
             return;
         default:
             break;
@@ -1366,6 +1455,25 @@ void __cdecl CChatSocket::FreeMessage(tagCWMSG *message)
         }
         break;
     }
+    case CWMSG_PROP_ITEM:
+        free(reinterpret_cast<void *>(message->dwParam1));
+        free(reinterpret_cast<void *>(message->dwParam2));
+        free(reinterpret_cast<void *>(message->dwParam3));
+        break;
+    case CWMSG_LISTX_ITEM: {
+        unsigned long *record =
+            reinterpret_cast<unsigned long *>(message->dwParam1);
+        if (record) {
+            for (int i = 0; i < 3; i++)
+                free(reinterpret_cast<void *>(record[i]));
+            free(record);
+        }
+        break;
+    }
+    case CWMSG_PROP_END:
+    case CWMSG_LISTX_PICS:
+        free(reinterpret_cast<void *>(message->dwParam1));
+        break;
     case CWMSG_INVITE_RECEIVED:
     case CWMSG_INVITING:
         free(reinterpret_cast<void *>(message->dwParam1));
@@ -1542,7 +1650,13 @@ int CChatSocket::IsConnected(void)
     return yes;
 }
 
-long CChatSocket::IsIRCX(void) { return 0; }
+long CChatSocket::IsIRCX(void)
+{
+    /* 0 means "yes" (the client tests == 0 before LISTX/PROP). We do
+     * not run the original's Connect-time MODE ISIRCX probe with its
+     * 20-second wait; the flag latches if a server volunteers an 800. */
+    return impl_of(this)->isIrcx ? 0 : 1;
+}
 
 long CChatSocket::Login(const char *nick, const char *user, const char *password,
                         const char *realName)
@@ -1711,14 +1825,30 @@ long CChatSocket::ListChannels(const char *mask)
     return send_line(impl_of(this), line) ? 0 : CHAT_E_SOCKET;
 }
 
-long CChatSocket::ListXChannelsPICS(const char *) { return CHAT_E_NOTIMPL; }
+long CChatSocket::ListXChannelsPICS(const char *mask)
+{
+    if (!impl_of(this)->isIrcx)
+        return CHAT_E_NOTIRCX;
+    std::string line = "LISTX";
+    if (mask && *mask)
+        line += std::string(" ") + mask;
+    return send_line(impl_of(this), line) ? 0 : CHAT_E_SOCKET;
+}
 
 long CChatSocket::SendMOTDRequest(void)
 {
     return send_line(impl_of(this), "MOTD") ? 0 : CHAT_E_SOCKET;
 }
 
-long CChatSocket::SendPropCommand(const char *, const char *) { return CHAT_E_NOTIMPL; }
+long CChatSocket::SendPropCommand(const char *target, const char *prop)
+{
+    if (!target || !*target || !prop || !*prop)
+        return CHAT_E_INVALIDARG;
+    return send_line(impl_of(this),
+                     std::string("PROP ") + target + " " + prop)
+               ? 0
+               : CHAT_E_SOCKET;
+}
 
 long CChatSocket::WhoIs(const char *nick)
 {

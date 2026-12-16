@@ -95,6 +95,17 @@ def serve(conn, log):
                 send(":fake 353 %s = #room :%s @pal +lurker" % (nick, nick))
                 send(":fake 366 %s #room :End of NAMES" % nick)
                 joined.set()
+            elif cmd == "MODE" and len(parts) >= 2 and parts[1] == "ISIRCX":
+                send(":fake 800 %s :IRCX enabled" % state["nick"])
+            elif cmd == "LISTX":
+                nick = state["nick"]
+                send(":fake 812 %s #room lang 3 1 :Lobby topic" % nick)
+                send(":fake 813 %s PICS-1.0" % nick)
+                send(":fake 817 %s :End of LISTX" % nick)
+            elif cmd == "PROP":
+                nick = state["nick"]
+                send(":fake 818 %s #room OWNERKEY :secret9" % nick)
+                send(":fake 819 %s #room :End of properties" % nick)
             elif cmd == "MODE" and len(parts) == 2:
                 send(":fake 324 %s #room +" % state["nick"])
             elif cmd == "MODE" and len(parts) >= 3 and parts[2] == "b":

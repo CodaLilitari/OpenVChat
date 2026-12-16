@@ -26,10 +26,17 @@ NULL-terminated recipient string array at +4 (and in direct-CTCP
 payloads), and peek-copies of CTCP data are binary-safe. Verified by
 `check.exe numerics`. INVITE (`0xfae`), 341 inviting (`0xfc8`,
 channel-routed when we are on it), 381 (`0xfc9`) and the ERROR verb
-(`0xfa2` with its fixed `0x2ee1` code) are done too, so step 4's
-plain-IRC surface is complete; only IRCX remains (`IsIRCX`,
-`ListXChannelsPICS`, `SendPropCommand`, and the 800/812+ replies),
-which the plan sequences after plain IRC — that gate is now met. `chatwrap.dll` (81,408 bytes,
+(`0xfa2` with its fixed `0x2ee1` code) are done too. IRCX: the reply
+surface (800→`0xfd5`, LISTX 812/813/817, PROP 818/819) and both sends
+(`ListXChannelsPICS` gated with `0x8004001C` off-IRCX,
+`SendPropCommand`) are implemented, and `IsIRCX` returns the
+original's HRESULT-style value (0 = yes; the earlier stub returned 0
+unconditionally, which would have told the client every server is
+IRCX — caught by reading `SetIRCXFlag`). Deliberately not replicated:
+the Connect-time `MODE ISIRCX` probe and its 20-second wait; our flag
+latches only if a server volunteers an 800. With that, every one of
+the 61 client-imported methods is implemented; no `E_NOTIMPL`
+remains among them. Step 5 (live swap check) is the open gate. `chatwrap.dll` (81,408 bytes,
 2.0.0.220) is V-Chat's IRC/IRCX engine: three C++ classes exported by
 mangled name, **231 exports** in total. It imports only KERNEL32 (17),
 USER32 (1), MFC42 (39) and MSVCRT (16); sockets come from MFC's

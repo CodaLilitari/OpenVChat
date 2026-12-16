@@ -474,6 +474,9 @@ static int modes(int port, const char *logPath)
     }
     expect("modes: the script ops us last",
            wait_status(room, "modey", CHATSTATUS_OPERATOR, 8000));
+    expect("modes: no 800 seen, so IsIRCX stays nonzero (no)",
+           a->IsIRCX() == 1 &&
+           a->ListXChannelsPICS(NULL) == (long)0x8004001CL);
 
     expect("modes: SetMode sends the signed-letter delta",
            room->SetMode(0x08) == 0);
@@ -758,6 +761,52 @@ static int numerics(int port)
         }
         expect("numerics: ERROR posts 0xfa2 with code 0x2ee1", ok);
     }
+    {
+        tagCWMSG msg = {0};
+        expect("numerics: IsIRCX is no and LISTX refuses before 800",
+               a->IsIRCX() == 1 &&
+               a->ListXChannelsPICS(NULL) == (long)0x8004001CL);
+        const char *probe = "MODE ISIRCX\r\n";
+        int ok = a->Send((void *)probe, (unsigned long)strlen(probe)) == 0 &&
+                 wait_socket(a, 0xfd5, &msg);
+        if (ok)
+            CChatSocket::FreeMessage(&msg);
+        expect("numerics: 800 posts 0xfd5 and latches IRCX on",
+               ok && a->IsIRCX() == 0);
+        ok = a->ListXChannelsPICS(NULL) == 0 && wait_socket(a, 0xfd6, &msg);
+        if (ok) {
+            unsigned long *r = reinterpret_cast<unsigned long *>(msg.dwParam1);
+            ok = r && streq(r[0], "#room") && streq(r[1], "Lobby topic") &&
+                 streq(r[2], "lang") && r[3] == 3 && r[4] == 1;
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("numerics: 812 posts the 0xfd6 LISTX record", ok);
+        ok = wait_socket(a, 0xfd7, &msg);
+        if (ok) {
+            ok = streq(msg.dwParam1, "PICS-1.0");
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("numerics: 813 posts 0xfd7", ok);
+        ok = wait_socket(a, 0xfd8, &msg);
+        if (ok)
+            CChatSocket::FreeMessage(&msg);
+        expect("numerics: 817 posts 0xfd8", ok);
+        ok = a->SendPropCommand("#room", "OWNERKEY") == 0 &&
+             wait_socket(a, 0xfd3, &msg);
+        if (ok) {
+            ok = streq(msg.dwParam1, "#room") &&
+                 streq(msg.dwParam2, "OWNERKEY") &&
+                 streq(msg.dwParam3, "secret9");
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("numerics: 818 posts 0xfd3 target/prop/value", ok);
+        ok = wait_socket(a, 0xfd4, &msg);
+        if (ok) {
+            ok = streq(msg.dwParam1, "#room");
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("numerics: 819 posts 0xfd4", ok);
+    }
 
     room->Release();
     expect("numerics: Close", a->Close("bye") == 0);
@@ -812,8 +861,13 @@ int __cdecl main(int argc, char **argv)
            socket->WhoIs("x") == (long)0x8004000FL &&
            socket->ListChannels(NULL) == (long)0x8004000FL &&
            socket->SendMOTDRequest() == (long)0x8004000FL);
-    expect("SendPropCommand (IRCX) still E_NOTIMPL",
-           socket->SendPropCommand("#x", "y") == (long)0x80004001L);
+    expect("SendPropCommand validates then needs a socket",
+           socket->SendPropCommand(NULL, "y") == (long)0x80070057L &&
+           socket->SendPropCommand("#x", "y") == (long)0x8004000FL);
+    expect("IsIRCX is nonzero (no) before any 800 reply",
+           socket->IsIRCX() == 1);
+    expect("ListXChannelsPICS refuses a plain server with 0x8004001C",
+           socket->ListXChannelsPICS(NULL) == (long)0x8004001CL);
     expect("final Release destroys", socket->Release() == 0);
 
     tagCWMSG *message = (tagCWMSG *)calloc(1, sizeof(tagCWMSG));
