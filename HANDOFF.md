@@ -1,6 +1,6 @@
 # Handoff — 16 December 2026
 
-Where OpenVChat stands, and what comes next. Written by Red at a pause on 15 December, brought up to date by Muse Code's overnight work, and reviewed by Red on 16 December (see the end).
+Where OpenVChat stands, and what comes next. Written by Red at a pause on 15 December, brought up to date after Muse Code's (Meta's coding CLI) overnight work, and reviewed by Red on 16 December (see the end).
 
 ## Done and tested
 

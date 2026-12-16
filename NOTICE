@@ -11,6 +11,13 @@ OpenVChat is developed by Andrei Kiralv with AI collaborators, credited by name:
     world descriptions, maps and the world builder from descriptions), the
     reading of V-Chat's IRC protocol, and documentation
 
+  Muse Code (by Meta) — the presence sessions' tests against IRC servers,
+    the vchat_* presence tools, the HTTP transport, further protocol
+    findings (the channel topic's world block, the place broadcast
+    interval, private avatars, the avatar publish handshake), the Phase 2
+    drop-ins for vchathlp, vchcomp, vchpng and chatwrap, the vcgfx20
+    skeleton, the live-test runbook, and documentation
+
 These credits are attribution notices under Section 4(d) of the Apache License,
 Version 2.0, and are covered by the OpenVChat AI Attribution Addendum
 (LICENSE-ADDENDUM.md).
