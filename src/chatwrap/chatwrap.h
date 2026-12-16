@@ -13,8 +13,9 @@
  *   here; the skeleton's minimal implementation is in chatwrap.cpp and is
  *   NOT yet safe to hand to a real MFC42 caller beyond empty strings
  *   (allocator pairing across CRT heaps is unresolved - see the plan).
- * - ChatStatus enumerator VALUES are not recovered yet; the type name is
- *   all the mangling encodes. Do not rely on the placeholder values.
+ * - ChatStatus values are recovered (member +0x2c): 0 plain, 1 from
+ *   NAMES '+' / MODE +v, 2 from NAMES '@' / MODE +o. Enumerator NAMES
+ *   here are ours; only the type name enters the mangling.
  * - tagCWMSG: heap messages posted to the client. Base size 0x10 (52 of
  *   the allocation sites), variants up to 0x70; wType at +0, payload
  *   dwords at +4/+8/+0xC. Freed with the static FreeMessage.
@@ -30,7 +31,9 @@ struct tagCWMSG {
 };
 
 enum ChatStatus {
-    CHATSTATUS_PLACEHOLDER = 0 /* enumerator values not yet recovered */
+    CHATSTATUS_NONE = 0,
+    CHATSTATUS_VOICE = 1,    /* NAMES '+', MODE +v ("visible") */
+    CHATSTATUS_OPERATOR = 2  /* NAMES '@', MODE +o */
 };
 
 class CString {

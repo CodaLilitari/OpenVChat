@@ -71,6 +71,27 @@ static int wait_member_msg(CChatChannel *channel, unsigned short type,
     return 0;
 }
 
+/* Waits for the next channel message of `type`, freeing anything else.
+ * On success *out owns the payload. */
+static int wait_type(CChatChannel *channel, unsigned short type, tagCWMSG *out,
+                     unsigned long timeoutMs)
+{
+    unsigned long deadline = GetTickCount() + timeoutMs;
+    while (GetTickCount() < deadline) {
+        tagCWMSG msg;
+        if (channel->PeekMessageA(&msg, 0, TRUE) == 0) {
+            if (msg.wType == type) {
+                *out = msg;
+                return 1;
+            }
+            CChatSocket::FreeMessage(&msg);
+        } else {
+            Sleep(20);
+        }
+    }
+    return 0;
+}
+
 static CChatChannel *join_and_wait(CChatSocket *socket, const char *channelName)
 {
     if (socket->JoinChannel(channelName, NULL) != 0)
@@ -187,6 +208,31 @@ static int live(int port)
     }
 
     {
+        expect("live: SetKey without operator status is 0x8004001B",
+               roomA->SetKey("nope") == (long)0x8004001BL);
+        const char *rawMode = "MODE #room +k secret\r\n";
+        tagCWMSG key = {0};
+        int ok = a->Send((void *)rawMode, (unsigned long)strlen(rawMode)) == 0 &&
+                 wait_type(roomB, 0xfb4, &key, 8000);
+        if (ok) {
+            ok = key.dwParam2 == 1 && key.dwParam1 &&
+                 strcmp((const char *)key.dwParam1, "secret") == 0 &&
+                 strcmp((const char *)roomB->GetKey(), "secret") == 0;
+            CChatSocket::FreeMessage(&key);
+        }
+        expect("live: MODE +k posts 0xfb4 and sets the key", ok);
+        const char *rawUnkey = "MODE #room -k\r\n";
+        ok = a->Send((void *)rawUnkey, (unsigned long)strlen(rawUnkey)) == 0 &&
+             wait_type(roomB, 0xfb4, &key, 8000);
+        if (ok) {
+            ok = key.dwParam2 == 0 &&
+                 strcmp((const char *)roomB->GetKey(), "") == 0;
+            CChatSocket::FreeMessage(&key);
+        }
+        expect("live: MODE -k without an argument clears the key", ok);
+    }
+
+    {
         tagCWMSG selfFac = {0};
         tagCWMSG chanFac = {0};
         int ok = b->ChangeNick("bwick2") == 0 &&
@@ -270,10 +316,238 @@ static int live(int port)
     return failures;
 }
 
+static int status_is(CChatChannel *channel, const char *nick, ChatStatus want)
+{
+    CChatMember *m = channel->LookupMember(nick);
+    if (!m)
+        return 0;
+    int ok = m->GetStatus() == want;
+    m->Release();
+    return ok;
+}
+
+static int wait_status(CChatChannel *channel, const char *nick, ChatStatus want,
+                       unsigned long timeoutMs)
+{
+    unsigned long deadline = GetTickCount() + timeoutMs;
+    while (GetTickCount() < deadline) {
+        if (status_is(channel, nick, want))
+            return 1;
+        Sleep(20);
+    }
+    return status_is(channel, nick, want);
+}
+
+/* The fake holds the log open for append, so open it once, retrying
+ * briefly, and count needles in memory. */
+static char g_logBuf[65536];
+
+static int load_log(const char *path)
+{
+    for (int tries = 0; tries < 20; tries++) {
+        HANDLE h = CreateFileA(path, GENERIC_READ,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (h != INVALID_HANDLE_VALUE) {
+            DWORD got = 0;
+            ReadFile(h, g_logBuf, sizeof g_logBuf - 1, &got, NULL);
+            CloseHandle(h);
+            g_logBuf[got] = '\0';
+            return 1;
+        }
+        Sleep(50);
+    }
+    return 0;
+}
+
+static int count_in_log(const char *needle)
+{
+    int count = 0;
+    for (const char *at = g_logBuf; (at = strstr(at, needle)) != NULL; at++)
+        count++;
+    return count;
+}
+
+/* Mode handling against fakeircd.py, which scripts MODE lines miniircd
+ * cannot speak. The fake logs our wire lines to `logPath`. */
+static int modes(int port, const char *logPath)
+{
+    char server[64];
+    _snprintf_s(server, sizeof server, _TRUNCATE, "127.0.0.1:%d", port);
+    expect("modes: ChatInitialize", ChatInitialize() == 0);
+    CChatSocket *a = new CChatSocket();
+    expect("modes: Connect+Login",
+           a->Connect(server) == 0 && a->Login("modey", "modey", NULL, "Mode Y") == 0);
+    CChatChannel *room = join_and_wait(a, "#room");
+    expect("modes: joined #room", room != NULL);
+    if (!room)
+        return failures;
+
+    {
+        tagCWMSG msg = {0};
+        int ok = wait_type(room, 0xfbb, &msg, 8000);
+        if (ok) {
+            ok = msg.dwParam1 == 0 && msg.dwParam2 == 0xFFFFFFFFUL &&
+                 msg.dwParam3 == 1;
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("modes: first 0xfbb carries the ctor defaults as old values", ok);
+    }
+    expect("modes: NAMES prefixes become statuses",
+           status_is(room, "pal", CHATSTATUS_OPERATOR) &&
+           status_is(room, "lurker", CHATSTATUS_VOICE) &&
+           status_is(room, "modey", CHATSTATUS_NONE));
+    CChatMember *lurker = room->LookupMember("lurker");
+    expect("modes: lurker member held", lurker != NULL);
+    expect("modes: setters refuse a non-operator with 0x8004001B",
+           room->SetKey("x") == (long)0x8004001BL &&
+           room->SetMode(8) == (long)0x8004001BL &&
+           room->SetUserLimit(5) == (long)0x8004001BL &&
+           room->AddBan("*!*@x") == (long)0x8004001BL &&
+           room->ListBans() == (long)0x8004001BL);
+    expect("modes: SetStatus refuses a non-operator with E_FAIL",
+           lurker && lurker->SetStatus(CHATSTATUS_OPERATOR) == (long)0x80004005L);
+    expect("modes: AddBan of an empty mask is E_INVALIDARG",
+           room->AddBan("") == (long)0x80070057L);
+
+    {
+        tagCWMSG msg = {0};
+        int ok = wait_type(room, 0xfbb, &msg, 8000);
+        if (ok)
+            CChatSocket::FreeMessage(&msg);
+        expect("modes: +nt lands in dwMode", ok && room->GetMode() == 0x30UL &&
+               room->Get_dwMode() == 0x30UL);
+    }
+    {
+        tagCWMSG msg = {0};
+        int ok = wait_member_msg(room, 0xfbc, "lurker", &msg, 8000);
+        if (ok) {
+            ok = msg.dwParam2 == 1;
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("modes: -v posts 0xfbc with old status 1, now 0",
+               ok && lurker && lurker->GetStatus() == CHATSTATUS_NONE);
+        ok = wait_member_msg(room, 0xfbc, "lurker", &msg, 8000);
+        if (ok) {
+            ok = msg.dwParam2 == 0;
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("modes: +o posts 0xfbc with old status 0, now 2",
+               ok && lurker && lurker->GetStatus() == CHATSTATUS_OPERATOR);
+        ok = wait_member_msg(room, 0xfbc, "lurker", &msg, 8000);
+        if (ok) {
+            ok = msg.dwParam2 == 2;
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("modes: -o after +v-while-op falls back to voice",
+               ok && lurker && lurker->GetStatus() == CHATSTATUS_VOICE);
+    }
+    {
+        tagCWMSG msg = {0};
+        int ok = wait_type(room, 0xfca, &msg, 8000);
+        if (ok) {
+            ok = msg.dwParam2 == 0 && msg.dwParam1 &&
+                 strcmp((const char *)msg.dwParam1, "*!*@bad.host") == 0;
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("modes: +b posts 0xfca mask with the inverted flag 0", ok);
+    }
+    {
+        int ok = 0;
+        for (int i = 0; i < 400 && !ok; i++) {
+            ok = room->GetUserLimit() == 42UL && room->GetSecurity() == 2UL;
+            if (!ok)
+                Sleep(20);
+        }
+        expect("modes: +l 42 and +s land in the getters", ok);
+    }
+    {
+        tagCWMSG msg = {0};
+        int ok = wait_type(room, 0xfb4, &msg, 8000);
+        if (ok) {
+            ok = msg.dwParam2 == 1 && msg.dwParam1 &&
+                 strcmp((const char *)msg.dwParam1, "secret") == 0 &&
+                 strcmp((const char *)room->GetKey(), "secret") == 0;
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("modes: +k posts 0xfb4 and sets the key", ok);
+    }
+    expect("modes: the script ops us last",
+           wait_status(room, "modey", CHATSTATUS_OPERATOR, 8000));
+
+    expect("modes: SetMode sends the signed-letter delta",
+           room->SetMode(0x08) == 0);
+    expect("modes: SetMode to the current bits is a no-op",
+           room->SetMode(room->GetMode()) == 0);
+    expect("modes: SetStatus demotes with -v, promotes with +o",
+           lurker && lurker->SetStatus(CHATSTATUS_NONE) == 0 &&
+           lurker->SetStatus(CHATSTATUS_OPERATOR) == 0);
+    expect("modes: SetStatus rejects values outside 0..2",
+           lurker && lurker->SetStatus((ChatStatus)7) == (long)0x80004005L);
+    expect("modes: SetKey clearing and setting send",
+           room->SetKey(NULL) == 0 && room->SetKey("pw2") == 0);
+    expect("modes: SetUserLimit range-checks then sends",
+           room->SetUserLimit(0x80000000UL) == (long)0x80070057L &&
+           room->SetUserLimit(0xFFFFFFFFUL) == 0 &&
+           room->SetUserLimit(7) == 0);
+    expect("modes: SetSecurity validates then sends -s+p",
+           room->SetSecurity(9) == (long)0x80070057L &&
+           room->SetSecurity(3) == 0 && room->SetSecurity(2) == 0);
+    expect("modes: AddBan/RemoveBan send",
+           room->AddBan("*!*@worse") == 0 && room->RemoveBan("*!*@worse") == 0);
+    {
+        tagCWMSG item = {0};
+        tagCWMSG end = {0};
+        int ok = room->ListBans() == 0 && wait_type(room, 0xfbe, &item, 8000);
+        if (ok) {
+            ok = item.dwParam1 &&
+                 strcmp((const char *)item.dwParam1, "*!*@bad.host") == 0;
+            CChatSocket::FreeMessage(&item);
+        }
+        expect("modes: 367 posts 0xfbe with the mask", ok);
+        ok = wait_type(room, 0xfbf, &end, 8000);
+        if (ok)
+            CChatSocket::FreeMessage(&end);
+        expect("modes: 368 posts 0xfbf", ok);
+    }
+
+    Sleep(300); /* let the fake flush its log */
+    {
+        static const char *wireLines[] = {
+            "MODE #room +i-t-n", "MODE #room -v lurker", "MODE #room +o lurker",
+            "MODE #room -k secret", "MODE #room +k pw2", "MODE #room -l",
+            "MODE #room +l 7", "MODE #room -s+p", "MODE #room +b *!*@worse",
+            "MODE #room -b *!*@worse",
+        };
+        int wireOk = load_log(logPath);
+        for (size_t i = 0; i < sizeof wireLines / sizeof wireLines[0]; i++) {
+            int n = wireOk ? count_in_log(wireLines[i]) : -1;
+            if (n != 1) {
+                printf("wire count for [%s] is %d, want 1\n", wireLines[i], n);
+                wireOk = 0;
+            }
+        }
+        if (!wireOk || count_in_log("MODE #room b") < 1)
+            wireOk = 0;
+        expect("modes: wire shows each setter line exactly as built", wireOk);
+    }
+
+    if (lurker)
+        lurker->Release();
+    room->Release();
+    expect("modes: Close", a->Close("bye") == 0);
+    a->Release();
+    expect("modes: ChatTerminate", ChatTerminate() == 0);
+    printf(failures ? "%d FAILURES\n" : "ALL PASS\n", failures);
+    return failures;
+}
+
 int __cdecl main(int argc, char **argv)
 {
     if (argc > 2 && strcmp(argv[1], "live") == 0)
         return live(atoi(argv[2]));
+    if (argc > 3 && strcmp(argv[1], "modes") == 0)
+        return modes(atoi(argv[2]), argv[3]);
 
     const char *dllPath = argc > 1 ? argv[1] : "chatwrap.dll";
     HMODULE dll = LoadLibraryA(dllPath);

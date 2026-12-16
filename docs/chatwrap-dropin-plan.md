@@ -6,9 +6,16 @@ holds the recovered header and a loadable DLL exporting the client's
 61 symbols with exact mangled names, with the plain-IRC socket core
 working against miniircd (remaining methods still `E_NOTIMPL`).
 Step 4's plain-IRC membership handlers (Nick, Part/Kick/Quit, join
-notifications) and the WhoIs/List/MOTD/Kick sends are also done;
-modes (`SetMode`/`HandleModes`, `ChatStatus`), bans' wire forms and
-IRCX remain. `chatwrap.dll` (81,408 bytes,
+notifications) and the WhoIs/List/MOTD/Kick sends are also done, as
+are channel modes end to end: `HandleModes` (dwMode bits, security,
+user limit, key/ban/member-mode sub-handlers posting `0xfbb`/`0xfbc`/
+`0xfb4`/`0xfca` with pre-change payloads), ban-list numerics, the
+`ChatStatus` values (0/1/2 from NAMES prefixes and `+v`/`+o`), and
+every mode setter with the original's operator gates and wire
+strings — verified by `check.exe modes` against the scripted
+`fakeircd.py` (miniircd speaks only `±k`). What remains of step 4 is
+the numeric-result family (WHOIS/WHO replies, LIST, MOTD bodies,
+errors) and IRCX. `chatwrap.dll` (81,408 bytes,
 2.0.0.220) is V-Chat's IRC/IRCX engine: three C++ classes exported by
 mangled name, **231 exports** in total. It imports only KERNEL32 (17),
 USER32 (1), MFC42 (39) and MSVCRT (16); sockets come from MFC's

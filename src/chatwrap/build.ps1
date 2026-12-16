@@ -60,3 +60,27 @@ if ($mini) {
 } else {
     Write-Host 'SKIP live stage: miniircd is not installed (pip install miniircd)'
 }
+
+# Modes stage: fakeircd.py scripts the MODE lines miniircd cannot speak.
+if (Get-Command python -ErrorAction SilentlyContinue) {
+    $mport = 16670
+    $log = "build\fakeircd.log"
+    if (Test-Path $log) { Remove-Item $log }
+    $proc = Start-Process -FilePath 'python' -PassThru -WindowStyle Hidden `
+        -ArgumentList "`"fakeircd.py`" $mport `"$log`""
+    try {
+        $deadline = (Get-Date).AddSeconds(15)
+        do {
+            Start-Sleep -Milliseconds 250
+            $listening = Test-NetConnection -ComputerName 127.0.0.1 -Port $mport `
+                -InformationLevel Quiet -WarningAction SilentlyContinue
+        } while (-not $listening -and (Get-Date) -lt $deadline)
+        if (-not $listening) { throw 'fakeircd did not start listening' }
+        & .\build\check-bin\check.exe modes $mport $log
+        if ($LASTEXITCODE) { throw "modes check failed ($LASTEXITCODE)" }
+    } finally {
+        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+    }
+} else {
+    Write-Host 'SKIP modes stage: python is not installed'
+}

@@ -3,8 +3,11 @@
  * Working: ChatInitialize/ChatTerminate (Winsock), Connect, Login,
  * JoinChannel, Leave, channel/member SendCTCP + SendMessageA,
  * SendPrivMessage(List), raw Send, Close, IsConnected/IsIRCX (plain IRC
- * only, so 0), WhoIs/ListChannels/SendMOTDRequest, Kick,
- * GetNickName/GetServer/GetName/GetTopic/LookupMember,
+ * only, so 0), WhoIs/ListChannels/SendMOTDRequest, Kick, channel
+ * modes end to end (MODE/324/367/368 in; SetMode/SetKey/SetUserLimit/
+ * SetSecurity/AddBan/RemoveBan/ListBans/SetStatus out, with the
+ * original's operator gates), GetNickName/GetServer/GetName/GetTopic/
+ * GetMode/Get_dwMode/GetKey/GetSecurity/GetUserLimit/LookupMember,
  * PeekMessageA/WaitForMessage/WaitForNextMessage over per-socket and
  * per-channel CWMSG queues, FreeMessage. Wire behaviour follows the
  * decompiled original where read (docs/chatwrap-dropin-plan.md):
@@ -23,8 +26,12 @@
  * member joined, 0xfa9 member left (+8/+0xc: PART empty, KICK
  * kicker/reason, QUIT 0/message), 0xfac nick changed (socket-level
  * all-zero for our own rename; per-channel +4 member, +8 old nick).
- * FreeMessage releases exactly what this file posts. Everything
- * else still returns E_NOTIMPL.
+ * Modes follow HandleModes and its sub-handlers (0x10004c40..
+ * 0x10005190): dwMode bits i=8/t=0x10/n=0x20/m=0x40, security
+ * 1/2/3 from -/+p/s, 0xfbb and 0xfbc carry the PRE-change values,
+ * 0xfb4 key (dup, setFlag), 0xfca ban (dup, inverted flag), 0xfbe/
+ * 0xfbf ban-list item/end. FreeMessage releases exactly what this
+ * file posts. Everything else still returns E_NOTIMPL.
  *
  * Object layouts are NOT the 1998 ones (pimpl): a real MFC42 client
  * allocating these classes with its own sizeof is a separate gate.
@@ -49,12 +56,20 @@
 #define CHAT_E_ALREADYCONNECTED ((long)0x80040010L)
 #define CHAT_E_NOTINITIALIZED ((long)0x80040012L)
 #define CHAT_E_NOTCONNECTED ((long)0x80040014L)
+#define CHAT_E_NOTOPERATOR ((long)0x8004001BL) /* mode setters when our member is not op */
+#define CHAT_E_FAIL ((long)0x80004005L)
 
 #define CWMSG_CHANNEL_ADDED 0xfa5
 #define CWMSG_CHANNEL_REMOVED 0xfa6
 #define CWMSG_MEMBER_JOINED 0xfa7
 #define CWMSG_MEMBER_LEFT 0xfa9
 #define CWMSG_NICK_CHANGED 0xfac
+#define CWMSG_KEY_CHANGED 0xfb4
+#define CWMSG_CHANNEL_MODES 0xfbb
+#define CWMSG_MEMBER_MODE 0xfbc
+#define CWMSG_BAN_LIST_ITEM 0xfbe
+#define CWMSG_BAN_LIST_END 0xfbf
+#define CWMSG_BAN_CHANGED 0xfca
 #define CWMSG_CHANNEL_MESSAGE 0xfc1 /* +2 for NOTICE (0xfc3) */
 #define CWMSG_DIRECT_MESSAGE 0xfc2  /* +2 for NOTICE (0xfc4) */
 #define CWMSG_DIRECT_CTCP 0xfd0
@@ -159,6 +174,14 @@ struct MessageQueue {
                     dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam2)));
                 out->dwParam3 = reinterpret_cast<unsigned long>(
                     dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam3)));
+            } else if (m->wType == CWMSG_KEY_CHANGED ||
+                       m->wType == CWMSG_BAN_CHANGED ||
+                       m->wType == CWMSG_BAN_LIST_ITEM) {
+                out->dwParam1 = reinterpret_cast<unsigned long>(
+                    dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam1)));
+            } else if (m->wType == CWMSG_MEMBER_MODE) {
+                if (m->dwParam1)
+                    reinterpret_cast<CChatMember *>(m->dwParam1)->AddRef();
             } else if (m->wType == CWMSG_NICK_CHANGED) {
                 if (m->dwParam1)
                     reinterpret_cast<CChatMember *>(m->dwParam1)->AddRef();
@@ -188,16 +211,24 @@ struct MessageQueue {
 struct MemberImpl {
     CChatChannel *channel;
     std::string nick;
-    MemberImpl(CChatChannel *c, const std::string &n) : channel(c), nick(n) {}
+    unsigned long status; /* ChatStatus: 0 plain, 1 voice, 2 operator */
+    int visible;          /* MODE +v flag, read back when -o lands */
+    MemberImpl(CChatChannel *c, const std::string &n)
+        : channel(c), nick(n), status(0), visible(0) {}
 };
 
 struct ChannelImpl {
     CChatSocket *socket;
     std::string name;
     std::string topic;
+    std::string key;
+    unsigned long dwMode;    /* i=0x08 t=0x10 n=0x20 m=0x40 */
+    unsigned long userLimit; /* 0xFFFFFFFF = none */
+    unsigned long security;  /* 1 public, 2 secret (+s), 3 private (+p) */
     MessageQueue queue;
     std::vector<CChatMember *> members;
-    ChannelImpl(CChatSocket *s, const std::string &n) : socket(s), name(n) {}
+    ChannelImpl(CChatSocket *s, const std::string &n)
+        : socket(s), name(n), dwMode(0), userLimit(0xFFFFFFFFUL), security(1) {}
 };
 
 struct SocketImpl {
@@ -285,6 +316,144 @@ tagCWMSG *new_message(unsigned short type, unsigned long p1, unsigned long p2,
 }
 
 CChatMember *find_or_add_member(CChatChannel *channel, const std::string &nick);
+
+/* Borrowed pointer, no AddRef. */
+CChatMember *find_member_raw(ChannelImpl *cimpl, const std::string &nick)
+{
+    for (size_t i = 0; i < cimpl->members.size(); i++)
+        if (_stricmp(impl_of(cimpl->members[i])->nick.c_str(), nick.c_str()) == 0)
+            return cimpl->members[i];
+    return NULL;
+}
+
+/* Our own member in a channel (the original's +0x28 slot / GetMe).
+ * Borrowed pointer, no AddRef. */
+CChatMember *me_member(CChatChannel *channel)
+{
+    ChannelImpl *cimpl = impl_of(channel);
+    return find_member_raw(cimpl, impl_of(cimpl->socket)->nick);
+}
+
+/* PostMemberMode (0x10004bb0): 0xfbc, +4 member, +8 the status BEFORE
+ * the change - both mode sub-handlers pass the pre-change value. */
+void post_member_mode(CChatChannel *channel, CChatMember *member,
+                      unsigned long oldStatus)
+{
+    member->AddRef();
+    impl_of(channel)->queue.post(new_message(
+        CWMSG_MEMBER_MODE, reinterpret_cast<unsigned long>(member), oldStatus, 0));
+}
+
+/* HandleModes (0x10004df0). args are the mode-string parameters, consumed
+ * in order by b/k/l/o/v. Ends by posting 0xfbb with the OLD dwMode,
+ * user limit and security. */
+void handle_modes(CChatChannel *channel, const std::string &modes,
+                  const std::vector<std::string> &args)
+{
+    ChannelImpl *cimpl = impl_of(channel);
+    unsigned long oldMode = cimpl->dwMode;
+    unsigned long oldLimit = cimpl->userLimit;
+    unsigned long oldSecurity = cimpl->security;
+    unsigned long newMode = oldMode;
+    bool limitSeen = false;
+    unsigned long limitValue = 0xFFFFFFFFUL;
+    unsigned long securityValue = 0; /* 0 = untouched so far */
+    bool adding = true;
+    size_t argAt = 0;
+    for (size_t i = 0; i < modes.size(); i++) {
+        char c = modes[i];
+        if (c == '+') {
+            adding = true;
+            continue;
+        }
+        if (c == '-') {
+            adding = false;
+            continue;
+        }
+        unsigned long bit = 0;
+        switch (c) {
+        case 'i': bit = 8; break;
+        case 't': bit = 0x10; break;
+        case 'n': bit = 0x20; break;
+        case 'm': bit = 0x40; break;
+        case 'l':
+            limitSeen = true;
+            if (adding) {
+                limitValue = argAt < args.size()
+                                 ? strtoul(args[argAt++].c_str(), NULL, 10)
+                                 : 0;
+            } else {
+                limitValue = 0xFFFFFFFFUL;
+            }
+            break;
+        case 'p':
+            if (adding)
+                securityValue = 3;
+            else if (securityValue == 0)
+                securityValue = 1;
+            break;
+        case 's':
+            if (adding)
+                securityValue = 2;
+            else if (securityValue == 0)
+                securityValue = 1;
+            break;
+        case 'k': {
+            std::string key = argAt < args.size() ? args[argAt++] : "";
+            cimpl->key = adding ? key : "";
+            cimpl->queue.post(new_message(
+                CWMSG_KEY_CHANGED,
+                reinterpret_cast<unsigned long>(dup_ptr_or_null(key.c_str())),
+                adding ? 1UL : 0UL, 0));
+            break;
+        }
+        case 'b': {
+            std::string mask = argAt < args.size() ? args[argAt++] : "";
+            /* The original passes (sign == '-'): +8 is 0 for an added ban. */
+            cimpl->queue.post(new_message(
+                CWMSG_BAN_CHANGED,
+                reinterpret_cast<unsigned long>(dup_ptr_or_null(mask.c_str())),
+                adding ? 0UL : 1UL, 0));
+            break;
+        }
+        case 'o':
+        case 'v': {
+            std::string who = argAt < args.size() ? args[argAt++] : "";
+            CChatMember *member = find_member_raw(cimpl, who);
+            if (member) {
+                MemberImpl *mimpl = impl_of(member);
+                unsigned long oldStatus = mimpl->status;
+                unsigned long newStatus;
+                if (c == 'o') {
+                    newStatus = adding ? 2UL : (mimpl->visible ? 1UL : 0UL);
+                } else {
+                    mimpl->visible = adding ? 1 : 0;
+                    newStatus = oldStatus == 2 ? 2UL : (adding ? 1UL : 0UL);
+                }
+                if (newStatus != oldStatus) {
+                    mimpl->status = newStatus;
+                    post_member_mode(channel, member, oldStatus);
+                }
+            }
+            break;
+        }
+        default:
+            break;
+        }
+        if (bit) {
+            if (adding)
+                newMode |= bit;
+            else
+                newMode &= ~bit;
+        }
+    }
+    cimpl->dwMode = newMode;
+    if (limitSeen)
+        cimpl->userLimit = limitValue;
+    if (securityValue)
+        cimpl->security = securityValue;
+    cimpl->queue.post(new_message(CWMSG_CHANNEL_MODES, oldMode, oldLimit, oldSecurity));
+}
 
 /* FUN_10008ee0: strip framing \x01; FUN_10008f80 low-level dequote
  * (\x10 escapes 0/n/r, otherwise literal); FUN_10009090 tagged-data
@@ -451,13 +620,46 @@ void handle_line(CChatSocket *self, SocketImpl *impl, const std::string &text)
             while (at < names.size()) {
                 size_t sp = names.find(' ', at);
                 std::string nick = names.substr(at, sp == std::string::npos ? sp : sp - at);
-                while (!nick.empty() && strchr("@+%.", nick[0]))
-                    nick.erase(0, 1);
                 if (!nick.empty())
                     find_or_add_member(channel, nick);
                 at = sp == std::string::npos ? names.size() : sp + 1;
             }
         }
+        return;
+    }
+    if (line.command == "MODE" && line.params.size() >= 2) {
+        /* HandleModeMessage -> HandleModes. MODE for a user target is
+         * dropped by the channel lookup, as in the original. */
+        CChatChannel *channel = find_channel(impl, line.params[0]);
+        if (channel) {
+            std::vector<std::string> args(line.params.begin() + 2, line.params.end());
+            handle_modes(channel, line.params[1], args);
+        }
+        return;
+    }
+    if (line.command == "324" && line.params.size() >= 3) {
+        /* Channel-mode reply reaches HandleModes via HandleResultCode. */
+        CChatChannel *channel = find_channel(impl, line.params[1]);
+        if (channel) {
+            std::vector<std::string> args(line.params.begin() + 3, line.params.end());
+            handle_modes(channel, line.params[2], args);
+        }
+        return;
+    }
+    if (line.command == "367" && line.params.size() >= 3) {
+        /* HandleBanList: 0xfbe, +4 dup of the mask; setter/time dropped. */
+        CChatChannel *channel = find_channel(impl, line.params[1]);
+        if (channel)
+            impl_of(channel)->queue.post(new_message(
+                CWMSG_BAN_LIST_ITEM,
+                reinterpret_cast<unsigned long>(dup_ptr_or_null(line.params[2].c_str())),
+                0, 0));
+        return;
+    }
+    if (line.command == "368" && line.params.size() >= 2) {
+        CChatChannel *channel = find_channel(impl, line.params[1]);
+        if (channel)
+            impl_of(channel)->queue.post(new_message(CWMSG_BAN_LIST_END, 0, 0, 0));
         return;
     }
     if (line.command == "PART" && !line.params.empty()) {
@@ -630,12 +832,33 @@ unsigned __stdcall reader_thread(void *arg)
 
 CChatMember *find_or_add_member(CChatChannel *channel, const std::string &nick)
 {
+    /* CChatChannel::AddMember: one leading prefix selects the status
+     * ('@' -> 2, '+' -> 1, otherwise 0); re-adding with a different
+     * status updates it and posts 0xfbc with the old value. */
     ChannelImpl *cimpl = impl_of(channel);
-    for (size_t i = 0; i < cimpl->members.size(); i++)
-        if (_stricmp(impl_of(cimpl->members[i])->nick.c_str(), nick.c_str()) == 0)
-            return cimpl->members[i];
-    CChatMember *member = cimpl->socket->make_member(channel, nick.c_str());
+    unsigned long status = 0;
+    size_t skip = 0;
+    if (!nick.empty() && nick[0] == '@') {
+        status = 2;
+        skip = 1;
+    } else if (!nick.empty() && nick[0] == '+') {
+        status = 1;
+        skip = 1;
+    }
+    std::string bare = nick.substr(skip);
+    CChatMember *existing = find_member_raw(cimpl, bare);
+    if (existing) {
+        MemberImpl *mimpl = impl_of(existing);
+        if (mimpl->status != status) {
+            unsigned long oldStatus = mimpl->status;
+            mimpl->status = status;
+            post_member_mode(channel, existing, oldStatus);
+        }
+        return existing;
+    }
+    CChatMember *member = cimpl->socket->make_member(channel, bare.c_str());
     if (member) {
+        impl_of(member)->status = status;
         cimpl->members.push_back(member);
         member->AddRef();
         cimpl->queue.post(new_message(
@@ -739,6 +962,15 @@ void __cdecl CChatSocket::FreeMessage(tagCWMSG *message)
         if (message->dwParam1)
             reinterpret_cast<CChatMember *>(message->dwParam1)->Release();
         free(reinterpret_cast<void *>(message->dwParam2));
+        break;
+    case CWMSG_KEY_CHANGED:
+    case CWMSG_BAN_CHANGED:
+    case CWMSG_BAN_LIST_ITEM:
+        free(reinterpret_cast<void *>(message->dwParam1));
+        break;
+    case CWMSG_MEMBER_MODE:
+        if (message->dwParam1)
+            reinterpret_cast<CChatMember *>(message->dwParam1)->Release();
         break;
     default:
         break;
@@ -1126,17 +1358,94 @@ long CChatChannel::PeekMessageA(tagCWMSG *message, unsigned short type, int remo
     return impl_of(this)->queue.take(message, type, remove) == 0 ? 0 : 1;
 }
 
-long CChatChannel::AddBan(const char *) { return CHAT_E_NOTIMPL; }
-unsigned long CChatChannel::Get_dwMode(void) { return 0; }
-CString CChatChannel::GetKey(void) { return CString(); }
-unsigned long CChatChannel::GetMode(void) { return 0; }
-unsigned long CChatChannel::GetSecurity(void) { return 0; }
-unsigned long CChatChannel::GetUserLimit(void) { return 0; }
-long CChatChannel::ListBans(void) { return CHAT_E_NOTIMPL; }
-long CChatChannel::RemoveBan(const char *) { return CHAT_E_NOTIMPL; }
-long CChatChannel::SetKey(const char *) { return CHAT_E_NOTIMPL; }
-long CChatChannel::SetMode(unsigned long) { return CHAT_E_NOTIMPL; }
-long CChatChannel::SetSecurity(unsigned long) { return CHAT_E_NOTIMPL; }
+namespace {
+
+/* DoBan: empty mask is E_INVALIDARG; the operator gate applies only
+ * when our own member object exists, as in the original. */
+long send_ban(CChatChannel *channel, const char *mask, int remove)
+{
+    if (!mask || !*mask)
+        return CHAT_E_INVALIDARG;
+    CChatMember *me = me_member(channel);
+    if (me && impl_of(me)->status != 2)
+        return CHAT_E_NOTOPERATOR;
+    ChannelImpl *impl = impl_of(channel);
+    std::string line = "MODE " + impl->name + (remove ? " -b " : " +b ") + mask;
+    return send_line(impl_of(impl->socket), line) ? 0 : CHAT_E_SOCKET;
+}
+
+} // namespace
+
+long CChatChannel::AddBan(const char *mask) { return send_ban(this, mask, 0); }
+unsigned long CChatChannel::Get_dwMode(void) { return impl_of(this)->dwMode; }
+CString CChatChannel::GetKey(void) { return CString(impl_of(this)->key.c_str()); }
+unsigned long CChatChannel::GetMode(void) { return impl_of(this)->dwMode; }
+unsigned long CChatChannel::GetSecurity(void) { return impl_of(this)->security; }
+unsigned long CChatChannel::GetUserLimit(void) { return impl_of(this)->userLimit; }
+long CChatChannel::ListBans(void)
+{
+    CChatMember *me = me_member(this);
+    if (me && impl_of(me)->status != 2)
+        return CHAT_E_NOTOPERATOR;
+    ChannelImpl *impl = impl_of(this);
+    return send_line(impl_of(impl->socket), "MODE " + impl->name + " b") ? 0
+                                                                          : CHAT_E_SOCKET;
+}
+long CChatChannel::RemoveBan(const char *mask) { return send_ban(this, mask, 1); }
+long CChatChannel::SetKey(const char *key)
+{
+    CChatMember *me = me_member(this);
+    if (me && impl_of(me)->status != 2)
+        return CHAT_E_NOTOPERATOR;
+    ChannelImpl *impl = impl_of(this);
+    std::string line = "MODE " + impl->name + " ";
+    if (!key || !*key)
+        line += "-k " + impl->key;
+    else
+        line += std::string("+k ") + key;
+    return send_line(impl_of(impl->socket), line) ? 0 : CHAT_E_SOCKET;
+}
+long CChatChannel::SetMode(unsigned long mode)
+{
+    ChannelImpl *impl = impl_of(this);
+    if (mode == impl->dwMode)
+        return 0;
+    CChatMember *me = me_member(this);
+    if (me && impl_of(me)->status != 2)
+        return CHAT_E_NOTOPERATOR;
+    /* FUN_100073f0 appends one signed letter per changed bit, i/t/n/m. */
+    unsigned long changed = mode ^ impl->dwMode;
+    std::string line = "MODE " + impl->name + " ";
+    const unsigned long bits[] = {8, 0x10, 0x20, 0x40};
+    const char letters[] = {'i', 't', 'n', 'm'};
+    for (size_t i = 0; i < 4; i++)
+        if (changed & bits[i]) {
+            line += (mode & bits[i]) ? '+' : '-';
+            line += letters[i];
+        }
+    return send_line(impl_of(impl->socket), line) ? 0 : CHAT_E_SOCKET;
+}
+long CChatChannel::SetSecurity(unsigned long security)
+{
+    ChannelImpl *impl = impl_of(this);
+    if (security == impl->security)
+        return 0;
+    CChatMember *me = me_member(this);
+    if (me && impl_of(me)->status != 2)
+        return CHAT_E_NOTOPERATOR;
+    if (security != 1 && security != 2 && security != 3)
+        return CHAT_E_INVALIDARG;
+    std::string line = "MODE " + impl->name + " ";
+    if (impl->security == 3)
+        line += "-p";
+    else if (impl->security == 2)
+        line += "-s";
+    if (security == 3)
+        line += "+p";
+    else if (security == 2)
+        line += "+s";
+    return send_line(impl_of(impl->socket), line) ? 0 : CHAT_E_SOCKET;
+}
 long CChatChannel::SetTopic(const char *topic)
 {
     if (!topic)
@@ -1146,7 +1455,26 @@ long CChatChannel::SetTopic(const char *topic)
                      std::string("TOPIC ") + impl->name + " :" + topic)
                ? 0 : CHAT_E_SOCKET;
 }
-long CChatChannel::SetUserLimit(unsigned long) { return CHAT_E_NOTIMPL; }
+long CChatChannel::SetUserLimit(unsigned long limit)
+{
+    ChannelImpl *impl = impl_of(this);
+    if (limit == impl->userLimit)
+        return 0;
+    if (limit != 0xFFFFFFFFUL && limit > 0x7FFFFFFFUL)
+        return CHAT_E_INVALIDARG;
+    CChatMember *me = me_member(this);
+    if (me && impl_of(me)->status != 2)
+        return CHAT_E_NOTOPERATOR;
+    std::string line = "MODE " + impl->name + " ";
+    if (limit == 0xFFFFFFFFUL) {
+        line += "-l";
+    } else {
+        char digits[16];
+        _snprintf_s(digits, sizeof digits, _TRUNCATE, "%lu", limit);
+        line += std::string("+l ") + digits;
+    }
+    return send_line(impl_of(impl->socket), line) ? 0 : CHAT_E_SOCKET;
+}
 
 /* ---- CChatMember ---- */
 
@@ -1178,7 +1506,10 @@ CString CChatMember::GetNickName(void)
 }
 
 CString CChatMember::GetRealName(void) { return CString(); }
-ChatStatus CChatMember::GetStatus(void) { return CHATSTATUS_PLACEHOLDER; }
+ChatStatus CChatMember::GetStatus(void)
+{
+    return static_cast<ChatStatus>(impl_of(this)->status);
+}
 unsigned long CChatMember::GetUserData(void) { return m_userData; }
 CString CChatMember::GetUserNameA(void) { return CString(); }
 long CChatMember::Kick(const char *reason)
@@ -1201,5 +1532,41 @@ long CChatMember::SendCTCP(void *data, unsigned long length, int flag)
     return impl_of(impl->channel)->socket->SendCTCP(impl->nick.c_str(), data, length, flag);
 }
 
-long CChatMember::SetStatus(ChatStatus) { return CHAT_E_NOTIMPL; }
+long CChatMember::SetStatus(ChatStatus status)
+{
+    MemberImpl *impl = impl_of(this);
+    if (!impl || !impl->channel)
+        return CHAT_E_NOTCONNECTED;
+    CChatMember *me = me_member(impl->channel);
+    if (!me || impl_of(me)->status != 2)
+        return CHAT_E_FAIL;
+    /* Transition table: demoting an operator takes two MODE lines. */
+    const char *first = NULL;
+    const char *second = NULL;
+    switch (static_cast<unsigned long>(status)) {
+    case 0:
+        first = impl->status == 2 ? "-o" : "-v";
+        if (impl->status == 2)
+            second = "-v";
+        break;
+    case 1:
+        first = impl->status == 2 ? "-o" : "+v";
+        if (impl->status == 2)
+            second = "+v";
+        break;
+    case 2:
+        first = "+o";
+        break;
+    default:
+        return CHAT_E_FAIL;
+    }
+    ChannelImpl *cimpl = impl_of(impl->channel);
+    SocketImpl *s = impl_of(cimpl->socket);
+    if (!send_line(s, "MODE " + cimpl->name + " " + first + " " + impl->nick))
+        return CHAT_E_SOCKET;
+    if (second &&
+        !send_line(s, "MODE " + cimpl->name + " " + second + " " + impl->nick))
+        return CHAT_E_SOCKET;
+    return 0;
+}
 void CChatMember::SetUserData(unsigned long data) { m_userData = data; }
