@@ -1,0 +1,169 @@
+// OpenVChat SDL3 Client — Configuration parsing and INI persistence.
+// Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
+#include "config.hpp"
+
+#include "vchat/binary.hpp"
+
+#include <SDL3/SDL_keyboard.h>
+
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+
+namespace openvchat {
+
+namespace {
+
+std::string trim(const std::string& s) {
+    size_t a = 0, b = s.size();
+    while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n')) ++a;
+    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n')) --b;
+    return s.substr(a, b - a);
+}
+
+SDL_Scancode parse_scancode(const std::string& name, SDL_Scancode fallback) {
+    SDL_Scancode sc = SDL_GetScancodeFromName(name.c_str());
+    return (sc != SDL_SCANCODE_UNKNOWN) ? sc : fallback;
+}
+
+std::string scancode_name(SDL_Scancode sc) {
+    const char* n = SDL_GetScancodeName(sc);
+    return (n && *n) ? std::string(n) : "Unknown";
+}
+
+} // namespace
+
+ClientConfig ClientConfig::from_args(int argc, char** argv) {
+    ClientConfig cfg;
+    if (const char* env_orig = std::getenv("OPENVCHAT_ORIGINALS")) {
+        if (*env_orig) cfg.vchat_root = env_orig;
+    }
+
+    auto next_arg = [&](int& i) -> std::string {
+        if (i + 1 < argc) return std::string(argv[++i]);
+        return {};
+    };
+
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--vchat-root" || arg == "--worlds-root") {
+            cfg.vchat_root = next_arg(i);
+        } else if (arg == "--world") {
+            cfg.initial_world = next_arg(i);
+        } else if (arg == "--hd-pack") {
+            cfg.hd_pack_dir = next_arg(i);
+        } else if (arg == "--server") {
+            cfg.server = next_arg(i);
+        } else if (arg == "--port") {
+            cfg.port = std::atoi(next_arg(i).c_str());
+        } else if (arg == "--tls") {
+            cfg.tls = true;
+            if (cfg.port == 6667) cfg.port = 6697;
+        } else if (arg == "--password") {
+            cfg.server_password = next_arg(i);
+        } else if (arg == "--nick") {
+            cfg.nick = next_arg(i);
+        } else if (arg == "--channel") {
+            cfg.channel = next_arg(i);
+        } else if (arg == "--avatar") {
+            cfg.avatar = next_arg(i);
+        } else if (arg == "--avatar-password") {
+            cfg.avatar_password = next_arg(i);
+        } else if (arg == "--renderer") {
+            const std::string m = vchat::ascii_lower(next_arg(i));
+            cfg.renderer = (m == "classic") ? RendererMode::Classic : RendererMode::Modern;
+        } else if (arg == "--no-palette") {
+            cfg.classic_palette = false;
+        } else if (arg == "--msaa") {
+            cfg.msaa_samples = std::atoi(next_arg(i).c_str());
+        } else if (arg == "--width") {
+            cfg.width = std::atoi(next_arg(i).c_str());
+        } else if (arg == "--height") {
+            cfg.height = std::atoi(next_arg(i).c_str());
+        } else if (arg == "--mute") {
+            cfg.muted = true;
+        } else if (arg == "--agent-port") {
+            cfg.agent_port = std::atoi(next_arg(i).c_str());
+        } else if (arg == "--agent-token") {
+            cfg.agent_token = next_arg(i);
+        } else if (arg == "--headless") {
+            cfg.headless = true;
+        } else if (arg == "--screenshot") {
+            cfg.screenshot_path = next_arg(i);
+        } else if (arg == "--frames") {
+            cfg.max_frames = std::atoi(next_arg(i).c_str());
+        } else if (arg == "--config") {
+            (void)cfg.load_ini(next_arg(i));
+        }
+    }
+    return cfg;
+}
+
+bool ClientConfig::load_ini(const std::string& path) {
+    std::ifstream in(path);
+    if (!in) return false;
+    std::string line;
+    while (std::getline(in, line)) {
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string k = trim(line.substr(0, eq));
+        const std::string v = trim(line.substr(eq + 1));
+        if (k == "vchat_root") vchat_root = v;
+        else if (k == "hd_pack_dir") hd_pack_dir = v;
+        else if (k == "server") server = v;
+        else if (k == "port") port = std::atoi(v.c_str());
+        else if (k == "tls") tls = (v == "1" || v == "true");
+        else if (k == "nick") nick = v;
+        else if (k == "channel") channel = v;
+        else if (k == "avatar") avatar = v;
+        else if (k == "renderer") renderer = (vchat::ascii_lower(v) == "classic") ? RendererMode::Classic : RendererMode::Modern;
+        else if (k == "classic_palette") classic_palette = (v != "0" && v != "false");
+        else if (k == "msaa_samples") msaa_samples = std::atoi(v.c_str());
+        else if (k == "master_volume") master_volume = std::strtof(v.c_str(), nullptr);
+        else if (k == "muted") muted = (v == "1" || v == "true");
+        else if (k == "utf8_chat") utf8_chat = (v != "0" && v != "false");
+        else if (k == "key_move_forward") keys.move_forward = parse_scancode(v, keys.move_forward);
+        else if (k == "key_move_backward") keys.move_backward = parse_scancode(v, keys.move_backward);
+        else if (k == "key_turn_left") keys.turn_left = parse_scancode(v, keys.turn_left);
+        else if (k == "key_turn_right") keys.turn_right = parse_scancode(v, keys.turn_right);
+        else if (k == "key_strafe_left") keys.strafe_left = parse_scancode(v, keys.strafe_left);
+        else if (k == "key_strafe_right") keys.strafe_right = parse_scancode(v, keys.strafe_right);
+        else if (k == "key_move_up") keys.move_up = parse_scancode(v, keys.move_up);
+        else if (k == "key_move_down") keys.move_down = parse_scancode(v, keys.move_down);
+        else if (k == "key_toggle_camera") keys.toggle_camera = parse_scancode(v, keys.toggle_camera);
+        else if (k == "key_toggle_renderer") keys.toggle_renderer = parse_scancode(v, keys.toggle_renderer);
+    }
+    return true;
+}
+
+bool ClientConfig::save_ini(const std::string& path) const {
+    std::ofstream out(path, std::ios::trunc);
+    if (!out) return false;
+    out << "vchat_root=" << vchat_root << "\n"
+        << "hd_pack_dir=" << hd_pack_dir << "\n"
+        << "server=" << server << "\n"
+        << "port=" << port << "\n"
+        << "tls=" << (tls ? 1 : 0) << "\n"
+        << "nick=" << nick << "\n"
+        << "channel=" << channel << "\n"
+        << "avatar=" << avatar << "\n"
+        << "renderer=" << (renderer == RendererMode::Classic ? "classic" : "modern") << "\n"
+        << "classic_palette=" << (classic_palette ? 1 : 0) << "\n"
+        << "msaa_samples=" << msaa_samples << "\n"
+        << "master_volume=" << master_volume << "\n"
+        << "muted=" << (muted ? 1 : 0) << "\n"
+        << "utf8_chat=" << (utf8_chat ? 1 : 0) << "\n"
+        << "key_move_forward=" << scancode_name(keys.move_forward) << "\n"
+        << "key_move_backward=" << scancode_name(keys.move_backward) << "\n"
+        << "key_turn_left=" << scancode_name(keys.turn_left) << "\n"
+        << "key_turn_right=" << scancode_name(keys.turn_right) << "\n"
+        << "key_strafe_left=" << scancode_name(keys.strafe_left) << "\n"
+        << "key_strafe_right=" << scancode_name(keys.strafe_right) << "\n"
+        << "key_move_up=" << scancode_name(keys.move_up) << "\n"
+        << "key_move_down=" << scancode_name(keys.move_down) << "\n"
+        << "key_toggle_camera=" << scancode_name(keys.toggle_camera) << "\n"
+        << "key_toggle_renderer=" << scancode_name(keys.toggle_renderer) << "\n";
+    return true;
+}
+
+} // namespace openvchat

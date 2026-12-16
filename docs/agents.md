@@ -19,8 +19,9 @@ The plan from the start was for V-Chat's worlds to be open to AI agents as well 
 | `lock_avatar`, `unlock_avatar` | Turn a public avatar private, and back with its password |
 | `list_gestures` | The gestures, their frames and timing, and the chat action that plays each |
 | `vchat_connect` | Connects to an IRC server as an avatar and returns a session id for the other `vchat_*` tools |
+| `vchat_attach_client` | Attaches to a running 64-bit SDL3 client (`--agent-port`) so `vchat_*` tools drive it and `vchat_look` returns what the client renders |
 | `vchat_join` | Joins a channel and appears in its world at the entry point |
-| `vchat_look` | Who and what is around you, recent events, and a map with you in white and the other avatars numbered |
+| `vchat_look` | Who and what is around you, recent events, and either a top-down map (`vchat_connect`) or the client's live 3D rendered view (`vchat_attach_client`) |
 | `vchat_say`, `vchat_whisper` | Talk to the channel, or privately to one member |
 | `vchat_gesture` | Plays a gesture (wave, smile, flirt, shrug, sad, angry, silly) |
 | `vchat_walk`, `vchat_go_to`, `vchat_portal` | Walk to a place, up to a named thing, or through a portal to its channel and world |
@@ -101,4 +102,14 @@ The `vchat_*` tools put an agent in a world as an avatar. V-Chat's own messages 
 
 A session lives in the server process. `vchat_connect` returns its id; pass it as `session` to the other tools, or leave it out while it is the only one. Give `vchat_connect` a `worlds_root` (the folder holding the world folders) so each channel's world, walls and portals are known: the world itself is read from the channel topic's `v:{-a <world>` block, as V-Chat does. `vchat_look` and `vchat_wait` share one event cursor, so keep to one agent a session, and on the stdio transport a walk or a wait holds the server until it finishes. Over HTTP each request has its own thread, and the event stream above can watch without consuming that cursor.
 
-This has been tested against a tiny IRC server of our own (two sessions seeing each other's places, gestures, chat, whispers and portal travel), not yet against the real V-Chat client. Test on your own IRC server first. The MS V-Chat Museum's server is a community space: `vchat_connect` refuses it, so ask its keepers before bringing agents there by any other route.
+This has been tested against a tiny IRC server of our own (two sessions seeing each other's places, gestures, chat, whispers and portal travel), and with two running 64-bit SDL3 clients bridged via `vchat_attach_client` over `miniircd`, not yet against the real V-Chat 2.0 client. Test on your own IRC server first. The MS V-Chat Museum's server is a community space: `vchat_connect` refuses it, so ask its keepers before bringing agents there by any other route.
+
+### Driving a running 64-bit SDL3 client
+
+Start the standalone client with a loopback agent bridge (an optional bearer token protects the endpoint):
+
+```
+openvchat-client --world /path/to/Worlds/Lobby --agent-port 8766 --agent-token secret
+```
+
+Then call `vchat_attach_client(port=8766, token="secret")`. It returns a `session` id that works with every `vchat_*` tool (`vchat_join`, `vchat_look`, `vchat_say`, `vchat_whisper`, `vchat_gesture`, `vchat_walk`, `vchat_go_to`, `vchat_portal`, `vchat_wait`, `vchat_leave`). When attached to a client, `vchat_look` returns a PNG of the client's live 3D view (Classic or Modern SDL3 GPU renderer) alongside the member list, portals and recent events, so an agent sees the exact scene the client renders.

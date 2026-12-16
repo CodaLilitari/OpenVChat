@@ -10,7 +10,7 @@ import uuid
 from vchatfmt import avatar, build, image, mapview, vwp, worldfolder
 from vchatfmt._binary import FormatError
 
-from . import presence
+from . import client_bridge, presence
 from .presence import PresenceError
 from .server import ToolError
 
@@ -362,6 +362,31 @@ def vchat_connect(server, port=6667, nick=None, avatar=None, password=None, tls=
                    f"Next, vchat_join a channel.", data)
 
 
+def vchat_attach_client(client_url, token=None, worlds_root=None, timeout=15):
+    from urllib.parse import urlparse
+    parsed = urlparse(str(client_url))
+    host = (parsed.hostname or "").lower()
+    if host not in ("127.0.0.1", "localhost", "::1") and not token:
+        raise ToolError("Connecting to a non-loopback client bridge requires a bearer token.")
+    try:
+        session = client_bridge.ClientSession(
+            str(client_url),
+            token=token or None,
+            worlds_root=os.path.expanduser(worlds_root) if worlds_root else None,
+            timeout=_number(timeout, "timeout"),
+        )
+    except PresenceError as error:
+        raise ToolError(str(error))
+    sid = MANAGER.add(session)
+    data = {"session": sid, "attached_client": str(client_url), **session.status()}
+    return _result(
+        f"Attached to OpenVChat SDL3 client at {client_url} ({data.get('renderer', 'unknown')}, "
+        f"world={data.get('world') or 'none'}). Session {sid}: vchat_look now includes the client's "
+        f"live 3D rendered view.",
+        data,
+    )
+
+
 def vchat_join(channel, session=None, world=None):
     sid, entry, live = _live(session)
     folder = os.path.expanduser(world) if world else None
@@ -446,6 +471,11 @@ def vchat_look(session=None, radius=20, map=True, map_size=768):
     data = _presence_call(live.look, _number(radius, "radius"))
     data = {"session": sid, **data}
     images = []
+    if hasattr(live, "frame_png"):
+        rendered = live.frame_png()
+        if rendered:
+            images.append(rendered)
+            data["rendered_view"] = True
     if map:
         if live.world is not None:
             people = [{"at": p["at"], "nick": p["nick"]} for p in data.get("people", []) if "at" in p]
@@ -482,7 +512,10 @@ def vchat_look(session=None, radius=20, map=True, map_size=768):
     if data.get("map_note"):
         lines.append(data["map_note"])
     if images:
-        lines.append("On the map you are the white mark; other avatars are the coloured numbers (see markers).")
+        if data.get("rendered_view"):
+            lines.append("Includes the live 3D rendered view from the attached SDL3 client.")
+        if data.get("map"):
+            lines.append("On the map you are the white mark; other avatars are the coloured numbers (see markers).")
     return _result("\n".join(lines), data, images)
 
 
@@ -643,6 +676,15 @@ TOOLS = [
           "arrivals — and returns what happened. An empty result just means it was quiet.",
           {"session": SESSION, "seconds": {"type": "number", "default": 10}},
           [], vchat_wait, read_only=True, open_world=True, idempotent=False),
+    _tool("vchat_attach_client", "Attach to a running SDL3 client",
+          "Attaches the vchat_* tools to a running OpenVChat 64-bit SDL3 client started with "
+          "--agent-port <port>, so an agent can drive the client and see its live 3D rendered view "
+          "in vchat_look.",
+          {"client_url": {"type": "string", "description": "Loopback bridge URL, e.g. http://127.0.0.1:9123."},
+           "token": {"type": "string", "description": "Bearer token if the client was started with --agent-token."},
+           "worlds_root": {"type": "string", "description": "Optional V-Chat worlds folder for top-down map overlays."},
+           "timeout": {"type": "number", "description": "Request timeout in seconds (15).", "default": 15}},
+          ["client_url"], vchat_attach_client, read_only=False, open_world=True, idempotent=False),
     _tool("vchat_leave", "Leave",
           "Leaves the channel and, unless disconnect is false, disconnects and closes the session.",
           {"session": SESSION, "disconnect": {"type": "boolean", "default": True}},

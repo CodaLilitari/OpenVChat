@@ -1,24 +1,5 @@
-include(FetchContent)
-
-find_package(ZLIB QUIET)
-if(NOT ZLIB_FOUND)
-    message(STATUS "ZLIB not found via find_package; fetching zlib v1.3.1 via FetchContent")
-    set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-    set(SKIP_INSTALL_ALL ON CACHE BOOL "" FORCE)
-    FetchContent_Declare(
-        zlib
-        GIT_REPOSITORY https://github.com/madler/zlib.git
-        GIT_TAG v1.3.1
-        GIT_SHALLOW TRUE
-    )
-    FetchContent_MakeAvailable(zlib)
-    if(TARGET zlibstatic AND NOT TARGET ZLIB::ZLIB)
-        add_library(ZLIB::ZLIB ALIAS zlibstatic)
-        target_include_directories(zlibstatic PUBLIC
-            "${zlib_SOURCE_DIR}"
-            "${zlib_BINARY_DIR}"
-        )
-    endif()
+if(NOT TARGET ZLIB::ZLIB)
+    find_package(ZLIB REQUIRED)
 endif()
 
 add_library(vchat STATIC
