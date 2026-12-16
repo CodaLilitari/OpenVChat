@@ -39,6 +39,8 @@ def serve(conn, log):
         nick = state["nick"]
         script = [
             ":fake 366 %s #room :End of NAMES" % nick,
+            ":pal!u@h INVITE %s :#elsewhere" % nick,
+            ":fake 381 %s :You are now an IRC operator" % nick,
             ":pal!u@h MODE #room +nt",
             ":pal!u@h MODE #room -v lurker",
             ":pal!u@h MODE #room +o lurker",
@@ -124,6 +126,10 @@ def serve(conn, log):
                 send(":pal!u@h PRIVMSG %s :psst" % state["nick"])
             elif cmd == "PRIVMSG" and ":ctcpme" in line:
                 send(":pal!u@h PRIVMSG %s :\x01PING 123\x01" % state["nick"])
+            elif cmd == "INVITE" and len(parts) >= 3:
+                send(":fake 341 %s %s %s" % (state["nick"], parts[1], parts[2].lstrip(":")))
+            elif cmd == "PRIVMSG" and ":errorme" in line:
+                send("ERROR :test error text")
             elif cmd == "PING":
                 token = parts[1] if len(parts) > 1 else ":fake"
                 send(":fake PONG %s" % token)

@@ -730,6 +730,34 @@ static int numerics(int port)
         }
         expect("numerics: direct CTCP 0xfd0 payload carries recipients + data", ok);
     }
+    {
+        tagCWMSG msg = {0};
+        int ok = wait_socket(a, 0xfae, &msg);
+        if (ok) {
+            ok = streq(msg.dwParam1, "pal") && streq(msg.dwParam2, "#elsewhere");
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("numerics: INVITE posts 0xfae inviter/channel", ok);
+        ok = wait_socket(a, 0xfc9, &msg);
+        if (ok)
+            CChatSocket::FreeMessage(&msg);
+        expect("numerics: 381 posts 0xfc9", ok);
+        const char *invite = "INVITE lurker #room\r\n";
+        ok = a->Send((void *)invite, (unsigned long)strlen(invite)) == 0 &&
+             wait_type(room, 0xfc8, &msg, 8000);
+        if (ok) {
+            ok = streq(msg.dwParam1, "lurker") && msg.dwParam2 == 0;
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("numerics: 341 posts channel 0xfc8 with the invited nick", ok);
+        ok = a->SendPrivMessage("#room", "errorme") == 0 &&
+             wait_socket(a, 0xfa2, &msg);
+        if (ok) {
+            ok = msg.dwParam1 == 0x2ee1UL && streq(msg.dwParam2, "test error text");
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("numerics: ERROR posts 0xfa2 with code 0x2ee1", ok);
+    }
 
     room->Release();
     expect("numerics: Close", a->Close("bye") == 0);

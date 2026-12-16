@@ -24,8 +24,12 @@ copy/free switch tables (`FUN_1000a4b0`/`FUN_1000a860`) — which also
 corrected two shipped details: direct messages carry a
 NULL-terminated recipient string array at +4 (and in direct-CTCP
 payloads), and peek-copies of CTCP data are binary-safe. Verified by
-`check.exe numerics`. Step 4 remainder: INVITE (341/`0xfc8`), the
-ERROR path (`0xfa2`), and IRCX. `chatwrap.dll` (81,408 bytes,
+`check.exe numerics`. INVITE (`0xfae`), 341 inviting (`0xfc8`,
+channel-routed when we are on it), 381 (`0xfc9`) and the ERROR verb
+(`0xfa2` with its fixed `0x2ee1` code) are done too, so step 4's
+plain-IRC surface is complete; only IRCX remains (`IsIRCX`,
+`ListXChannelsPICS`, `SendPropCommand`, and the 800/812+ replies),
+which the plan sequences after plain IRC — that gate is now met. `chatwrap.dll` (81,408 bytes,
 2.0.0.220) is V-Chat's IRC/IRCX engine: three C++ classes exported by
 mangled name, **231 exports** in total. It imports only KERNEL32 (17),
 USER32 (1), MFC42 (39) and MSVCRT (16); sockets come from MFC's

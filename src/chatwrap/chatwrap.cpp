@@ -88,6 +88,9 @@
 #define CWMSG_WHOIS_IDLE 0xfcd
 #define CWMSG_WHOIS_CHANNELS 0xfce
 #define CWMSG_WHOIS_END 0xfcf
+#define CWMSG_INVITE_RECEIVED 0xfae
+#define CWMSG_INVITING 0xfc8
+#define CWMSG_YOURE_OPERATOR 0xfc9
 #define CWMSG_CHANNEL_MESSAGE 0xfc1 /* +2 for NOTICE (0xfc3) */
 #define CWMSG_DIRECT_MESSAGE 0xfc2  /* +2 for NOTICE (0xfc4) */
 #define CWMSG_DIRECT_CTCP 0xfd0
@@ -277,6 +280,15 @@ struct MessageQueue {
                             dup_ptr_or_null(reinterpret_cast<const char *>(src[k])));
                 }
                 out->dwParam1 = reinterpret_cast<unsigned long>(copy);
+            } else if (m->wType == CWMSG_INVITE_RECEIVED ||
+                       m->wType == CWMSG_INVITING) {
+                out->dwParam1 = reinterpret_cast<unsigned long>(
+                    dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam1)));
+                out->dwParam2 = reinterpret_cast<unsigned long>(
+                    dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam2)));
+            } else if (m->wType == CWMSG_ERROR_MESSAGE) {
+                out->dwParam2 = reinterpret_cast<unsigned long>(
+                    dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam2)));
             } else if (m->wType == CWMSG_NAMES_END_UNKNOWN ||
                        m->wType == CWMSG_WHO_END ||
                        m->wType == CWMSG_TOPIC_CHANGED ||
@@ -751,10 +763,39 @@ void handle_line(CChatSocket *self, SocketImpl *impl, const std::string &text)
             impl->queue.post(new_message(CWMSG_LOGGED_IN, 0, 0, 0));
         }
         switch (code) {
+        case 254:
+            return; /* channel count is stored but never posted */
         case 302:
         case 312:
         case 321:
             return; /* silently dropped by the original's switch */
+        case 341: {
+            /* HandleInviting: 0xfc8 with the invited nick; posted to the
+             * channel (with +8 = 0) when we are on it, else to the socket
+             * with +8 = the channel name. */
+            if (pa.size() < 3)
+                break;
+            const char *invited = pa[1].c_str();
+            if (*invited == '@' || *invited == '+')
+                invited++;
+            if (CChatChannel *channel = find_channel(impl, pa[2])) {
+                impl_of(channel)->queue.post(new_message(
+                    CWMSG_INVITING,
+                    reinterpret_cast<unsigned long>(dup_ptr_or_null(invited)),
+                    0, 0));
+            } else {
+                impl->queue.post(new_message(
+                    CWMSG_INVITING,
+                    reinterpret_cast<unsigned long>(dup_ptr_or_null(invited)),
+                    reinterpret_cast<unsigned long>(
+                        dup_ptr_or_null(pa[2].c_str())),
+                    0));
+            }
+            return;
+        }
+        case 381:
+            impl->queue.post(new_message(CWMSG_YOURE_OPERATOR, 0, 0, 0));
+            return;
         case 311:
         case 314: {
             if (pa.size() < 6)
@@ -967,6 +1008,27 @@ void handle_line(CChatSocket *self, SocketImpl *impl, const std::string &text)
             reinterpret_cast<unsigned long>(
                 pa.size() >= 2 ? dup_ptr_or_null(pa[1].c_str()) : NULL),
             static_cast<unsigned long>(code), 0));
+        return;
+    }
+    if (line.command == "INVITE" && line.params.size() >= 2) {
+        /* HandleInviteMessage: 0xfae, dup(inviter), dup(channel). */
+        std::string inviter = nick_of(line.prefix);
+        impl->queue.post(new_message(
+            CWMSG_INVITE_RECEIVED,
+            reinterpret_cast<unsigned long>(dup_or_null(inviter)),
+            reinterpret_cast<unsigned long>(
+                dup_ptr_or_null(line.params[1].c_str())),
+            0));
+        return;
+    }
+    if (line.command == "ERROR") {
+        /* HandleErrorMessage: 0xfa2 with the fixed code 0x2ee1. */
+        impl->queue.post(new_message(
+            CWMSG_ERROR_MESSAGE, 0x2ee1UL,
+            reinterpret_cast<unsigned long>(
+                line.params.empty() ? NULL
+                                    : dup_ptr_or_null(line.params[0].c_str())),
+            0));
         return;
     }
     if (line.command == "JOIN" && !line.params.empty()) {
@@ -1304,6 +1366,14 @@ void __cdecl CChatSocket::FreeMessage(tagCWMSG *message)
         }
         break;
     }
+    case CWMSG_INVITE_RECEIVED:
+    case CWMSG_INVITING:
+        free(reinterpret_cast<void *>(message->dwParam1));
+        free(reinterpret_cast<void *>(message->dwParam2));
+        break;
+    case CWMSG_ERROR_MESSAGE:
+        free(reinterpret_cast<void *>(message->dwParam2));
+        break;
     case CWMSG_NAMES_END_UNKNOWN:
     case CWMSG_WHO_END:
     case CWMSG_TOPIC_CHANGED:
