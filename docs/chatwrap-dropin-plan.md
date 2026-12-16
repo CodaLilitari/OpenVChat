@@ -1,7 +1,9 @@
 # chatwrap.dll drop-in: inventory and plan
 
 Phase 2's fourth module, scoped 16 December 2026 from `dumpbin`, `pefile`
-and the symbol map — no code written yet. `chatwrap.dll` (81,408 bytes,
+and the symbol map. Steps 1–2 below are done: [`src/chatwrap`](../src/chatwrap/)
+holds the recovered header and a loadable skeleton exporting the client's
+61 symbols with exact mangled names (all networking still `E_NOTIMPL`). `chatwrap.dll` (81,408 bytes,
 2.0.0.220) is V-Chat's IRC/IRCX engine: three C++ classes exported by
 mangled name, **231 exports** in total. It imports only KERNEL32 (17),
 USER32 (1), MFC42 (39) and MSVCRT (16); sockets come from MFC's

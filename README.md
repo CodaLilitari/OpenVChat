@@ -108,6 +108,7 @@ tools/build_blender_addon.py builds the add-on's installable zip
 src/vchathlp/                Phase 2 drop-in for vchathlp.dll (plain C, six ordinal exports)
 src/vchcomp/                 Phase 2 drop-in for vchcomp.dll (era-correct zlib 1.0.4 rebuild)
 src/vchpng/                  Phase 2 drop-in for vchpng.dll (era-correct libpng 0.95 rebuild)
+src/chatwrap/                Phase 2 chatwrap.dll skeleton (61 client imports, exact mangling; no networking yet)
 ```
 
 ## Related: V-Worlds
