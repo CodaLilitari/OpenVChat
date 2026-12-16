@@ -44,12 +44,39 @@ static int wait_text(CChatChannel *channel, const char *want, char *senderOut,
     return 0;
 }
 
+/* Waits for a channel message of `type` whose +4 member has nick `nick`;
+ * other messages are freed and skipped. On success *out owns the payload. */
+static int wait_member_msg(CChatChannel *channel, unsigned short type,
+                           const char *nick, tagCWMSG *out,
+                           unsigned long timeoutMs)
+{
+    unsigned long deadline = GetTickCount() + timeoutMs;
+    while (GetTickCount() < deadline) {
+        tagCWMSG msg;
+        if (channel->PeekMessageA(&msg, 0, TRUE) == 0) {
+            int match = 0;
+            if (msg.wType == type && msg.dwParam1) {
+                CString n = reinterpret_cast<CChatMember *>(msg.dwParam1)->GetNickName();
+                match = strcmp((const char *)n, nick) == 0;
+            }
+            if (match) {
+                *out = msg;
+                return 1;
+            }
+            CChatSocket::FreeMessage(&msg);
+        } else {
+            Sleep(20);
+        }
+    }
+    return 0;
+}
+
 static CChatChannel *join_and_wait(CChatSocket *socket, const char *channelName)
 {
     if (socket->JoinChannel(channelName, NULL) != 0)
         return NULL;
     tagCWMSG msg;
-    if (socket->WaitForMessage(&msg, 0xfa6, TRUE, 8000) != 0)
+    if (socket->WaitForMessage(&msg, 0xfa5, TRUE, 8000) != 0)
         return NULL;
     CChatChannel *channel = reinterpret_cast<CChatChannel *>(msg.dwParam1);
     /* Keep the payload reference as ours: copy the pointer out by
@@ -73,7 +100,7 @@ static int live(int port)
            b->Connect(server) == 0 && b->Login("bwick", "bwick", NULL, "B Wick") == 0);
     CChatChannel *roomA = join_and_wait(a, "#room");
     CChatChannel *roomB = join_and_wait(b, "#room");
-    expect("live: both joined #room (0xfa6)", roomA != NULL && roomB != NULL);
+    expect("live: both joined #room (0xfa5)", roomA != NULL && roomB != NULL);
     if (!roomA || !roomB)
         return failures;
     CString name = roomA->GetName();
@@ -159,9 +186,83 @@ static int live(int port)
         expect("live: channel CTCP diverts to 0xfd1 payload", seen);
     }
 
+    {
+        tagCWMSG selfFac = {0};
+        tagCWMSG chanFac = {0};
+        int ok = b->ChangeNick("bwick2") == 0 &&
+                 b->WaitForMessage(&selfFac, 0xfac, TRUE, 8000) == 0;
+        if (ok) {
+            ok = selfFac.dwParam1 == 0 && selfFac.dwParam2 == 0 &&
+                 strcmp((const char *)b->GetNickName(), "bwick2") == 0;
+            CChatSocket::FreeMessage(&selfFac);
+        }
+        expect("live: own NICK posts zero-payload 0xfac and renames", ok);
+        ok = wait_member_msg(roomA, 0xfac, "bwick2", &chanFac, 8000);
+        if (ok) {
+            ok = chanFac.dwParam2 &&
+                 strcmp((const char *)chanFac.dwParam2, "bwick") == 0;
+            CChatSocket::FreeMessage(&chanFac);
+        }
+        expect("live: channel 0xfac carries member + old nick", ok);
+        CChatMember *renamed = roomA->LookupMember("bwick2");
+        CChatMember *stale = roomA->LookupMember("bwick");
+        expect("live: member renamed in place", renamed != NULL && stale == NULL);
+        if (renamed)
+            renamed->Release();
+        if (stale)
+            stale->Release();
+    }
+
+    {
+        tagCWMSG left = {0};
+        tagCWMSG removed = {0};
+        int ok = roomB->Leave() == 0 &&
+                 wait_member_msg(roomA, 0xfa9, "bwick2", &left, 8000);
+        if (ok) {
+            ok = left.dwParam2 == 0 && left.dwParam3 == 0;
+            CChatSocket::FreeMessage(&left);
+        }
+        expect("live: PART posts 0xfa9 with empty string slots", ok);
+        ok = b->WaitForMessage(&removed, 0xfa6, TRUE, 8000) == 0;
+        if (ok) {
+            ok = reinterpret_cast<CChatChannel *>(removed.dwParam1) == roomB;
+            CChatSocket::FreeMessage(&removed);
+        }
+        expect("live: own PART posts socket 0xfa6 for the channel", ok);
+        CChatMember *gone = roomA->LookupMember("bwick2");
+        expect("live: parted member forgotten", gone == NULL);
+        if (gone)
+            gone->Release();
+    }
+
+    CChatChannel *roomB2 = join_and_wait(b, "#room");
+    expect("live: b rejoins after parting", roomB2 != NULL);
+    {
+        tagCWMSG joined = {0};
+        int ok = roomB2 &&
+                 wait_member_msg(roomA, 0xfa7, "bwick2", &joined, 8000);
+        if (ok)
+            CChatSocket::FreeMessage(&joined);
+        expect("live: rejoin posts 0xfa7 member-joined", ok);
+    }
+
+    {
+        tagCWMSG quit = {0};
+        int ok = b->Close("bye now") == 0 &&
+                 wait_member_msg(roomA, 0xfa9, "bwick2", &quit, 8000);
+        if (ok) {
+            ok = quit.dwParam2 == 0 && quit.dwParam3 &&
+                 strstr((const char *)quit.dwParam3, "bye now") != NULL;
+            CChatSocket::FreeMessage(&quit);
+        }
+        expect("live: QUIT posts 0xfa9 with the quit message", ok);
+    }
+
     roomA->Release();
     roomB->Release();
-    expect("live: Close both", a->Close("bye") == 0 && b->Close("bye") == 0);
+    if (roomB2)
+        roomB2->Release();
+    expect("live: Close a", a->Close("bye") == 0);
     a->Release();
     b->Release();
     expect("live: ChatTerminate", ChatTerminate() == 0);
@@ -203,7 +304,15 @@ int __cdecl main(int argc, char **argv)
     expect("GetServer empty MFC42-layout CString before Connect",
            ((const char *)server)[0] == '\0' &&
            *(const int *)((const char *)server - 8) == 0);
-    expect("WhoIs still E_NOTIMPL", socket->WhoIs("x") == (long)0x80004001L);
+    expect("WhoIs with no nick is E_INVALIDARG",
+           socket->WhoIs(NULL) == (long)0x80070057L &&
+           socket->WhoIs("") == (long)0x80070057L);
+    expect("WhoIs/List/MOTD while disconnected are 0x8004000F",
+           socket->WhoIs("x") == (long)0x8004000FL &&
+           socket->ListChannels(NULL) == (long)0x8004000FL &&
+           socket->SendMOTDRequest() == (long)0x8004000FL);
+    expect("SendPropCommand (IRCX) still E_NOTIMPL",
+           socket->SendPropCommand("#x", "y") == (long)0x80004001L);
     expect("final Release destroys", socket->Release() == 0);
 
     tagCWMSG *message = (tagCWMSG *)calloc(1, sizeof(tagCWMSG));

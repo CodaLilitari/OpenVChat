@@ -3,7 +3,8 @@
  * Working: ChatInitialize/ChatTerminate (Winsock), Connect, Login,
  * JoinChannel, Leave, channel/member SendCTCP + SendMessageA,
  * SendPrivMessage(List), raw Send, Close, IsConnected/IsIRCX (plain IRC
- * only, so 0), GetNickName/GetServer/GetName/GetTopic/LookupMember,
+ * only, so 0), WhoIs/ListChannels/SendMOTDRequest, Kick,
+ * GetNickName/GetServer/GetName/GetTopic/LookupMember,
  * PeekMessageA/WaitForMessage/WaitForNextMessage over per-socket and
  * per-channel CWMSG queues, FreeMessage. Wire behaviour follows the
  * decompiled original where read (docs/chatwrap-dropin-plan.md):
@@ -15,9 +16,15 @@
  * (decomp 0x1000761c..0x100083bc): channel 0xfc1/0xfc3 carry
  * member/text/nick-on-lookup-failure; direct 0xfc2/0xfc4 carry
  * unresolved/sender/text; CTCP diverts to 0xfd1/0xfd0 with a 0x18
- * {member,nick,0,data,len,notice} payload. For 0xfa6 (own join),
- * dwParam1 = CChatChannel* (AddRef'd). FreeMessage releases exactly
- * what this file posts. Everything else still returns E_NOTIMPL.
+ * {member,nick,0,data,len,notice} payload. Membership churn follows
+ * AddChannel/AddMember/AddMe/PerformDelete/HandleNickMessage/
+ * HandleQuitMessage (0x100039d0..0x10006580): 0xfa5 channel added,
+ * 0xfa6 channel removed (both +4 = CChatChannel*, AddRef'd), 0xfa7
+ * member joined, 0xfa9 member left (+8/+0xc: PART empty, KICK
+ * kicker/reason, QUIT 0/message), 0xfac nick changed (socket-level
+ * all-zero for our own rename; per-channel +4 member, +8 old nick).
+ * FreeMessage releases exactly what this file posts. Everything
+ * else still returns E_NOTIMPL.
  *
  * Object layouts are NOT the 1998 ones (pimpl): a real MFC42 client
  * allocating these classes with its own sizeof is a separate gate.
@@ -43,7 +50,11 @@
 #define CHAT_E_NOTINITIALIZED ((long)0x80040012L)
 #define CHAT_E_NOTCONNECTED ((long)0x80040014L)
 
-#define CWMSG_CHANNEL_JOINED 0xfa6
+#define CWMSG_CHANNEL_ADDED 0xfa5
+#define CWMSG_CHANNEL_REMOVED 0xfa6
+#define CWMSG_MEMBER_JOINED 0xfa7
+#define CWMSG_MEMBER_LEFT 0xfa9
+#define CWMSG_NICK_CHANGED 0xfac
 #define CWMSG_CHANNEL_MESSAGE 0xfc1 /* +2 for NOTICE (0xfc3) */
 #define CWMSG_DIRECT_MESSAGE 0xfc2  /* +2 for NOTICE (0xfc4) */
 #define CWMSG_DIRECT_CTCP 0xfd0
@@ -60,6 +71,11 @@ char *dup_or_null(const std::string &s)
     if (copy)
         memcpy(copy, s.c_str(), s.size() + 1);
     return copy;
+}
+
+char *dup_ptr_or_null(const char *s)
+{
+    return s ? dup_or_null(std::string(s)) : NULL;
 }
 
 struct MessageQueue {
@@ -107,9 +123,9 @@ struct MessageQueue {
                 if (m->dwParam1 && m->wType <= 0xfc3)
                     reinterpret_cast<CChatMember *>(m->dwParam1)->AddRef();
                 out->dwParam2 = reinterpret_cast<unsigned long>(
-                    dup_or_null(reinterpret_cast<const char *>(m->dwParam2)));
+                    dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam2)));
                 out->dwParam3 = reinterpret_cast<unsigned long>(
-                    dup_or_null(reinterpret_cast<const char *>(m->dwParam3)));
+                    dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam3)));
             } else if (m->wType == CWMSG_DIRECT_CTCP || m->wType == CWMSG_CHANNEL_CTCP) {
                 unsigned long *src = reinterpret_cast<unsigned long *>(m->dwParam1);
                 unsigned long *copy = static_cast<unsigned long *>(calloc(6, 4));
@@ -118,10 +134,10 @@ struct MessageQueue {
                     if (copy[0])
                         reinterpret_cast<CChatMember *>(copy[0])->AddRef();
                     copy[1] = reinterpret_cast<unsigned long>(
-                        dup_or_null(reinterpret_cast<const char *>(src[1])));
+                        dup_ptr_or_null(reinterpret_cast<const char *>(src[1])));
                     copy[2] = src[2];
                     copy[3] = reinterpret_cast<unsigned long>(
-                        dup_or_null(reinterpret_cast<const char *>(src[3])));
+                        dup_ptr_or_null(reinterpret_cast<const char *>(src[3])));
                     copy[4] = src[4];
                     copy[5] = src[5];
                 }
@@ -129,9 +145,25 @@ struct MessageQueue {
             } else if (m->wType == CWMSG_PONG) {
                 out->dwParam1 = reinterpret_cast<unsigned long>(
                     dup_or_null(reinterpret_cast<const char *>(m->dwParam1)));
-            } else if (m->wType == CWMSG_CHANNEL_JOINED) {
+            } else if (m->wType == CWMSG_CHANNEL_ADDED ||
+                       m->wType == CWMSG_CHANNEL_REMOVED) {
                 if (m->dwParam1)
                     reinterpret_cast<CChatChannel *>(m->dwParam1)->AddRef();
+            } else if (m->wType == CWMSG_MEMBER_JOINED) {
+                if (m->dwParam1)
+                    reinterpret_cast<CChatMember *>(m->dwParam1)->AddRef();
+            } else if (m->wType == CWMSG_MEMBER_LEFT) {
+                if (m->dwParam1)
+                    reinterpret_cast<CChatMember *>(m->dwParam1)->AddRef();
+                out->dwParam2 = reinterpret_cast<unsigned long>(
+                    dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam2)));
+                out->dwParam3 = reinterpret_cast<unsigned long>(
+                    dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam3)));
+            } else if (m->wType == CWMSG_NICK_CHANGED) {
+                if (m->dwParam1)
+                    reinterpret_cast<CChatMember *>(m->dwParam1)->AddRef();
+                out->dwParam2 = reinterpret_cast<unsigned long>(
+                    dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam2)));
             }
             LeaveCriticalSection(&lock);
             return 0;
@@ -302,6 +334,61 @@ static bool ctcp_dequote(const std::string &text, char **dataOut, int *lenOut)
     return true;
 }
 
+CChatChannel *find_channel(SocketImpl *impl, const std::string &name)
+{
+    CChatChannel *channel = NULL;
+    EnterCriticalSection(&impl->lock);
+    for (size_t i = 0; i < impl->channels.size(); i++)
+        if (_stricmp(impl_of(impl->channels[i])->name.c_str(), name.c_str()) == 0)
+            channel = impl->channels[i];
+    LeaveCriticalSection(&impl->lock);
+    return channel;
+}
+
+/* PerformDelete (0x10006580), shared by PART/KICK; HandleQuitMessage
+ * (0x10005b00) open-codes the same shape per channel. Posts 0xfa9 to the
+ * channel (+4 member, +8/+0xc dup'd strings as given); when the member
+ * is us, also posts 0xfa6 to the socket and forgets the channel. */
+void perform_delete(SocketImpl *impl, CChatChannel *channel,
+                    const std::string &nick, const char *param8, const char *paramC)
+{
+    ChannelImpl *cimpl = impl_of(channel);
+    CChatMember *member = NULL;
+    bool mine = false;
+    for (size_t i = 0; i < cimpl->members.size(); i++) {
+        if (_stricmp(impl_of(cimpl->members[i])->nick.c_str(), nick.c_str()) == 0) {
+            member = cimpl->members[i];
+            mine = _stricmp(nick.c_str(), impl->nick.c_str()) == 0;
+            member->AddRef(); /* for the message */
+            cimpl->members.erase(cimpl->members.begin() + static_cast<long>(i));
+            member->Release(); /* the member list's reference */
+            break;
+        }
+    }
+    if (!member)
+        return;
+    cimpl->queue.post(new_message(
+        CWMSG_MEMBER_LEFT, reinterpret_cast<unsigned long>(member),
+        reinterpret_cast<unsigned long>(dup_ptr_or_null(param8)),
+        reinterpret_cast<unsigned long>(dup_ptr_or_null(paramC))));
+    if (mine) {
+        channel->AddRef();
+        impl->queue.post(new_message(
+            CWMSG_CHANNEL_REMOVED, reinterpret_cast<unsigned long>(channel), 0, 0));
+        bool held = false;
+        EnterCriticalSection(&impl->lock);
+        for (size_t i = 0; i < impl->channels.size(); i++)
+            if (impl->channels[i] == channel) {
+                impl->channels.erase(impl->channels.begin() + static_cast<long>(i));
+                held = true;
+                break;
+            }
+        LeaveCriticalSection(&impl->lock);
+        if (held)
+            channel->Release(); /* the channel list's reference */
+    }
+}
+
 void handle_line(CChatSocket *self, SocketImpl *impl, const std::string &text)
 {
     IrcLine line;
@@ -340,8 +427,10 @@ void handle_line(CChatSocket *self, SocketImpl *impl, const std::string &text)
             if (channel) {
                 channel->AddRef(); /* for the message payload */
                 impl->queue.post(new_message(
-                    CWMSG_CHANNEL_JOINED,
+                    CWMSG_CHANNEL_ADDED,
                     reinterpret_cast<unsigned long>(channel), 0, 0));
+                /* AddChannel asks the server for the channel modes. */
+                send_line(impl, "MODE " + line.params[0]);
             }
         }
         if (channel)
@@ -368,6 +457,65 @@ void handle_line(CChatSocket *self, SocketImpl *impl, const std::string &text)
                     find_or_add_member(channel, nick);
                 at = sp == std::string::npos ? names.size() : sp + 1;
             }
+        }
+        return;
+    }
+    if (line.command == "PART" && !line.params.empty()) {
+        /* HandlePartMessage: PerformDelete(channel, nick, 0, 0); any PART
+         * message text is not carried. */
+        CChatChannel *channel = find_channel(impl, line.params[0]);
+        if (channel)
+            perform_delete(impl, channel, nick_of(line.prefix), NULL, NULL);
+        return;
+    }
+    if (line.command == "KICK" && line.params.size() >= 2) {
+        /* HandleKickMessage: PerformDelete(channel, victim, kicker, reason). */
+        CChatChannel *channel = find_channel(impl, line.params[0]);
+        if (channel) {
+            std::string kicker = nick_of(line.prefix);
+            perform_delete(impl, channel, line.params[1], kicker.c_str(),
+                           line.params.size() >= 3 ? line.params[2].c_str() : NULL);
+        }
+        return;
+    }
+    if (line.command == "QUIT") {
+        /* HandleQuitMessage: 0xfa9 per shared channel, +8 = 0,
+         * +0xc = the quit message. */
+        std::string nick = nick_of(line.prefix);
+        const char *reason = line.params.empty() ? NULL : line.params[0].c_str();
+        std::vector<CChatChannel *> channels;
+        EnterCriticalSection(&impl->lock);
+        channels = impl->channels;
+        LeaveCriticalSection(&impl->lock);
+        for (size_t i = 0; i < channels.size(); i++)
+            perform_delete(impl, channels[i], nick, NULL, reason);
+        return;
+    }
+    if (line.command == "NICK" && !line.params.empty()) {
+        /* HandleNickMessage: our own rename posts 0xfac (all-zero payload)
+         * to the socket; each channel renames its member in place and posts
+         * 0xfac (+4 member, +8 dup of the OLD nick). */
+        std::string oldNick = nick_of(line.prefix);
+        const std::string &newNick = line.params[0];
+        if (_stricmp(oldNick.c_str(), impl->nick.c_str()) == 0) {
+            EnterCriticalSection(&impl->lock);
+            impl->nick = newNick;
+            LeaveCriticalSection(&impl->lock);
+            impl->queue.post(new_message(CWMSG_NICK_CHANGED, 0, 0, 0));
+        }
+        std::vector<CChatChannel *> channels;
+        EnterCriticalSection(&impl->lock);
+        channels = impl->channels;
+        LeaveCriticalSection(&impl->lock);
+        for (size_t i = 0; i < channels.size(); i++) {
+            CChatMember *member = channels[i]->LookupMember(oldNick.c_str());
+            if (!member)
+                continue;
+            /* LookupMember's reference becomes the message's. */
+            impl_of(member)->nick = newNick;
+            impl_of(channels[i])->queue.post(new_message(
+                CWMSG_NICK_CHANGED, reinterpret_cast<unsigned long>(member),
+                reinterpret_cast<unsigned long>(dup_ptr_or_null(oldNick.c_str())), 0));
         }
         return;
     }
@@ -487,8 +635,12 @@ CChatMember *find_or_add_member(CChatChannel *channel, const std::string &nick)
         if (_stricmp(impl_of(cimpl->members[i])->nick.c_str(), nick.c_str()) == 0)
             return cimpl->members[i];
     CChatMember *member = cimpl->socket->make_member(channel, nick.c_str());
-    if (member)
+    if (member) {
         cimpl->members.push_back(member);
+        member->AddRef();
+        cimpl->queue.post(new_message(
+            CWMSG_MEMBER_JOINED, reinterpret_cast<unsigned long>(member), 0, 0));
+    }
     return member;
 }
 
@@ -568,9 +720,25 @@ void __cdecl CChatSocket::FreeMessage(tagCWMSG *message)
         }
         break;
     }
-    case CWMSG_CHANNEL_JOINED:
+    case CWMSG_CHANNEL_ADDED:
+    case CWMSG_CHANNEL_REMOVED:
         if (message->dwParam1)
             reinterpret_cast<CChatChannel *>(message->dwParam1)->Release();
+        break;
+    case CWMSG_MEMBER_JOINED:
+        if (message->dwParam1)
+            reinterpret_cast<CChatMember *>(message->dwParam1)->Release();
+        break;
+    case CWMSG_MEMBER_LEFT:
+        if (message->dwParam1)
+            reinterpret_cast<CChatMember *>(message->dwParam1)->Release();
+        free(reinterpret_cast<void *>(message->dwParam2));
+        free(reinterpret_cast<void *>(message->dwParam3));
+        break;
+    case CWMSG_NICK_CHANGED:
+        if (message->dwParam1)
+            reinterpret_cast<CChatMember *>(message->dwParam1)->Release();
+        free(reinterpret_cast<void *>(message->dwParam2));
         break;
     default:
         break;
@@ -842,20 +1010,36 @@ long CChatSocket::ChangeNick(const char *nick)
 {
     if (!nick || !*nick)
         return CHAT_E_INVALIDARG;
+    /* The stored nick changes when the server echoes the NICK back
+     * (HandleNickMessage), not optimistically here. */
     if (!send_line(impl_of(this), std::string("NICK ") + nick))
         return CHAT_E_SOCKET;
-    SocketImpl *impl = impl_of(this);
-    EnterCriticalSection(&impl->lock);
-    impl->nick = nick;
-    LeaveCriticalSection(&impl->lock);
     return 0;
 }
 
-long CChatSocket::ListChannels(const char *) { return CHAT_E_NOTIMPL; }
+long CChatSocket::ListChannels(const char *mask)
+{
+    std::string line = "LIST";
+    if (mask && *mask)
+        line += std::string(" ") + mask;
+    return send_line(impl_of(this), line) ? 0 : CHAT_E_SOCKET;
+}
+
 long CChatSocket::ListXChannelsPICS(const char *) { return CHAT_E_NOTIMPL; }
-long CChatSocket::SendMOTDRequest(void) { return CHAT_E_NOTIMPL; }
+
+long CChatSocket::SendMOTDRequest(void)
+{
+    return send_line(impl_of(this), "MOTD") ? 0 : CHAT_E_SOCKET;
+}
+
 long CChatSocket::SendPropCommand(const char *, const char *) { return CHAT_E_NOTIMPL; }
-long CChatSocket::WhoIs(const char *) { return CHAT_E_NOTIMPL; }
+
+long CChatSocket::WhoIs(const char *nick)
+{
+    if (!nick || !*nick)
+        return CHAT_E_INVALIDARG;
+    return send_line(impl_of(this), std::string("WHOIS ") + nick) ? 0 : CHAT_E_SOCKET;
+}
 
 /* ---- CChatChannel ---- */
 
@@ -928,18 +1112,11 @@ long CChatChannel::SendCTCP(void *data, unsigned long length, int flag)
 
 long CChatChannel::Leave(void)
 {
+    /* SendMessageA code 0xe in the original; the channel object is
+     * dropped when the server's PART echo arrives (PerformDelete). */
     ChannelImpl *impl = impl_of(this);
     SocketImpl *s = impl_of(impl->socket);
-    long hr = send_line(s, std::string("PART ") + impl->name) ? 0 : CHAT_E_SOCKET;
-    EnterCriticalSection(&s->lock);
-    for (size_t i = 0; i < s->channels.size(); i++)
-        if (s->channels[i] == this) {
-            s->channels.erase(s->channels.begin() + static_cast<long>(i));
-            break;
-        }
-    LeaveCriticalSection(&s->lock);
-    Release(); /* the socket's reference */
-    return hr;
+    return send_line(s, std::string("PART ") + impl->name) ? 0 : CHAT_E_SOCKET;
 }
 
 long CChatChannel::PeekMessageA(tagCWMSG *message, unsigned short type, int remove)
@@ -1004,7 +1181,17 @@ CString CChatMember::GetRealName(void) { return CString(); }
 ChatStatus CChatMember::GetStatus(void) { return CHATSTATUS_PLACEHOLDER; }
 unsigned long CChatMember::GetUserData(void) { return m_userData; }
 CString CChatMember::GetUserNameA(void) { return CString(); }
-long CChatMember::Kick(const char *) { return CHAT_E_NOTIMPL; }
+long CChatMember::Kick(const char *reason)
+{
+    MemberImpl *impl = impl_of(this);
+    if (!impl || !impl->channel)
+        return CHAT_E_NOTCONNECTED;
+    ChannelImpl *cimpl = impl_of(impl->channel);
+    std::string line = "KICK " + cimpl->name + " " + impl->nick;
+    if (reason)
+        line += std::string(" :") + reason;
+    return send_line(impl_of(cimpl->socket), line) ? 0 : CHAT_E_SOCKET;
+}
 
 long CChatMember::SendCTCP(void *data, unsigned long length, int flag)
 {

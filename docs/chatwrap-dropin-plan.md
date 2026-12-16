@@ -4,7 +4,11 @@ Phase 2's fourth module, scoped 16 December 2026 from `dumpbin`, `pefile`
 and the symbol map. Steps 1–3 below are done: [`src/chatwrap`](../src/chatwrap/)
 holds the recovered header and a loadable DLL exporting the client's
 61 symbols with exact mangled names, with the plain-IRC socket core
-working against miniircd (remaining methods still `E_NOTIMPL`). `chatwrap.dll` (81,408 bytes,
+working against miniircd (remaining methods still `E_NOTIMPL`).
+Step 4's plain-IRC membership handlers (Nick, Part/Kick/Quit, join
+notifications) and the WhoIs/List/MOTD/Kick sends are also done;
+modes (`SetMode`/`HandleModes`, `ChatStatus`), bans' wire forms and
+IRCX remain. `chatwrap.dll` (81,408 bytes,
 2.0.0.220) is V-Chat's IRC/IRCX engine: three C++ classes exported by
 mangled name, **231 exports** in total. It imports only KERNEL32 (17),
 USER32 (1), MFC42 (39) and MSVCRT (16); sockets come from MFC's

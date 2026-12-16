@@ -5,7 +5,9 @@ types still missing.** This builds a 32-bit `chatwrap.dll` exporting
 the 61 symbols `vchat20.exe` imports, under their exact MSVC mangled
 names. `ChatInitialize`/`Terminate`, `Connect`, `Login`, `JoinChannel`,
 channel/member messaging, `CWMSG` queues (`Peek`/`Wait`/`FreeMessage`),
-PING/PONG and topic/member tracking behave against a real IRC server
+PING/PONG, topic/member tracking, membership churn (JOIN/PART/KICK/
+QUIT/NICK as `0xfa5`/`0xfa6`/`0xfa7`/`0xfa9`/`0xfac`), and the
+`WhoIs`/`ListChannels`/`SendMOTDRequest`/`Kick` sends behave against a real IRC server
 (`check.exe live`, two sockets through miniircd). Unimplemented
 operations return `E_NOTIMPL` (0x80004001). The full inventory and
 build order are in [docs/chatwrap-dropin-plan.md](../../docs/chatwrap-dropin-plan.md).
