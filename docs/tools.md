@@ -102,6 +102,6 @@ OpenVChat does not copy its text. [formats.md](formats.md) restates what it says
 
 The tools are separate programs, so they don't need the client's hook approach. The plan is to replace them with open tools that read and write the same files:
 
-1. **Formats:** a small library and test files for the avatar strip, `.vwp`, the world folder and `.wdb`, checked against the original tools' output.
-2. **Avatar editor:** an open replacement for Avatar Wizard that builds the 20-frame strip from ordinary images and saves `.png` and `.vwp`.
-3. **World builder:** an open replacement for Author that imports today's 3D formats (glTF, OBJ) as well as `.3ds`, sets cameras and limits, and writes `.wdb` and the world folder.
+1. **Formats:** done. [`python/vchatfmt`](../python/) reads and writes every format, checked against the shipped files and the original `vchathlp.dll`.
+2. **Avatar editor:** done. [`web/avatar-editor`](../web/avatar-editor/) runs in any browser, builds the 20-frame strip from ordinary pictures, previews the gestures, and saves `.png` and `.vwp`.
+3. **World builder:** next, as a Blender add-on on top of `vchatfmt`. Blender's own importers bring in glTF, OBJ and `.3ds`. The add-on sets cameras, walls, height limits and hotlinks, and writes `.wdb` and the world folder.

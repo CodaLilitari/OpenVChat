@@ -37,7 +37,7 @@ The order was confirmed three ways:
 
 Avatar Wizard's editor shows the frames in another order: Front, Back, Idle A, Idle B, Happy, Sad, Angry, Shrug, Wave A, Wave B, then frames 10 to 19 as in the file. Its table at `0x00413068` converts between the two.
 
-**Transparency** is the colour pure green, red 0, green 255, blue 0, wherever it sits in the palette. The shipped avatars have no `tRNS` chunk; their chunks are `IHDR`, `PLTE`, `pHYs`, `IDAT` and `IEND`. Twenty of the 22 shipped avatars keep green at palette index 116, `Brb.png` at index 1 and `Cluck.png` at index 13. The 1995 SDK puts green at one fixed index, 250. Most world palettes do keep it there (see `world.pal` below), but these avatars don't. The 22 avatars use three different palettes between them.
+**Transparency** is the colour pure green, red 0, green 255, blue 0, wherever it sits in the palette. The client keys on the colour itself: `vcgfx20.dll` (`0x1100930f`) builds each frame's mask by copying it onto a one-bit bitmap with pure green as the background colour. The shipped avatars have no `tRNS` chunk; their chunks are `IHDR`, `PLTE`, `pHYs`, `IDAT` and `IEND`. Twenty of the 22 shipped avatars keep green at palette index 116, `Brb.png` at index 1 and `Cluck.png` at index 13. The 1995 SDK puts green at one fixed index, 250. Most world palettes do keep it there (see `world.pal` below), but these avatars don't. The 22 avatars use three different palettes between them.
 
 **Where they live:** the client takes avatars from `Worlds\<world>\Avatars` and `Shared\Avatars`. Its default avatar is `default.png`.
 

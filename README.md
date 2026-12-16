@@ -32,8 +32,8 @@ More detail is in [docs/binary-notes.md](docs/binary-notes.md).
 
 | Tool | File | What it does | Plan |
 | --- | --- | --- | --- |
-| Avatar Wizard 2.0 | `AvaWiz2.exe` 2.0.0.108 | Builds avatars from ordinary images; saves public `.png` and password-locked `.vwp` avatars | An open avatar editor that writes the same files |
-| V-Chat Author 1.1 | `author11.exe` 1.10.0005 | Imports 3D Studio models, sets cameras, walls and height limits, and saves `.wdb` worlds | An open world builder that also imports glTF and OBJ |
+| Avatar Wizard 2.0 | `AvaWiz2.exe` 2.0.0.108 | Builds avatars from ordinary images; saves public `.png` and password-locked `.vwp` avatars | Replaced by the browser [avatar editor](web/avatar-editor/) |
+| V-Chat Author 1.1 | `author11.exe` 1.10.0005 | Imports 3D Studio models, sets cameras, walls and height limits, and saves `.wdb` worlds | A Blender add-on built on `vchatfmt`, so Blender's own importers (glTF, OBJ, 3DS) feed it |
 
 Both are separate programs, so they will be replaced by new tools rather than hooked. The V-Chat SDK 1.0 beta documentation (1995) survives and is used as a reference. [docs/tools.md](docs/tools.md) has the survey.
 
@@ -64,8 +64,8 @@ Alongside the client phases, a second track covers content:
 | --- | --- | --- |
 | A. Formats | Describe avatars, `.vwp`, gestures, `.wdb`, `hotlinks.txt` and the world folder | done |
 | B. Format library | Read and write those files, tested against the shipped files and the original code | done ([`python/`](python/)) |
-| C. Avatar editor | Open replacement for Avatar Wizard | next |
-| D. World builder | Open replacement for V-Chat Author | — |
+| C. Avatar editor | Open replacement for Avatar Wizard | done ([`web/avatar-editor/`](web/avatar-editor/)) |
+| D. World builder | Open replacement for V-Chat Author, as a Blender add-on | next |
 
 ## Your own files
 
@@ -86,6 +86,7 @@ tools/wdb_walk.py            walks your world.wdb files end to end, as a check o
 tools/vchathlp_emu.py        runs your vchathlp.dll in a CPU emulator, to test codecs against it
 python/vchatfmt/             format library: worlds, avatars, private avatars, palettes, hotlinks
 python/tests/                its tests, with optional checks against your own V-Chat files
+web/avatar-editor/           browser avatar editor: open, crop, key, preview gestures, save .png or .vwp
 ```
 
 ## Related: V-Worlds
