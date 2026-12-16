@@ -42,8 +42,29 @@ Section "OpenVChat 64-bit Client" SecMain
   File "..\..\README.md"
   File /oname=CLIENT-README.md "..\..\client\README.md"
 
+  SetOutPath "$INSTDIR\tools"
+  File "..\..\tools\vchat_setup_gui.py"
+  File "..\..\tools\ws_irc_gateway.py"
+
+  SetOutPath "$INSTDIR\python\vchatfmt"
+  File "..\..\python\vchatfmt\*.py"
+
+  SetOutPath "$INSTDIR\python\openvchat_avatar_server"
+  File "..\..\python\openvchat_avatar_server\*.py"
+
+  SetOutPath "$INSTDIR"
+  FileOpen $0 "$INSTDIR\OpenVChat-Setup-Assets.cmd" w
+  FileWrite $0 "@echo off$\r$\n"
+  FileWrite $0 "setlocal$\r$\n"
+  FileWrite $0 'where pythonw >nul 2>nul && (start "" pythonw "%~dp0tools\vchat_setup_gui.py" %* & exit /b 0)$\r$\n'
+  FileWrite $0 'where python >nul 2>nul && (python "%~dp0tools\vchat_setup_gui.py" %* & exit /b %ERRORLEVEL%)$\r$\n'
+  FileWrite $0 'where py >nul 2>nul && (py -3 "%~dp0tools\vchat_setup_gui.py" %* & exit /b %ERRORLEVEL%)$\r$\n'
+  FileWrite $0 '"%~dp0openvchat-client.exe" %*$\r$\n'
+  FileClose $0
+
   CreateDirectory "$SMPROGRAMS\OpenVChat"
   CreateShortcut "$SMPROGRAMS\OpenVChat\OpenVChat.lnk" "$INSTDIR\openvchat-client.exe"
+  CreateShortcut "$SMPROGRAMS\OpenVChat\OpenVChat Asset Setup.lnk" "$INSTDIR\OpenVChat-Setup-Assets.cmd" "" "$INSTDIR\openvchat-client.exe" 0
   CreateShortcut "$SMPROGRAMS\OpenVChat\Uninstall OpenVChat.lnk" "$INSTDIR\Uninstall.exe"
 
   WriteRegStr HKCU "Software\OpenVChat" "InstallDir" "$INSTDIR"
@@ -56,16 +77,20 @@ SectionEnd
 
 Section "Uninstall"
   Delete "$SMPROGRAMS\OpenVChat\OpenVChat.lnk"
+  Delete "$SMPROGRAMS\OpenVChat\OpenVChat Asset Setup.lnk"
   Delete "$SMPROGRAMS\OpenVChat\Uninstall OpenVChat.lnk"
   RMDir "$SMPROGRAMS\OpenVChat"
 
   Delete "$INSTDIR\openvchat-client.exe"
   Delete "$INSTDIR\*.dll"
+  Delete "$INSTDIR\OpenVChat-Setup-Assets.cmd"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\LICENSE-ADDENDUM.md"
   Delete "$INSTDIR\NOTICE"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\CLIENT-README.md"
+  RMDir /r "$INSTDIR\tools"
+  RMDir /r "$INSTDIR\python"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
 

@@ -7,7 +7,7 @@ import threading
 import time
 import uuid
 
-from vchatfmt import avatar, build, image, mapview, vwp, worldfolder
+from vchatfmt import avatar, build, image, mapview, originals, vwp, worldfolder
 from vchatfmt._binary import FormatError
 
 from . import client_bridge, presence
@@ -45,7 +45,14 @@ def _writable(path, overwrite):
 
 # ---- worlds ----------------------------------------------------------------------------------------
 
-def find_worlds(root):
+def find_worlds(root=None):
+    if not root:
+        root = originals.get_configured_root(auto_detect=True)
+        if not root:
+            raise ToolError(
+                "No V-Chat worlds folder is configured yet. Pass root, set OPENVCHAT_ORIGINALS, "
+                "or run 'python -m vchatfmt setup' (or OpenVChat -> World -> Import / Locate V-Chat Files...)."
+            )
     root = os.path.expanduser(root)
     if not os.path.isdir(root):
         raise ToolError(f"{root} is not a folder.")
@@ -59,7 +66,48 @@ def find_worlds(root):
         except Exception as error:
             found.append({"name": os.path.basename(folder), "world": folder, "error": str(error)})
     text = f"{len(found)} worlds under {root}." if found else f"No worlds under {root}."
-    return _result(text, {"worlds": found})
+    return _result(text, {"root": root, "worlds": found})
+
+
+def originals_status():
+    cfg_path = str(originals.default_config_path())
+    root = originals.get_configured_root(auto_detect=True)
+    bdir = originals.get_configured_binaries_dir(auto_detect=True)
+    if not root:
+        data = {
+            "configured": False,
+            "config_path": cfg_path,
+            "sources": list(originals.DOWNLOAD_SOURCES),
+        }
+        return _result(
+            "No V-Chat 2.0 files are configured yet. Run 'python -m vchatfmt setup' (or open "
+            "World -> Import / Locate V-Chat Files... in openvchat-client) to point OpenVChat "
+            "at your installed V-Chat folder or import a downloaded archive.",
+            data,
+        )
+    rep = originals.scan_originals(root, binaries_dir=bdir)
+    data = {
+        "configured": True,
+        "config_path": cfg_path,
+        "vchat_root": rep.root,
+        "binaries_dir": rep.binaries_dir,
+        "world_count": len(rep.worlds),
+        "worlds": rep.worlds,
+        "avatar_count": rep.avatar_count,
+        "texture_count": rep.texture_count,
+        "sound_count": rep.sound_count,
+        "verified_binaries": rep.verified_binary_count,
+        "binaries": [
+            {"name": b.name, "status": b.status, "label": b.verified_label, "path": b.path}
+            for b in rep.binaries
+        ],
+    }
+    text = (
+        f"V-Chat files at {rep.root}: {len(rep.worlds)} worlds, {rep.avatar_count} avatars, "
+        f"{rep.texture_count} GIF textures, {rep.sound_count} WAV sounds, "
+        f"{rep.verified_binary_count}/{len(rep.binaries)} SHA-256-verified binaries."
+    )
+    return _result(text, data)
 
 
 def describe_world(world, max_objects=60):
@@ -344,9 +392,10 @@ def vchat_connect(server, port=6667, nick=None, avatar=None, password=None, tls=
     port = int(_number(port, "port"))
     if avatar:
         avatar = os.path.basename(str(avatar).replace("\\", "/"))   # other clients get a file name
+    resolved_root = os.path.expanduser(worlds_root) if worlds_root else originals.get_configured_root(auto_detect=True)
     session = presence.Session(str(server), port=port, nick=nick or "agent", avatar=avatar or None,
                                password=password, tls=bool(tls),
-                               worlds_root=os.path.expanduser(worlds_root) if worlds_root else None)
+                               worlds_root=resolved_root)
     try:
         session.connect(timeout=_number(timeout, "timeout"))
     except PresenceError as error:
@@ -368,11 +417,12 @@ def vchat_attach_client(client_url, token=None, worlds_root=None, timeout=15):
     host = (parsed.hostname or "").lower()
     if host not in ("127.0.0.1", "localhost", "::1") and not token:
         raise ToolError("Connecting to a non-loopback client bridge requires a bearer token.")
+    resolved_root = os.path.expanduser(worlds_root) if worlds_root else originals.get_configured_root(auto_detect=True)
     try:
         session = client_bridge.ClientSession(
             str(client_url),
             token=token or None,
-            worlds_root=os.path.expanduser(worlds_root) if worlds_root else None,
+            worlds_root=resolved_root,
             timeout=_number(timeout, "timeout"),
         )
     except PresenceError as error:
@@ -555,8 +605,13 @@ SESSION = {"type": "string", "description": "Which connection, as vchat_connect 
 TOOLS = [
     _tool("find_worlds", "Find V-Chat worlds",
           "Lists the V-Chat worlds under a folder (a V-Chat install, its Worlds folder, or anywhere), "
-          "with each world's portals.", {"root": {"type": "string", "description": "The folder to search."}},
-          ["root"], find_worlds),
+          "with each world's portals. If root is omitted, uses the shared OpenVChat V-Chat folder.",
+          {"root": {"type": "string", "description": "Optional folder to search (defaults to configured V-Chat folder)."}},
+          [], find_worlds),
+    _tool("originals_status", "Check V-Chat files setup",
+          "Reports the configured V-Chat 2.0 files folder (shared with openvchat-client, vchatfmt, and Blender), "
+          "how many worlds, avatars, textures, and sounds are available, and SHA-256 verification status of binaries.",
+          {}, [], originals_status),
     _tool("describe_world", "Describe a world",
           "Says what is in a V-Chat world, in words and as data: its size, where you arrive and which way you "
           "face, its portals and web links with where they are, what spins or animates, and its largest things. "

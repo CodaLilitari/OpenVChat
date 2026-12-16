@@ -7,15 +7,19 @@
 #include "audio.hpp"
 #include "config.hpp"
 #include "irc_session.hpp"
+#include "originals_setup.hpp"
 #include "renderer.hpp"
 #include "scene.hpp"
 #include "ui_imgui.hpp"
 
 #include <SDL3/SDL.h>
 
+#include <atomic>
 #include <chrono>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace openvchat {
@@ -57,6 +61,12 @@ private:
     bool create_window_for_mode(RendererMode mode, std::string* err_out);
     void destroy_window();
     void refresh_world_list();
+    void refresh_asset_inventory();
+    void persist_config_if_interactive();
+    void begin_asset_import(const std::string& source_path);
+    void poll_pending_dialogs_and_imports();
+    void open_folder_dialog(int kind);
+    void open_archive_dialog();
     void handle_sdl_events(bool& running);
     void update_movement(float dt);
     void sync_irc_events();
@@ -92,6 +102,17 @@ private:
     int hovered_hotlink_ = -1;
     std::string pending_topic_world_;
     std::mutex topic_mu_;
+
+    // Native SDL3 file/folder dialog + async archive import state
+    AssetSetupUiState asset_setup_;
+    std::mutex dialog_mu_;
+    int pending_dialog_kind_ = 0; // 1 = vchat_root folder, 2 = hd_pack folder, 3 = archive/installer file
+    std::string pending_dialog_path_;
+    std::atomic<bool> import_running_{false};
+    std::mutex import_mu_;
+    bool import_finished_ = false;
+    AssetImportOutcome import_outcome_;
+    std::thread import_thread_;
 
     // Cooldown so a walk-in portal doesn't re-trigger continuously.
     std::chrono::steady_clock::time_point last_portal_time_{};

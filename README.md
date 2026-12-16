@@ -97,7 +97,11 @@ A third track opens the worlds to AI agents ([docs/agents.md](docs/agents.md)):
 
 ## Your own files
 
-OpenVChat ships none of V-Chat's binaries or world/avatar data files (only documentation screenshots of live interoperability live in `docs/images/`). [`tools/extract_originals.sh`](tools/extract_originals.sh) pulls the binaries out of an installer you supply, including Avatar Wizard and V-Chat Author, and checks them against the hashes in [docs/sources.md](docs/sources.md).
+OpenVChat ships none of V-Chat's binaries or world/avatar data files (only documentation screenshots of live interoperability live in `docs/images/`). To point OpenVChat and all its companion tools at your own Microsoft V-Chat 2.0 installation or downloaded archives (from the MS V-Chat Museum or `archive.org`, listed in [docs/sources.md](docs/sources.md)):
+
+- **Inside `openvchat-client`**: open **World → Import / Locate V-Chat Files...** (opens automatically on first launch if no V-Chat folder is configured). Click **Auto-Detect Installed V-Chat**, **Browse V-Chat Folder...**, or **Import Installer / Archive (`.zip` / `.exe` / `.cab`)...** to extract worlds, avatars, art, sounds, and SHA-256-verified binaries into `%LOCALAPPDATA%\OpenVChat\vchat-files` (Linux: `~/.local/share/openvchat/vchat-files`; macOS: `~/Library/Application Support/OpenVChat/vchat-files`) and save the shared `openvchat.ini`.
+- **Standalone Asset Setup GUI & CLI** (bundled in releases and Start Menu as `OpenVChat Asset Setup`): run `python -m vchatfmt setup` (or `tools/vchat_setup_gui.py` / `OpenVChat-Setup-Assets.cmd`) to auto-detect, browse, or extract downloaded installers, SHA-256-verify all 8 binaries, optionally set `OPENVCHAT_ORIGINALS` on Windows, and save the shared `openvchat.ini` automatically read by `openvchat-client`, `vchatfmt`, `openvchat_mcp`, `tools/vchathlp_emu.py`, and the Blender add-on (`Edit → Preferences → Add-ons → V-Chat worlds`).
+- **Bash binary extractor**: [`tools/extract_originals.sh`](tools/extract_originals.sh) also pulls and verifies the 8 binaries on Linux/macOS.
 
 ## Repository layout
 
@@ -110,6 +114,7 @@ docs/tools.md                survey of Avatar Wizard, V-Chat Author and the SDK
 docs/sources.md              where each original file comes from, with SHA-256 hashes
 tools/ghidra/ExportAll.java  headless Ghidra script that produced the symbol maps
 tools/extract_originals.sh   extracts and checks the V-Chat binaries from your installer
+tools/vchat_setup_gui.py     cross-platform GUI & CLI to locate/import V-Chat binaries & art into shared config
 tools/wdb_walk.py            walks your world.wdb files end to end, as a check on docs/formats.md
 tools/vchathlp_emu.py        runs your vchathlp.dll in a CPU emulator, to test codecs against it
 python/vchatfmt/             format library: worlds, avatars, private avatars, palettes, hotlinks

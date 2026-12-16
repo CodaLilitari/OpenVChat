@@ -93,3 +93,7 @@ python -m unittest discover -s blender/tests
 ```
 
 Set `OPENVCHAT_ORIGINALS` to a folder of your own V-Chat files to round-trip every world in it.
+
+## Locating or importing your V-Chat 2.0 files
+
+Open **Edit → Preferences → Add-ons → V-Chat worlds** in Blender to auto-detect an installed Microsoft V-Chat 2.0 folder, import a downloaded archive (`.zip`, `.exe`, `.cab`), or save a folder to the shared OpenVChat configuration (`openvchat.ini`). **File → Import → V-Chat world** opens directly in that configured worlds folder.

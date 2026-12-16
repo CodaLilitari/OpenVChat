@@ -68,6 +68,11 @@ bool ClientUi::wants_mouse() const {
     return false;
 }
 
+void ClientUi::resync_paths(const ClientConfig& cfg) {
+    copy_str(vchat_root_buf_, sizeof(vchat_root_buf_), cfg.vchat_root);
+    copy_str(hd_pack_buf_, sizeof(hd_pack_buf_), cfg.hd_pack_dir);
+}
+
 ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
                                   const WorldScene& scene,
                                   const IrcSession& irc,
@@ -76,6 +81,7 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
                                   const std::vector<std::string>& discovered_worlds,
                                   const std::vector<ClientEvent>& chat_log,
                                   const std::vector<AccessibleAnnouncement>& a11y_log,
+                                  const AssetSetupUiState& asset_setup,
                                   bool overview_camera,
                                   const UiCallbacks& cb) {
 #ifdef OPENVCHAT_HAS_IMGUI
@@ -106,6 +112,10 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
         copy_str(hd_pack_buf_, sizeof(hd_pack_buf_), cfg.hd_pack_dir);
         buffers_synced_ = true;
     }
+    if (!auto_opened_setup_ && asset_setup.open_on_start) {
+        show_asset_setup_ = true;
+        auto_opened_setup_ = true;
+    }
 
     ImGui::NewFrame();
     const ImGuiIO& io = ImGui::GetIO();
@@ -114,6 +124,11 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
     if (ImGui::BeginMainMenuBar()) {
         if (ImGui::BeginMenu("World")) {
             if (ImGui::MenuItem("Worlds Browser...", nullptr, show_worlds_)) show_worlds_ = !show_worlds_;
+            if (ImGui::MenuItem("Import / Locate V-Chat Files...", nullptr, show_asset_setup_)) {
+                show_asset_setup_ = !show_asset_setup_;
+                if (show_asset_setup_ && cb.on_rescan_vchat) cb.on_rescan_vchat();
+            }
+            ImGui::Separator();
             if (ImGui::MenuItem(overview_camera ? "Switch to Avatar Camera" : "Switch to Overview Camera", "Tab")) {
                 if (cb.on_toggle_camera) cb.on_toggle_camera();
             }
@@ -282,7 +297,11 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
         ImGui::SetNextWindowSize(ImVec2(320, 400), ImGuiCond_FirstUseEver);
         if (ImGui::Begin("Worlds Browser", &show_worlds_)) {
             if (discovered_worlds.empty()) {
-                ImGui::TextWrapped("No worlds found. Set V-Chat root folder in Settings.");
+                ImGui::TextWrapped("No worlds found. Import or locate your V-Chat 2.0 files first.");
+                if (ImGui::Button("Import / Locate V-Chat Files...")) {
+                    show_asset_setup_ = true;
+                    if (cb.on_rescan_vchat) cb.on_rescan_vchat();
+                }
             }
             for (const auto& wp : discovered_worlds) {
                 const std::string wname = fs::path(wp).filename().string();
@@ -326,14 +345,29 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
 
     // Optional Settings & Rebindable Controls dialog
     if (show_settings_) {
-        ImGui::SetNextWindowSize(ImVec2(440, 420), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(500, 460), ImGuiCond_FirstUseEver);
         if (ImGui::Begin("Settings & Rebindable Controls", &show_settings_)) {
+            ImGui::SetNextItemWidth(-95.0f);
             ImGui::InputText("V-Chat Folder", vchat_root_buf_, sizeof(vchat_root_buf_));
+            ImGui::SameLine();
+            if (ImGui::Button("Browse...##vchat") && cb.on_browse_vchat_folder) {
+                cb.on_browse_vchat_folder();
+            }
+            ImGui::SetNextItemWidth(-95.0f);
             ImGui::InputText("HD Pack Folder", hd_pack_buf_, sizeof(hd_pack_buf_));
-            if (ImGui::Button("Apply Folders")) {
+            ImGui::SameLine();
+            if (ImGui::Button("Browse...##hdpack") && cb.on_browse_hd_pack_folder) {
+                cb.on_browse_hd_pack_folder();
+            }
+            if (ImGui::Button("Apply & Save Folders")) {
                 cfg.vchat_root = vchat_root_buf_;
                 cfg.hd_pack_dir = hd_pack_buf_;
                 if (cb.on_options_changed) cb.on_options_changed();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("V-Chat Files Setup Wizard...")) {
+                show_asset_setup_ = true;
+                if (cb.on_rescan_vchat) cb.on_rescan_vchat();
             }
             ImGui::Separator();
             if (ImGui::Checkbox("Classic: world.pal quantization", &cfg.classic_palette)) {
@@ -401,6 +435,106 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
         ImGui::End();
     }
 
+    // V-Chat 2.0 Files Setup Wizard (shared with vchatfmt, MCP tools, and Blender add-on)
+    if (show_asset_setup_) {
+        ImGui::SetNextWindowSize(ImVec2(640, 490), ImGuiCond_FirstUseEver);
+        if (ImGui::Begin("V-Chat 2.0 Files Setup", &show_asset_setup_)) {
+            ImGui::TextWrapped(
+                "OpenVChat ships none of Microsoft's files. Point OpenVChat at your existing "
+                "Microsoft V-Chat 2.0 installation or import a downloaded archive (.zip / .exe / .cab). "
+                "The saved folder is shared automatically with openvchat-client, vchatfmt, the MCP "
+                "agent server, and the Blender world add-on.");
+            ImGui::Separator();
+
+            ImGui::Text("1. Download Original V-Chat 2.0 Files (opens in your web browser):");
+            if (ImGui::Button("MS V-Chat Museum (Suite)")) {
+                if (cb.on_open_url) cb.on_open_url("https://msvchat.github.io/");
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("archive.org (2.0.0.220 vchat2L.exe)")) {
+                if (cb.on_open_url) cb.on_open_url("https://archive.org/details/2.0.0.220-vchat-2-l");
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("archive.org (Worlds ZIP)")) {
+                if (cb.on_open_url) cb.on_open_url("https://archive.org/details/vchatreleasesworlds");
+            }
+
+            ImGui::Separator();
+            ImGui::Text("2. Locate or Import Into OpenVChat:");
+            if (asset_setup.busy) {
+                ImGui::BeginDisabled();
+            }
+            if (ImGui::Button("Auto-Detect Installed V-Chat")) {
+                if (cb.on_autodetect_vchat) cb.on_autodetect_vchat();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Browse V-Chat Folder...")) {
+                if (cb.on_browse_vchat_folder) cb.on_browse_vchat_folder();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Import Installer / Archive (.zip / .exe / .cab)...")) {
+                if (cb.on_import_vchat_archive) cb.on_import_vchat_archive();
+            }
+            if (asset_setup.busy) {
+                ImGui::EndDisabled();
+                ImGui::TextColored(ImVec4(0.95f, 0.85f, 0.35f, 1.0f), "Importing archive... please wait.");
+            }
+
+            if (!asset_setup.status_message.empty()) {
+                ImGui::TextWrapped("%s", asset_setup.status_message.c_str());
+            }
+            if (asset_setup.needs_inno_launcher && !asset_setup.installer_to_launch.empty()) {
+                if (ImGui::Button("Run Downloaded Installer Normally")) {
+                    if (cb.on_launch_inno_installer) cb.on_launch_inno_installer(asset_setup.installer_to_launch);
+                }
+                ImGui::SameLine();
+                ImGui::TextDisabled("(Then click Auto-Detect Installed V-Chat)");
+            }
+
+            ImGui::Separator();
+            const auto& inv = asset_setup.inventory;
+            ImGui::Text("Active Folder: %s", cfg.vchat_root.empty() ? "(not set)" : cfg.vchat_root.c_str());
+            ImGui::Text("Worlds: %d  |  Avatars: %d  |  GIF Textures: %d  |  WAV Sounds: %d  |  Verified Binaries: %d/8",
+                        inv.world_count, inv.avatar_count, inv.texture_count, inv.sound_count, inv.verified_binaries);
+
+            if (ImGui::BeginTable("BinariesTable", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+                ImGui::TableSetupColumn("Binary", ImGuiTableColumnFlags_WidthFixed, 115.0f);
+                ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 85.0f);
+                ImGui::TableSetupColumn("Verified Build / Path", ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableHeadersRow();
+                for (const auto& b : inv.binaries) {
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    ImGui::TextUnformatted(b.name.c_str());
+                    ImGui::TableSetColumnIndex(1);
+                    if (b.status == "verified") {
+                        ImGui::TextColored(ImVec4(0.35f, 0.95f, 0.45f, 1.0f), "VERIFIED");
+                    } else if (b.status == "unknown") {
+                        ImGui::TextColored(ImVec4(0.95f, 0.80f, 0.30f, 1.0f), "UNKNOWN");
+                    } else {
+                        ImGui::TextDisabled("missing");
+                    }
+                    ImGui::TableSetColumnIndex(2);
+                    if (b.status == "verified") {
+                        ImGui::TextUnformatted(b.verified_label.c_str());
+                    } else if (b.status == "unknown") {
+                        ImGui::Text("%s...", b.sha256.substr(0, 16).c_str());
+                    } else {
+                        ImGui::TextDisabled("-");
+                    }
+                }
+                ImGui::EndTable();
+            }
+            if (ImGui::Button("Re-Scan")) {
+                if (cb.on_rescan_vchat) cb.on_rescan_vchat();
+            }
+            ImGui::SameLine();
+            ImGui::TextDisabled("Shared config: %s",
+                                (cfg.config_path.empty() ? default_config_path() : cfg.config_path).c_str());
+        }
+        ImGui::End();
+    }
+
     if (show_a11y_log_) {
         ImGui::SetNextWindowSize(ImVec2(420, 260), ImGuiCond_FirstUseEver);
         if (ImGui::Begin("Accessible Transcript", &show_a11y_log_)) {
@@ -418,7 +552,8 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
     return ImGui::GetDrawData();
 #else
     (void)cfg; (void)scene; (void)irc; (void)active_renderer_name; (void)hovered_status;
-    (void)discovered_worlds; (void)chat_log; (void)a11y_log; (void)overview_camera; (void)cb;
+    (void)discovered_worlds; (void)chat_log; (void)a11y_log; (void)asset_setup;
+    (void)overview_camera; (void)cb;
     return nullptr;
 #endif
 }

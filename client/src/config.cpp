@@ -2,11 +2,13 @@
 // Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
 #include "config.hpp"
 
+#include "originals_setup.hpp"
 #include "vchat/binary.hpp"
 
 #include <SDL3/SDL_keyboard.h>
 
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -35,6 +37,25 @@ std::string scancode_name(SDL_Scancode sc) {
 
 ClientConfig ClientConfig::from_args(int argc, char** argv) {
     ClientConfig cfg;
+
+    // Pre-scan for --headless and --config so interactive launches automatically load
+    // the shared user openvchat.ini while headless automated runs stay isolated.
+    bool is_headless = false;
+    std::string explicit_config;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--headless") is_headless = true;
+        else if (arg == "--config" && i + 1 < argc) explicit_config = argv[++i];
+    }
+
+    if (!explicit_config.empty()) {
+        cfg.config_path = explicit_config;
+        (void)cfg.load_ini(explicit_config);
+    } else if (!is_headless) {
+        cfg.config_path = default_config_path();
+        (void)cfg.load_ini(cfg.config_path);
+    }
+
     if (const char* env_orig = std::getenv("OPENVCHAT_ORIGINALS")) {
         if (*env_orig) cfg.vchat_root = env_orig;
     }
@@ -103,7 +124,17 @@ ClientConfig ClientConfig::from_args(int argc, char** argv) {
         } else if (arg == "--sr-transcript") {
             cfg.accessibility.transcript_path = next_arg(i);
         } else if (arg == "--config") {
-            (void)cfg.load_ini(next_arg(i));
+            const std::string p = next_arg(i);
+            cfg.config_path = p;
+            (void)cfg.load_ini(p);
+        }
+    }
+
+    // On interactive first launch, auto-detect an installed Microsoft V-Chat 2.0 folder if present.
+    if (!cfg.headless && cfg.vchat_root.empty()) {
+        const auto found = detect_vchat_installs();
+        if (!found.empty()) {
+            cfg.vchat_root = found.front();
         }
     }
     return cfg;
@@ -119,6 +150,7 @@ bool ClientConfig::load_ini(const std::string& path) {
         const std::string k = trim(line.substr(0, eq));
         const std::string v = trim(line.substr(eq + 1));
         if (k == "vchat_root") vchat_root = v;
+        else if (k == "vchat_binaries_dir") vchat_binaries_dir = v;
         else if (k == "hd_pack_dir") hd_pack_dir = v;
         else if (k == "server") server = v;
         else if (k == "port") port = std::atoi(v.c_str());
@@ -152,9 +184,15 @@ bool ClientConfig::load_ini(const std::string& path) {
 }
 
 bool ClientConfig::save_ini(const std::string& path) const {
+    std::error_code ec;
+    const std::filesystem::path p(path);
+    if (p.has_parent_path()) {
+        std::filesystem::create_directories(p.parent_path(), ec);
+    }
     std::ofstream out(path, std::ios::trunc);
     if (!out) return false;
     out << "vchat_root=" << vchat_root << "\n"
+        << "vchat_binaries_dir=" << vchat_binaries_dir << "\n"
         << "hd_pack_dir=" << hd_pack_dir << "\n"
         << "server=" << server << "\n"
         << "port=" << port << "\n"

@@ -74,12 +74,13 @@ jobs:
       - uses: mymindstorm/setup-emsdk@v14
         with:
           version: "4.0.6"
-      - name: Build Emscripten WebAssembly bundle
+      - name: Build Emscripten WebAssembly bundle & Blender add-on
         run: |
           emcmake cmake -B build-web -DCMAKE_BUILD_TYPE=Release -DOPENVCHAT_BUILD_LIBVCHAT=ON -DOPENVCHAT_BUILD_CLIENT=ON -DOPENVCHAT_BUILD_TESTS=OFF
           cmake --build build-web --parallel
           mkdir -p dist
           python3 tools/package_release.py --platform web-wasm --web-dir build-web/client --out dist/openvchat-client-web-wasm.zip
+          python3 tools/build_blender_addon.py dist
       - uses: actions/upload-artifact@v7
         with:
           name: release-web-wasm

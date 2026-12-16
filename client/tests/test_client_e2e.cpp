@@ -409,12 +409,56 @@ void test_accessibility_and_gesture_narration() {
     g_passed++;
 }
 
+void test_originals_setup_and_config() {
+    // FIPS 180-4 SHA-256 vectors
+    CHECK(openvchat::sha256_hex(nullptr, 0) ==
+          "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    const uint8_t abc[] = {'a', 'b', 'c'};
+    CHECK(openvchat::sha256_hex(abc, sizeof(abc)) ==
+          "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+
+    const fs::path tmp = fs::temp_directory_path() / "openvchat_originals_setup_test";
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+    const fs::path vchat_dir = tmp / "VChat";
+    (void)make_synthetic_world(vchat_dir / "Worlds" / "Lobby");
+    fs::create_directories(vchat_dir / "Worlds" / "Lobby" / "Sounds");
+    vchat::write_file_bytes((vchat_dir / "Worlds" / "Lobby" / "Sounds" / "enter.wav").string(),
+                            {'R', 'I', 'F', 'F', 0x24, 0, 0, 0, 'W', 'A', 'V', 'E'});
+    fs::create_directories(vchat_dir / "Shared" / "Avatars");
+    vchat::write_file_bytes((vchat_dir / "Shared" / "Avatars" / "Default.png").string(),
+                            {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0});
+
+    const auto outcome = openvchat::import_vchat_source(vchat_dir.string(), (tmp / "dest").string());
+    CHECK(outcome.ok);
+    CHECK(outcome.inventory.world_count == 1);
+    CHECK(outcome.inventory.avatar_count >= 1);
+    CHECK(outcome.inventory.texture_count >= 1);
+    CHECK(outcome.inventory.sound_count >= 1);
+
+    // Config save_ini creates parent dirs and round-trips vchat_root + vchat_binaries_dir
+    const fs::path ini_path = tmp / "nested_cfg" / "openvchat.ini";
+    openvchat::ClientConfig cfg;
+    cfg.vchat_root = outcome.vchat_root;
+    cfg.vchat_binaries_dir = outcome.binaries_dir;
+    CHECK(cfg.save_ini(ini_path.string()));
+
+    openvchat::ClientConfig loaded;
+    CHECK(loaded.load_ini(ini_path.string()));
+    CHECK(loaded.vchat_root == outcome.vchat_root);
+    CHECK(loaded.vchat_binaries_dir == outcome.binaries_dir);
+
+    fs::remove_all(tmp, ec);
+    g_passed++;
+}
+
 } // namespace
 
 int main() {
     test_sound_graph_and_renderers();
     test_agent_bridge();
     test_accessibility_and_gesture_narration();
+    test_originals_setup_and_config();
     test_shipped_worlds_both_backends();
 
     std::cout << "client_e2e tests: " << g_passed << " suites passed, " << g_failed << " failed\n";

@@ -39,6 +39,8 @@ struct KeyBindings {
 
 struct ClientConfig {
     std::string vchat_root;           // Path to user's V-Chat install (Worlds/, NewWorlds/, Shared/)
+    std::string vchat_binaries_dir;   // Optional folder holding verified V-Chat binaries (DLLs/EXEs)
+    std::string config_path;          // Path to shared openvchat.ini (empty = default_config_path())
     std::string initial_world;        // Optional world name or folder path
     std::string hd_pack_dir;          // Optional HD 32-bit PNG textures/avatars override folder
     std::string server;               // IRC server host

@@ -14,6 +14,14 @@
 #  include <emscripten.h>
 #endif
 
+#ifdef _WIN32
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#  include <shellapi.h>
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -103,6 +111,140 @@ void ClientApp::refresh_world_list() {
     }
 }
 
+void ClientApp::refresh_asset_inventory() {
+    asset_setup_.inventory = scan_vchat_assets(cfg_.vchat_root, cfg_.vchat_binaries_dir);
+    asset_setup_.open_on_start = (!cfg_.headless && cfg_.vchat_root.empty() && !scene_.loaded());
+}
+
+void ClientApp::persist_config_if_interactive() {
+    if (cfg_.headless) return;
+    const std::string target = cfg_.config_path.empty() ? default_config_path() : cfg_.config_path;
+    cfg_.config_path = target;
+    (void)cfg_.save_ini(target);
+}
+
+void ClientApp::begin_asset_import(const std::string& source_path) {
+    if (import_running_.load()) return;
+    if (import_thread_.joinable()) import_thread_.join();
+    asset_setup_.busy = true;
+    asset_setup_.needs_inno_launcher = false;
+    asset_setup_.installer_to_launch.clear();
+    asset_setup_.status_message = "Importing " + source_path + "...";
+    import_running_.store(true);
+    const std::string dest = default_vchat_files_dir();
+    import_thread_ = std::thread([this, source_path, dest]() {
+        AssetImportOutcome outcome = import_vchat_source(source_path, dest);
+        {
+            std::lock_guard<std::mutex> lk(import_mu_);
+            import_outcome_ = std::move(outcome);
+            import_finished_ = true;
+        }
+        import_running_.store(false);
+    });
+}
+
+void ClientApp::open_folder_dialog(int kind) {
+#ifndef __EMSCRIPTEN__
+    struct DialogCtx { ClientApp* app; int kind; };
+    auto* ctx = new DialogCtx{this, kind};
+    const char* default_loc = (kind == 2) ? (cfg_.hd_pack_dir.empty() ? nullptr : cfg_.hd_pack_dir.c_str())
+                                          : (cfg_.vchat_root.empty() ? nullptr : cfg_.vchat_root.c_str());
+    SDL_ShowOpenFolderDialog(
+        [](void* userdata, const char* const* filelist, int /*filter*/) {
+            std::unique_ptr<DialogCtx> c(static_cast<DialogCtx*>(userdata));
+            if (filelist && filelist[0] && filelist[0][0] != '\0') {
+                std::lock_guard<std::mutex> lk(c->app->dialog_mu_);
+                c->app->pending_dialog_kind_ = c->kind;
+                c->app->pending_dialog_path_ = filelist[0];
+            }
+        },
+        ctx, window_, default_loc, false);
+#else
+    (void)kind;
+#endif
+}
+
+void ClientApp::open_archive_dialog() {
+#ifndef __EMSCRIPTEN__
+    static const SDL_DialogFileFilter kFilters[] = {
+        {"V-Chat installers & archives", "zip;exe;cab"},
+        {"ZIP archives", "zip"},
+        {"Windows installers", "exe"},
+        {"Microsoft CAB archives", "cab"},
+        {"All files", "*"},
+    };
+    struct DialogCtx { ClientApp* app; };
+    auto* ctx = new DialogCtx{this};
+    SDL_ShowOpenFileDialog(
+        [](void* userdata, const char* const* filelist, int /*filter*/) {
+            std::unique_ptr<DialogCtx> c(static_cast<DialogCtx*>(userdata));
+            if (filelist && filelist[0] && filelist[0][0] != '\0') {
+                std::lock_guard<std::mutex> lk(c->app->dialog_mu_);
+                c->app->pending_dialog_kind_ = 3;
+                c->app->pending_dialog_path_ = filelist[0];
+            }
+        },
+        ctx, window_, kFilters, static_cast<int>(sizeof(kFilters) / sizeof(kFilters[0])), nullptr, false);
+#endif
+}
+
+void ClientApp::poll_pending_dialogs_and_imports() {
+    int dkind = 0;
+    std::string dpath;
+    {
+        std::lock_guard<std::mutex> lk(dialog_mu_);
+        if (pending_dialog_kind_ != 0) {
+            dkind = pending_dialog_kind_;
+            dpath = std::move(pending_dialog_path_);
+            pending_dialog_kind_ = 0;
+            pending_dialog_path_.clear();
+        }
+    }
+    if (dkind == 1 && !dpath.empty()) {
+        begin_asset_import(dpath);
+    } else if (dkind == 2 && !dpath.empty()) {
+        cfg_.hd_pack_dir = dpath;
+        ui_.resync_paths(cfg_);
+        persist_config_if_interactive();
+    } else if (dkind == 3 && !dpath.empty()) {
+        begin_asset_import(dpath);
+    }
+
+    bool done = false;
+    AssetImportOutcome outcome;
+    {
+        std::lock_guard<std::mutex> lk(import_mu_);
+        if (import_finished_) {
+            outcome = std::move(import_outcome_);
+            import_finished_ = false;
+            done = true;
+        }
+    }
+    if (done) {
+        if (import_thread_.joinable()) import_thread_.join();
+        asset_setup_.busy = false;
+        asset_setup_.needs_inno_launcher = outcome.needs_inno_launcher;
+        asset_setup_.installer_to_launch = outcome.installer_to_launch;
+        asset_setup_.status_message = outcome.message;
+        if (outcome.ok) {
+            cfg_.vchat_root = outcome.vchat_root;
+            cfg_.vchat_binaries_dir = outcome.binaries_dir;
+            asset_setup_.inventory = outcome.inventory;
+            asset_setup_.open_on_start = false;
+            ui_.resync_paths(cfg_);
+            persist_config_if_interactive();
+            refresh_world_list();
+            if (!scene_.loaded()) {
+                if (auto lobby = vchat::worldfolder::find_world_by_name(cfg_.vchat_root, "Lobby")) {
+                    (void)load_world(*lobby);
+                } else if (!discovered_worlds_.empty()) {
+                    (void)load_world(discovered_worlds_.front());
+                }
+            }
+        }
+    }
+}
+
 bool ClientApp::init(const ClientConfig& cfg, std::string* err_out) {
     cfg_ = cfg;
     quit_requested_ = false;
@@ -143,6 +285,9 @@ bool ClientApp::init(const ClientConfig& cfg, std::string* err_out) {
     a11y_.init(cfg_.accessibility, cfg_.headless);
     open_gamepad_if_available();
     refresh_world_list();
+    if (!cfg_.headless) {
+        refresh_asset_inventory();
+    }
 
     // Wire channel topic -> world load request (handled safely on main thread).
     irc_.on_topic_world = [this](const std::string& wname) {
@@ -194,6 +339,9 @@ bool ClientApp::init(const ClientConfig& cfg, std::string* err_out) {
 }
 
 void ClientApp::shutdown() {
+    if (import_thread_.joinable()) {
+        import_thread_.join();
+    }
     agent_bridge_.stop();
     irc_.disconnect();
     a11y_.shutdown();
@@ -821,6 +969,7 @@ bool ClientApp::step_frame(float dt_seconds) {
     if (!running) return false;
 
     elapsed_ += dt_seconds;
+    poll_pending_dialogs_and_imports();
     sync_irc_events();
 
     if (agent_bridge_.running()) {
@@ -871,12 +1020,39 @@ bool ClientApp::step_frame(float dt_seconds) {
             audio_.set_volume(cfg_.master_volume);
             audio_.set_muted(cfg_.muted);
             a11y_.update_settings(cfg_.accessibility);
+            persist_config_if_interactive();
             refresh_world_list();
+            refresh_asset_inventory();
+        };
+        cb.on_browse_vchat_folder = [this]() { open_folder_dialog(1); };
+        cb.on_browse_hd_pack_folder = [this]() { open_folder_dialog(2); };
+        cb.on_import_vchat_archive = [this]() { open_archive_dialog(); };
+        cb.on_autodetect_vchat = [this]() {
+            const auto found = detect_vchat_installs();
+            if (found.empty()) {
+                asset_setup_.status_message =
+                    "No existing Microsoft V-Chat 2.0 installation found. Download from MS V-Chat Museum "
+                    "or archive.org above, then click 'Import Installer / Archive'.";
+            } else {
+                begin_asset_import(found.front());
+            }
+        };
+        cb.on_rescan_vchat = [this]() { refresh_asset_inventory(); };
+        cb.on_launch_inno_installer = [this](const std::string& p) {
+#ifdef _WIN32
+            ShellExecuteA(nullptr, "open", p.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            asset_setup_.status_message = "Launched installer. Finish setup, then click 'Auto-Detect Installed V-Chat'.";
+#else
+            (void)p;
+#endif
+        };
+        cb.on_open_url = [](const std::string& url) {
+            (void)SDL_OpenURL(url.c_str());
         };
 
         draw_data = ui_.build_frame(cfg_, scene_, irc_, renderer_->backend_name(),
                                     hovered_status_, discovered_worlds_, chat_log_,
-                                    a11y_.recent(60), overview_mode_, cb);
+                                    a11y_.recent(60), asset_setup_, overview_mode_, cb);
 
         const auto billboards = build_billboards();
         renderer_->render_frame(scene_, active_camera(), billboards, elapsed_, draw_data);

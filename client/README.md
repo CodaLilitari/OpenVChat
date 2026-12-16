@@ -59,3 +59,11 @@ PYTHONPATH=python python -m openvchat_avatar_server --data-dir ./avatar_store --
 | Switch Classic ↔ Modern renderer live | `F2` |
 | Gestures (Wave, Happy, Flirt, Shrug, Sad, Angry, Silly) | `1`–`7` |
 | Gamepad | Left stick move/strafe, Right stick turn/pitch |
+
+## V-Chat 2.0 Files Setup GUI (Shared Across All OpenVChat Tools)
+
+On first interactive launch (or anytime via **World → Import / Locate V-Chat Files...**), `openvchat-client` opens the **V-Chat 2.0 Files Setup** window:
+
+- **Auto-Detect Installed V-Chat**: checks Windows Registry `App Paths\vchat20.exe`, standard Program Files paths, and Wine prefixes.
+- **Browse V-Chat Folder...** / **Import Installer / Archive (`.zip` / `.exe` / `.cab`)...**: uses native OS file/folder dialogs (`SDL_ShowOpenFolderDialog` / `SDL_ShowOpenFileDialog`) to link an installed V-Chat folder or extract downloaded installers (`Microsoft V-Chat 2.0 Suite Setup.zip`, `2.0.0.220 vchat2L.exe`, `Vchat releases worlds and files.zip`, etc.), SHA-256-verifying all 8 core binaries against `docs/sources.md`.
+- **Shared configuration**: saves `vchat_root` and `vchat_binaries_dir` to `%LOCALAPPDATA%\OpenVChat\openvchat.ini` (Windows), `~/Library/Application Support/OpenVChat/openvchat.ini` (macOS), or `~/.config/openvchat/openvchat.ini` (Linux), automatically picked up by `vchatfmt`, `openvchat_mcp`, `tools/vchathlp_emu.py`, and the Blender add-on. You can also launch the standalone setup GUI via `OpenVChat-Setup-Assets.cmd` or `python -m vchatfmt setup`.

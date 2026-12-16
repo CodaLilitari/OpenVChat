@@ -65,6 +65,7 @@ endif()
 add_library(openvchat_client_core STATIC
     src/accessibility.cpp
     src/config.cpp
+    src/originals_setup.cpp
     src/audio.cpp
     src/irc_session.cpp
     src/scene.cpp
@@ -99,7 +100,7 @@ else()
 endif()
 
 if(WIN32)
-    target_link_libraries(openvchat_client_core PRIVATE ws2_32 ole32)
+    target_link_libraries(openvchat_client_core PRIVATE ws2_32 ole32 advapi32 shell32)
     target_compile_definitions(openvchat_client_core PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
 endif()
 

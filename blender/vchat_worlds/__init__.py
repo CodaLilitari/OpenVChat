@@ -98,6 +98,24 @@ class IMPORT_SCENE_OT_vchat_world(bpy.types.Operator, ImportHelper):
     filter_glob: StringProperty(default="*.wdb", options={"HIDDEN"})
     use_lights: BoolProperty(name="Lights", description="Import the world's lights", default=True)
 
+    def invoke(self, context, event):
+        if not self.filepath:
+            orig = _get_originals_module()
+            root = None
+            prefs = context.preferences.addons.get(__package__)
+            if prefs and getattr(prefs.preferences, "vchat_root", "").strip():
+                root = bpy.path.abspath(prefs.preferences.vchat_root.strip())
+            elif orig is not None:
+                root = orig.get_configured_root(auto_detect=True)
+            if root and os.path.isdir(root):
+                for sub in ("NewWorlds", "Worlds"):
+                    cand = os.path.join(root, sub)
+                    if os.path.isdir(cand):
+                        root = cand
+                        break
+                self.filepath = os.path.join(root, "")
+        return super().invoke(context, event)
+
     def execute(self, context):
         from . import importer
         try:
@@ -202,6 +220,123 @@ class SCENE_PT_vchat(bpy.types.Panel):
         layout.operator(EXPORT_SCENE_OT_vchat_world.bl_idname, icon="EXPORT")
 
 
+def _get_originals_module():
+    try:
+        from .vchatfmt import originals
+        return originals
+    except ImportError:
+        try:
+            from vchatfmt import originals
+            return originals
+        except ImportError:
+            return None
+
+
+class VCHAT_OT_detect_originals(bpy.types.Operator):
+    """Auto-detect an installed Microsoft V-Chat 2.0 folder and save it to shared OpenVChat config"""
+    bl_idname = "vchat_worlds.detect_originals"
+    bl_label = "Auto-Detect V-Chat 2.0"
+
+    def execute(self, context):
+        orig = _get_originals_module()
+        if orig is None:
+            self.report({"ERROR"}, "vchatfmt.originals module is unavailable")
+            return {"CANCELLED"}
+        found = orig.detect_existing_installs()
+        if not found:
+            self.report({"WARNING"}, "No existing Microsoft V-Chat 2.0 installation found. Use Import Archive instead.")
+            return {"CANCELLED"}
+        res = orig.import_from_source(found[0], save_config=True)
+        prefs = context.preferences.addons.get(__package__)
+        if prefs:
+            prefs.preferences.vchat_root = res.vchat_root
+        self.report(
+            {"INFO"},
+            f"Linked {res.vchat_root} ({len(res.report.worlds)} worlds, {res.report.verified_binary_count}/8 verified binaries)",
+        )
+        return {"FINISHED"}
+
+
+class VCHAT_OT_import_originals(bpy.types.Operator, ImportHelper):
+    """Import V-Chat worlds, avatars, art, and binaries from a downloaded archive (.zip, .exe, .cab)"""
+    bl_idname = "vchat_worlds.import_originals"
+    bl_label = "Import Downloaded V-Chat Archive..."
+    filter_glob: StringProperty(default="*.zip;*.exe;*.cab", options={"HIDDEN"})
+
+    def execute(self, context):
+        orig = _get_originals_module()
+        if orig is None:
+            self.report({"ERROR"}, "vchatfmt.originals module is unavailable")
+            return {"CANCELLED"}
+        try:
+            res = orig.import_from_source(self.filepath, save_config=True)
+        except Exception as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        prefs = context.preferences.addons.get(__package__)
+        if prefs:
+            prefs.preferences.vchat_root = res.vchat_root
+        self.report(
+            {"INFO"},
+            f"Imported to {res.vchat_root}: {len(res.report.worlds)} worlds, "
+            f"{res.report.avatar_count} avatars, {res.report.verified_binary_count}/8 verified binaries",
+        )
+        return {"FINISHED"}
+
+
+class VCHAT_OT_save_originals_config(bpy.types.Operator):
+    """Save the V-Chat folder path to shared OpenVChat config (openvchat.ini)"""
+    bl_idname = "vchat_worlds.save_originals_config"
+    bl_label = "Save Shared Config"
+
+    def execute(self, context):
+        orig = _get_originals_module()
+        prefs = context.preferences.addons.get(__package__)
+        if orig is None or not prefs:
+            return {"CANCELLED"}
+        folder = bpy.path.abspath(prefs.preferences.vchat_root.strip())
+        if not folder or not os.path.isdir(folder):
+            self.report({"ERROR"}, "Choose an existing V-Chat folder first")
+            return {"CANCELLED"}
+        saved = orig.save_configured_paths(folder)
+        self.report({"INFO"}, f"Saved shared OpenVChat config to {saved}")
+        return {"FINISHED"}
+
+
+class VChatWorldsPreferences(bpy.types.AddonPreferences):
+    bl_idname = __package__
+
+    vchat_root: StringProperty(
+        name="V-Chat 2.0 Folder",
+        subtype="DIR_PATH",
+        description="Shared V-Chat 2.0 worlds, avatars, art, and binaries folder (synced with openvchat.ini)",
+        default="",
+    )
+
+    def draw(self, context):
+        layout = self.layout
+        orig = _get_originals_module()
+        if not self.vchat_root and orig is not None:
+            detected = orig.get_configured_root(auto_detect=True)
+            if detected:
+                self.vchat_root = detected
+
+        layout.label(text="V-Chat 2.0 Files (shared with openvchat-client, vchatfmt, and MCP tools)")
+        layout.prop(self, "vchat_root")
+        row = layout.row(align=True)
+        row.operator(VCHAT_OT_detect_originals.bl_idname, icon="VIEWZOOM")
+        row.operator(VCHAT_OT_import_originals.bl_idname, icon="IMPORT")
+        row.operator(VCHAT_OT_save_originals_config.bl_idname, icon="FILE_TICK")
+
+        if orig is not None:
+            box = layout.box()
+            box.label(text="Download original V-Chat 2.0 files externally (opens in browser):")
+            url_row = box.row(align=True)
+            for src in orig.DOWNLOAD_SOURCES:
+                op = url_row.operator("wm.url_open", text=src["filename"], icon="URL")
+                op.url = src["url"]
+
+
 def menu_import(self, context):
     self.layout.operator(IMPORT_SCENE_OT_vchat_world.bl_idname, text="V-Chat world (.wdb)")
 
@@ -210,7 +345,9 @@ def menu_export(self, context):
     self.layout.operator(EXPORT_SCENE_OT_vchat_world.bl_idname, text="V-Chat world (folder)")
 
 
-CLASSES = (VChatObject, VChatWorld, IMPORT_SCENE_OT_vchat_world, EXPORT_SCENE_OT_vchat_world,
+CLASSES = (VChatObject, VChatWorld, VCHAT_OT_detect_originals, VCHAT_OT_import_originals,
+           VCHAT_OT_save_originals_config, VChatWorldsPreferences,
+           IMPORT_SCENE_OT_vchat_world, EXPORT_SCENE_OT_vchat_world,
            OBJECT_PT_vchat, SCENE_PT_vchat)
 
 

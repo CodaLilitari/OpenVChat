@@ -171,8 +171,11 @@ def package_desktop(platform_slug: str, binary: Path, out_zip: Path) -> None:
             add_file(zf, dll, f"{root}/{dll.name}", executable=True)
         for rel, dest in LEGAL_AND_DOCS:
             add_file(zf, REPO_ROOT / rel, f"{root}/{dest}")
-        # Bundle companion gateway + open avatar server scripts
+        # Bundle companion setup GUI, vchatfmt, gateway, and open avatar server scripts
+        add_file(zf, REPO_ROOT / "tools/vchat_setup_gui.py", f"{root}/tools/vchat_setup_gui.py", executable=True)
         add_file(zf, REPO_ROOT / "tools/ws_irc_gateway.py", f"{root}/tools/ws_irc_gateway.py", executable=True)
+        for p in sorted((REPO_ROOT / "python/vchatfmt").glob("*.py")):
+            add_file(zf, p, f"{root}/python/vchatfmt/{p.name}")
         for p in sorted((REPO_ROOT / "python/openvchat_avatar_server").glob("*.py")):
             add_file(zf, p, f"{root}/python/openvchat_avatar_server/{p.name}")
         if platform_slug.startswith("windows"):
@@ -182,6 +185,25 @@ def package_desktop(platform_slug: str, binary: Path, out_zip: Path) -> None:
                 "\"%~dp0openvchat-client.exe\" %*\r\n"
             ).encode("ascii")
             zf.writestr(f"{root}/OpenVChat.cmd", launcher)
+            setup_launcher = (
+                "@echo off\r\n"
+                "setlocal\r\n"
+                "where pythonw >nul 2>nul && (start \"\" pythonw \"%~dp0tools\\vchat_setup_gui.py\" %* & exit /b 0)\r\n"
+                "where python >nul 2>nul && (python \"%~dp0tools\\vchat_setup_gui.py\" %* & exit /b %ERRORLEVEL%)\r\n"
+                "where py >nul 2>nul && (py -3 \"%~dp0tools\\vchat_setup_gui.py\" %* & exit /b %ERRORLEVEL%)\r\n"
+                "\"%~dp0openvchat-client.exe\" %*\r\n"
+            ).encode("ascii")
+            zf.writestr(f"{root}/OpenVChat-Setup-Assets.cmd", setup_launcher)
+        else:
+            setup_sh = (
+                "#!/usr/bin/env bash\n"
+                "DIR=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\n"
+                "exec python3 \"$DIR/tools/vchat_setup_gui.py\" \"$@\"\n"
+            ).encode("ascii")
+            info = zipfile.ZipInfo(f"{root}/openvchat-setup-assets.sh")
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = (0o100000 | 0o755) << 16
+            zf.writestr(info, setup_sh)
 
 
 def package_web(web_dir: Path, out_zip: Path) -> None:

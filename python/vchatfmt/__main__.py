@@ -3,7 +3,7 @@ import argparse
 import os
 import sys
 
-from . import avatar, hotlinks, obj, palette, png8, vwp, wdb
+from . import avatar, hotlinks, obj, originals, palette, png8, vwp, wdb
 from ._binary import FormatError
 
 
@@ -172,7 +172,32 @@ def cmd_unlock(args):
     return 0
 
 
+def cmd_setup(args):
+    """Locate, extract, verify, or open the GUI for V-Chat 2.0 binaries and art."""
+    import importlib.util
+    gui_script = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "tools", "vchat_setup_gui.py"))
+    if os.path.isfile(gui_script):
+        spec = importlib.util.spec_from_file_location("vchat_setup_gui", gui_script)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.main(args.setup_args)
+    # Fallback when vchatfmt is installed standalone without tools/
+    root = originals.get_configured_root(auto_detect=True)
+    if not root:
+        print("No V-Chat files configured yet. Set OPENVCHAT_ORIGINALS or configure vchat_root in "
+              f"{originals.default_config_path()}.")
+        return 1
+    rep = originals.scan_originals(root, binaries_dir=originals.get_configured_binaries_dir())
+    print(f"V-Chat root: {rep.root} ({len(rep.worlds)} worlds, {rep.avatar_count} avatars, "
+          f"{rep.verified_binary_count}/{len(rep.binaries)} verified binaries)")
+    return 0
+
+
 def main(argv=None):
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and raw_argv[0] == "setup":
+        return cmd_setup(argparse.Namespace(setup_args=raw_argv[1:]))
+
     parser = argparse.ArgumentParser(prog="python -m vchatfmt",
                                      description="Read, check and convert Microsoft V-Chat 2.0 files.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -224,6 +249,10 @@ def main(argv=None):
     p.add_argument("out")
     p.add_argument("--password", required=True)
     p.set_defaults(run=cmd_unlock)
+
+    p = sub.add_parser("setup", help="GUI / CLI helper to locate, extract, and verify your V-Chat 2.0 files")
+    p.add_argument("setup_args", nargs=argparse.REMAINDER)
+    p.set_defaults(run=cmd_setup)
 
     args = parser.parse_args(argv)
     try:

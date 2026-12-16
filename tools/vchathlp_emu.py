@@ -277,20 +277,33 @@ class VchathlpEmulator:
 
 
 def main(argv):
-    if len(argv) < 2:
+    if len(argv) < 1:
         print(__doc__.strip())
         return 1
     here = os.path.dirname(os.path.abspath(__file__))
     sys.path.insert(0, os.path.join(here, "..", "python"))
-    from vchatfmt import vwp
+    from vchatfmt import originals, vwp
+
+    dll_arg = argv[0]
+    avatar_args = argv[1:]
+    if dll_arg.lower() == "auto" or dll_arg.lower().endswith((".png", ".vwp")):
+        if dll_arg.lower().endswith((".png", ".vwp")):
+            avatar_args = argv
+        dll_arg = originals.find_binary("vchathlp.dll")
+        if not dll_arg:
+            print("error: could not locate vchathlp.dll; run 'python -m vchatfmt setup' or pass its path.", file=sys.stderr)
+            return 1
+    if not avatar_args:
+        print(__doc__.strip())
+        return 1
 
     failures = 0
-    for i, path in enumerate(argv[1:]):
+    for i, path in enumerate(avatar_args):
         with open(path, "rb") as f:
             png = f.read()
         tick = 0x00C0FFEE + 7919 * i
         password = f"Pass{i}word"
-        emu = VchathlpEmulator(argv[0], tick=tick)
+        emu = VchathlpEmulator(dll_arg, tick=tick)
         theirs = emu.encode(png, password.encode())
         ours = vwp.encode(png, password, key=vwp.key_from_tick(tick))
         checks = {
