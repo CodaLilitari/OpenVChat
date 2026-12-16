@@ -11,9 +11,10 @@ A reverse-engineering and reimplementation project for **Microsoft V-Chat 2.0** 
 - **Compiler:** Visual C++ 5.0 (linker 5.10), with MFC 4.2 (`MFC42.DLL`) and `MSVCRT.DLL`.
 - **Analysis:** Ghidra 12.2 has analyzed the four V-Chat-specific modules: 2,840 functions, not counting import thunks and exception-unwind stubs. It has also analyzed Avatar Wizard 2.0 (301 functions) and V-Chat Author 1.1 (596). The symbol maps are in [`symbols/`](symbols/).
 - **Formats:** avatars, private avatars, gestures and worlds are written up in [docs/formats.md](docs/formats.md). The `.wdb` description reads all 53 world files we have to their last byte.
-- **Format library:** [`python/vchatfmt`](python/) reads and writes those formats in pure Python. Every shipped world, avatar, hotlink file and palette goes through it unchanged. Its private-avatar code matches the original `vchathlp.dll` byte for byte, run in an emulator.
+- **Format libraries:** [`python/vchatfmt`](python/) (pure Python) and [`libvchat`](libvchat/) (portable 64-bit C++17) read and write those formats. Every shipped world, avatar, hotlink file and palette round-trips byte for byte through both. Private-avatar `.vwp` encoding matches the original `vchathlp.dll` in emulation.
+- **Standalone 64-bit client:** [`client/`](client/) is a 64-bit SDL3 client (Windows, Linux, macOS) that reads your own V-Chat files, plays `Sounds/sound.htm` WAV graphs, speaks V-Chat's IRC protocol (including optional TLS on port 6697 and UTF-8/cp1252 chat), and renders worlds with either a **Classic** backend (nearest sampling, `world.pal`, `.wdb` drawing qualities) or a **Modern** SDL3 GPU backend (Vulkan, Direct3D 12, Metal, MSAA, linear filtering, High-DPI, optional 32-bit HD PNG texture/avatar packs).
 - **World builder:** a [Blender add-on](blender/) opens V-Chat worlds and makes new ones. All 53 shipped worlds come back unchanged when imported and exported again.
-- **For AI agents:** an [MCP server](docs/agents.md) lets agents describe, map, check and build worlds and make avatars. V-Chat's own IRC messages for places, avatars and gestures are decoded ([docs/protocol.md](docs/protocol.md)), and joining a world as an avatar is in progress. [HANDOFF.md](HANDOFF.md) says where things stand.
+- **For AI agents:** an [MCP server](docs/agents.md) (23 tools) lets agents describe, map, check and build worlds, make avatars, join worlds over IRC, and attach directly to a running 64-bit SDL3 client (`vchat_attach_client`) to drive it and see what it renders in 3D. V-Chat's own IRC messages for places, avatars and gestures are decoded ([docs/protocol.md](docs/protocol.md)). [HANDOFF.md](HANDOFF.md) says where things stand.
 
 Nobody else has published a V-Chat decompilation, reimplementation or symbol map as of 15 December 2026. GitHub and the web were searched; see [docs/sources.md](docs/sources.md).
 
@@ -58,7 +59,7 @@ Two constraints are already known:
 | 2. Drop-ins | `vchcomp`, `vchpng` and `vchathlp` first, each matching the original byte for byte in tests. Then `chatwrap`, then `vcgfx20` | first three done; `chatwrap` complete but untried in the client; `vcgfx20` a skeleton ([`src/`](src/)) |
 | 3. Hook | Replace `vchat20.exe` functions in batches, with a replacement ledger | — |
 | 4. Modernize | TLS and today's IRC servers in `chatwrap`, renderer, sound | — |
-| 5. Standalone | 64-bit, multi-platform client on SDL3 that reads your own V-Chat files, with a classic and a modern renderer | handed to Vespera ([HANDOFF-vespera.md](HANDOFF-vespera.md)) |
+| 5. Standalone | 64-bit, multi-platform client on SDL3 that reads your own V-Chat files, with a classic and a modern renderer | `libvchat` and the 64-bit SDL3 client (Classic + Modern GPU) are built and CI-tested on Windows, Linux and macOS ([`libvchat/`](libvchat/), [`client/`](client/), [HANDOFF-vespera.md](HANDOFF-vespera.md)); live interop test against the real V-Chat 2.0 client still to run |
 
 Alongside the client phases, a second track covers content:
 
@@ -75,7 +76,7 @@ A third track opens the worlds to AI agents ([docs/agents.md](docs/agents.md)):
 | --- | --- | --- |
 | 1. Agent tools | An MCP server to describe, map, check and build worlds and make avatars, and a scripting interface for the Blender add-on | done ([`python/openvchat_mcp/`](python/openvchat_mcp/)) |
 | 2. Protocol | V-Chat's IRC messages for places, avatars and gestures | read from the binaries, not yet tested against the client ([docs/protocol.md](docs/protocol.md)) |
-| 3. Presence | Agents join worlds as avatars that V-Chat users see | done against test IRC servers, offered as eleven `vchat_*` tools, also over HTTP |
+| 3. Presence | Agents join worlds as avatars that V-Chat users see | done against test IRC servers and running 64-bit SDL3 clients, offered as twelve `vchat_*` tools (including `vchat_attach_client` with live 3D rendered views), also over HTTP |
 | 4. Live test | An agent and the real V-Chat 2.0 client in one channel | next |
 | 5. V-Worlds | The same hooks for the V-Worlds fork | prototype in the fork (`tools/agent/`), tested against a fake world |
 
@@ -110,6 +111,8 @@ src/vchcomp/                 Phase 2 drop-in for vchcomp.dll (era-correct zlib 1
 src/vchpng/                  Phase 2 drop-in for vchpng.dll (era-correct libpng 0.95 rebuild)
 src/chatwrap/                Phase 2 chatwrap.dll: the client's 61 imports, exact mangling, plain IRC and IRCX
 src/vcgfx20/                 Phase 2 vcgfx20.dll skeleton: the original's five exports; renders nothing yet
+libvchat/                    Portable 64-bit C++17 format and IRC protocol library (CMake, Windows/Linux/macOS)
+client/                      64-bit SDL3 standalone client (Classic + Modern SDL3 GPU renderers, sound.htm WAV audio, Dear ImGui UI, loopback agent bridge)
 ```
 
 ## Related: V-Worlds

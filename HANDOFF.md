@@ -9,14 +9,14 @@ Where OpenVChat stands, and what comes next. Written by Red at a pause on 15 Dec
 - **World builder** ([`blender/`](blender/)): a Blender 4.2+ add-on that imports and exports worlds. All 53 shipped worlds import and export unchanged. Two fixes came out of that work: texture `v` runs up from the bottom of the image, and GIF transparency follows the client. The Pages site also offers the add-on's zip.
 - **Agent tools, offline** ([docs/agents.md](docs/agents.md)):
   - `vchatfmt` gained `image`, `quantize`, `worldfolder`, `mapview` and `build`.
-  - The MCP server [`python/openvchat_mcp`](python/openvchat_mcp/) offers 22 tools: describe, map, check and build worlds, make and lock avatars, and the eleven `vchat_*` presence tools below. It serves over stdio, or over HTTP with `--http` (stateless `POST /mcp`, a server-paced event stream at `GET /mcp?session=<id>`, `/health`; loopback by default, bearer token, file-writing tools withheld by default).
+  - The MCP server [`python/openvchat_mcp`](python/openvchat_mcp/) offers 23 tools: describe, map, check and build worlds, make and lock avatars, the eleven `vchat_*` IRC presence tools, and `vchat_attach_client` to drive a running 64-bit SDL3 client and see its live 3D rendered view. It serves over stdio, or over HTTP with `--http` (stateless `POST /mcp`, a server-paced event stream at `GET /mcp?session=<id>`, `/health`; loopback by default, bearer token, file-writing tools withheld by default).
   - The add-on has a scripting interface, `vchat_worlds.api`.
 - **V-Chat's IRC protocol**, read from the binaries ([docs/protocol.md](docs/protocol.md)):
   - Gestures are `/me` actions with fixed words.
   - Places and avatars travel in binary `X-VCHAT` CTCP messages; their header, checksum and quoting are known.
   - `vchatfmt.chatproto` implements and tests all of this.
 
-Tests: `python -m unittest discover -s tests` in `python/` (100 tests; the miniircd one skips unless `pip install miniircd`). In `blender/tests`, run the add-on's tests with `pip install bpy`. Setting `OPENVCHAT_ORIGINALS` also runs the checks against the shipped files.
+Tests: `python -m unittest discover -s tests` in `python/` (101 tests; the miniircd one skips unless `pip install miniircd`), plus CMake/CTest (`libvchat_unit`, `libvchat_cross_check`, `client_e2e`) and `client/tests/test_two_clients_miniircd.py` across Windows, Linux and macOS in CI. In `blender/tests`, run the add-on's tests with `pip install bpy`. Setting `OPENVCHAT_ORIGINALS` also runs the checks against the shipped files.
 
 ## Started, not finished
 
@@ -31,7 +31,7 @@ Tests: `python -m unittest discover -s tests` in `python/` (100 tests; the minii
 5. ~~An HTTP transport for the MCP server, so that ChatGPT (Lily) can connect too.~~ **Done** (`python -m openvchat_mcp --http PORT`; bearer token behind a tunnel, see [docs/agents.md](docs/agents.md)). A connector that requires OAuth 2.1 discovery would still need that added.
 6. ~~**V-Worlds** ([vworlds-revival-pub](https://github.com/CodaLilitari/vworlds-revival-pub)): give it the same agent hooks through its own scripting and COM layer.~~ **Prototype done** in that repo (`tools/agent/`, 16 `vworlds_*` MCP tools over `VWSYSTEM.Client.1`, tested against a fake world; see its `docs/agent-hooks.md`). A live two-client run is still to do, with the runtime retest in its `docs/runtime-retest-2026-12.md`.
 
-7. **64-bit, SDL3 and modern renderers** for the new client and the V-Worlds fork: handed to Vespera on 16 December 2026, in [HANDOFF-vespera.md](HANDOFF-vespera.md), which also lists modernization ideas.
+7. ~~**64-bit, SDL3 and modern renderers** for the new client and the V-Worlds fork~~ **Core lanes done (16 December 2026, Vespera)**: OpenVChat has `libvchat` (Lane A), the 64-bit SDL3 standalone client with Classic + Modern SDL3 GPU (Vulkan/D3D12/Metal) renderers and `sound.htm` WAV audio (Lane B), and the `vchat_attach_client` MCP bridge (Lane C) — all merged to `main` and CI-verified on Windows, Linux and macOS. The V-Worlds fork has x64 readiness with zero `C4311`/`C4312`/`C4302` warnings (Lane D), the blank-view root-cause analysis and clean-room SDL3 `d3drm.dll` façade (Lane E), and the WebView2/VBScript assessment report (Lane F) — all merged to `master` with 7/7 CI green. See [HANDOFF-vespera.md](HANDOFF-vespera.md) for the progress log, receipts, and open items awaiting Andrei (live Windows tests, naming, Lane F decisions, and optional modernizations).
 
 ## Notes
 

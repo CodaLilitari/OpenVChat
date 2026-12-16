@@ -102,3 +102,36 @@ Ask him before the rest:
 ## Progress log
 
 Add dated entries here: what changed, on which branch, which tests and CI runs prove it, and what is next.
+
+### 16 December 2026 — Vespera (Antigravity, Google DeepMind)
+
+All six lanes (A–F) reached their code/report finish lines and are merged to `OpenVChat/main` and `vworlds-revival-pub/master` with full cross-platform CI green, keeping all classic 32-bit builds and agent hooks intact and strictly observing the license and Microsoft-file boundaries.
+
+- **Lane A (`libvchat`, OpenVChat `feat/libvchat` -> merged `7476b68`):**
+  - Portable 64-bit C++17 library (`libvchat/`) porting `vchatfmt` core (`.wdb` bit-exact `F32`/`F64`, 8-bit indexed + 32-bit RGBA PNG, GIF, `.vwp` LCG cipher, avatars + 544-byte gesture timeline table, `world.pal`, `hotlinks.txt`, `worldfolder`, and `chatproto` X-VCHAT/CTCP/gestures/topic/cp1252↔UTF-8).
+  - Verified locally against Andrei's Museum corpus via `OPENVCHAT_ORIGINALS` (30 `.wdb` + 25 release `.wdb` = 55 byte-for-byte round-trips, 93 avatars, 26 valid palettes, 14 `hotlinks.txt`, 824 `.gif` pixel-for-pixel vs Python, 2 binary gesture tables from `vchat20.exe`/`AvaWiz2.exe`, 15 `.vwp` byte-for-byte).
+  - CI run `49762824668` green across `ubuntu-latest`, `windows-latest`, `macos-latest`, and Python tests.
+
+- **Lanes B & C (64-bit SDL3 client & MCP bridge, OpenVChat `feat/sdl3-client` -> merged to `main`):**
+  - Standalone 64-bit SDL3 client (`client/`) with `IRenderer` abstraction and live `F2` switching between **Classic** (nearest sampling, `world.pal` 32³ LUT, `.wdb` drawing qualities 0/1/2/3+, animated textures, billboard avatars with gesture timelines) and **Modern** (SDL3 GPU API with precompiled SPIR-V for Vulkan, MSL for Metal, and runtime `d3dcompiler_47.dll` SM 5.1 DXBC for Direct3D 12; MSAA, linear filtering, High-DPI resizable window, optional 32-bit HD PNG texture/avatar packs with fallback).
+  - Includes `Sounds/sound.htm` WAV MediaGraph parser & SDL3 audio mixer, C++17 IRC session porting `presence.py` (plus cheap wins: IRC over TLS port 6697, UTF-8/cp1252 dual chat, High-DPI/resizable window, rebindable controls), Dear ImGui UI (rationale documented in `client/README.md`), and loopback-only `--agent-port` HTTP/JSON + `/frame.png` bridge wired to MCP `vchat_attach_client` (23 MCP tools total; `vchat_look` returns the client's live 3D rendered view).
+  - Verified locally on Museum corpus: 30/30 worlds open in Classic and Modern (`SDL3 GPU: vulkan`), 30/30 `sound.htm` graphs parsed, visual screenshots of Lobby verified in both backends, and 101/101 Python tests pass.
+  - CI run `49769205016` 4/4 green across `windows-latest` (`modern (SDL3 GPU: direct3d12)`), `macos-latest` (`modern (SDL3 GPU: metal)`), `ubuntu-latest`, and Python tests — including `test_two_clients_miniircd.py` proving two SDL3 clients + Python `presence.Session` + MCP `vchat_attach_client` interop over `miniircd`.
+
+- **Lane D (V-Worlds 64-bit readiness, `vworlds-revival-pub` `feat/x64-port` -> merged `83e8b31`):**
+  - Added x64 CMake & CI support (`-A x64`, `/env x64` MIDL, x64 MFC/ATL, `compat/d3drm_guids.cpp`) and fixed all pointer truncations across 70 files (`ULONG_PTR`/`DWORD_PTR`/`UINT_PTR` handles & timers, `SetWindowLongPtr`/IOCP keys, URL-hash `#%llX_%llX`, lock-protected texture & DirectSound cookie maps, `VT_UNKNOWN` property storage, `DWORD_PTR` D3DRM `AppData`). Wire & ODB formats preserved intact.
+  - CI run `49765686842` 4/4 green with `continue-on-error` removed; all 13 first-party x64 binaries build with **C4311 = 0, C4312 = 0, C4302 = 0** (and Win32 warnings dropped by 184).
+
+- **Lane E (V-Worlds SDL3 D3DRM façade & blank-view root cause, `vworlds-revival-pub` `feat/d3drm-sdl3` + `feat/x64-sdl3-integration` -> merged `f1b226d`):**
+  - Root-caused the Windows 11 blank white 3D view (`docs/d3drm-blank-view-analysis.md`): clean v0.8.0 installs do not build, ship, or register `d2d.dll` (`D2D.Direct2DRM.1`), causing `CreateGraphicsTools` (`vwcommon/graphtls.h:126`) to abort `HandleOnConnect` before the renderer initializes; also documented 5 downstream `vwrend3d`/`vwrendrt`/DPI bugs.
+  - Built a clean-room, separate SDL3-backed `d3drm.dll` (`d3drm_sdl3/`, `docs/d3drm-sdl3-design.md`) matching all 23 PE exports (`@1..@23`) and 46 Microsoft COM interfaces/vtables (including `DWORD_PTR` `AppData`), unified text+binary `.x` loader passing **688/688** `content/` files (`65,029/65,029` vertices, 3 binary `AnimationSets`), and Classic + Modern SDL3 GPU rendering (`VWORLDS_RENDER_MODE=classic|modern`).
+  - Default on x64 (`-DVWORLDS_D3DRM_BACKEND=sdl3`); opt-in on Win32 so classic Microsoft `d3drm.dll` remains default. CI runs `49770353562` and `49771486008` (`master`) 7/7 green (Win32 Release/Debug, x64 Release/Debug with 64-bit `d3drm.dll` + x64 `wdbtest.exe` + `d3drm_probe`, standalone Win32/x64 `d3drm_sdl3` 157/157 + 33/33 MS `d3drmwin.h` ABI tests, and Win32 V-Worlds + SDL3 `d3drm.dll` + `wdbtest.exe`); `tools/agent/tests` 9/9 green.
+
+- **Lane F (V-Worlds UI host & VBScript assessment, `vworlds-revival-pub` `docs/ui-host-vbscript-plan` -> merged `569810a`):**
+  - Delivered report-before-porting (`docs/ui-host-vbscript-plan.md`, CI `49763325827`): full audit of `155` `<OBJECT>` tags across `32` CLSIDs, `#%0X_%0X` URL-hash bridge, hidden CLSID collision between `vwsystem` and `uictrl`, and full VBScript count (`63,677` lines UI vs `5,720` lines clean in-world `IActiveScript`) with phased WebView2 + QuickJS-ng roadmap.
+
+- **Next (awaiting Andrei):**
+  1. Name for the new 64-bit OpenVChat SDL3 client.
+  2. Live Windows test sessions needing Andrei/Administrator: `OpenVChat/docs/live-test.md` (real V-Chat 2.0 client interop + Phase 2 drop-ins) and `vworlds-revival-pub/docs/runtime-retest-2026-12.md` (plus `d2d.dll` + side-by-side Win32 `d3drm.dll` screenshot comparison on Windows 11).
+  3. Lane F go-ahead decisions (§5 of `vworlds-revival-pub/docs/ui-host-vbscript-plan.md`) before porting `webclient` off IE WebBrowser / VBScript.
+  4. Which optional modernizations (Emscripten web build, open avatar publish server, accessibility/TTS, V-Worlds network fuzzing, portable zip/installer in CI) to tackle next.

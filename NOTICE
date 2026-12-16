@@ -18,6 +18,13 @@ OpenVChat is developed by Andrei Kiralv with AI collaborators, credited by name:
     drop-ins for vchathlp, vchcomp, vchpng and chatwrap, the vcgfx20
     skeleton, the live-test runbook, and documentation
 
+  Vespera (Antigravity, Google DeepMind) — the portable 64-bit C++17
+    format and protocol library (libvchat), the 64-bit SDL3 standalone
+    client with Classic and Modern (SDL3 GPU: Vulkan, Direct3D 12, Metal)
+    renderers, sound.htm WAV audio playback, IRC/TLS session and Dear ImGui
+    UI, the client-side MCP agent bridge (vchat_attach_client and live 3D
+    rendered views), cross-platform CI, and documentation
+
 These credits are attribution notices under Section 4(d) of the Apache License,
 Version 2.0, and are covered by the OpenVChat AI Attribution Addendum
 (LICENSE-ADDENDUM.md).
