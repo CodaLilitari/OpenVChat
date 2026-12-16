@@ -15,6 +15,7 @@ avatars arrive, the walls that stop them, the height limits, the portals and lin
 """
 import collections
 import math
+import os
 import re
 import socket
 import ssl
@@ -382,13 +383,38 @@ class Session:
     def _vchat(self, target, data):
         self.send(b"PRIVMSG " + target.encode("cp1252") + b" :" + chatproto.ctcp(chatproto.CTCP_TAG, data))
 
+    def _avatar_extra(self):
+        """LoadImage's pwChecksum for our avatar file, as a receiver will demand it.
+
+        Only a .vwp has one (chatproto.avatar_extra); it needs the file's bytes,
+        looked up as given, then under the worlds root (Avatars, Shared\\Avatars).
+        Anything unreadable announces 0, which real clients then reject in favour
+        of their default avatar - the same outcome as before this was computed.
+        """
+        if not self.avatar or not self.avatar.lower().endswith(".vwp"):
+            return 0
+        base = self.avatar.replace("\\", "/").split("/")[-1]
+        candidates = [self.avatar]
+        if self.worlds_root:
+            candidates += [os.path.join(self.worlds_root, base),
+                           os.path.join(self.worlds_root, "Avatars", base),
+                           os.path.join(self.worlds_root, "Shared", "Avatars", base)]
+        for path in candidates:
+            try:
+                with open(path, "rb") as f:
+                    return chatproto.avatar_extra(self.avatar, f.read())
+            except (OSError, ValueError):
+                continue
+        return 0
+
     def _announce(self, target=None):
         target = target or self.channel
         if not target:
             return
         if self.avatar:
             # A .vwp avatar travels scrambled, as the client sends it (0x004184cc).
-            note = chatproto.AvatarNote(self.avatar, private=self.avatar.lower().endswith(".vwp"))
+            note = chatproto.AvatarNote(self.avatar, extra=self._avatar_extra(),
+                                        private=self.avatar.lower().endswith(".vwp"))
             self._vchat(target, chatproto.encode_avatar(note, nick=self.nick, channel=self.channel))
         self._vchat(target, chatproto.encode_place(self.me))
 

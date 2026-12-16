@@ -18,7 +18,14 @@ more away from its own.
   turns 2 pi / 256 a step from east toward north (0 east, 64 north, 128 west, 192
   south); the client makes the direction (cos, 0, sin) from it (0x004336c8).
 - Type 1, a public avatar: a u32 (the sender's IPv4 address from gethostbyname, in
-  network order; 0 is fine), the avatar's file name and a 0 byte, then a u16.
+  network order; 0 is fine), the avatar's file name and a 0 byte, then a u16: the
+  pwChecksum IVCAvatar::LoadImage reports for the sender's file (vcgfx20.dll
+  0x11003513). Only the .vwp loader fills it in, with vchathlp.dll export #6's
+  signature of the file's key (vwp.signature); .png/.gif/.bmp/.jpg files leave
+  it 0. The receiver demands the full u16 equal its own file's checksum
+  (0x00433501), so avatar_extra() below gives the value to send. The stock
+  sender even copies two bytes from a one-byte variable, junk high byte and
+  all; sending the true value is strictly better.
 - Type 2, a private avatar: the same fields, scrambled. The sender (0x0041842b)
   draws two key bytes (each 1 to 254), XORs everything after the four-byte header
   with a keystream seeded from the sender's nickname, the channel's name and those
@@ -68,6 +75,19 @@ class AvatarNote:
     address: int = 0
     extra: int = 0
     private: bool = False
+
+
+def avatar_extra(file, data=None):
+    """The u16 to send with an avatar: LoadImage's pwChecksum for that file.
+
+    0 unless the file is a private avatar (.vwp) whose bytes are given, in
+    which case it is the signature vchathlp.dll export #6 derives from the
+    file's key. Raises vwp's FormatError (a ValueError) on damaged .vwp data.
+    """
+    if data is None or not str(file).lower().endswith(".vwp"):
+        return 0
+    from . import vwp
+    return vwp.signature(data)
 
 
 def heading_from_bearing(bearing):

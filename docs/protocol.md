@@ -43,11 +43,11 @@ A client broadcasts its place to the channel. Each broadcast is rate-limited, an
 
 | Type | Field |
 | --- | --- |
-| `u32` | the sender's IPv4 address, from `gethostbyname` on its own host name (`0x00418347`). Its purpose is not known yet. 0 is likely fine. |
+| `u32` | the sender's IPv4 address, from `gethostbyname` on its own host name (`0x00418347`). The receiver stores it and never reads it; 0 is fine. |
 | string, 0-terminated | the avatar's file name, such as `Duggan.png` |
-| `u16` | a byte from the avatar object (offset `0x44`) and a byte of stack junk |
+| `u16` | `LoadImage`'s `pwChecksum` for the sender's file, at avatar+`0x44` on both sides. Only the `.vwp` loader sets it (vcgfx20.dll `0x11003513` → `0x110039b9` → vchathlp.dll export #6): the signature of the file's 5-byte key, `vwp.signature`. Every other extension (`.png`, `.gif`, `.bmp`, `.jpg`) leaves it 0. The stock sender copies two bytes from a one-byte variable, so its high byte is stack junk. |
 
-The receiver loads the named file from the world's `Avatars` folder, `Shared\Avatars` or its cache (`0x004331b6`). An agent that uses one of the shipped avatars needs no file transfer.
+The receiver loads the named file from the world's `Avatars` folder, `Shared\Avatars` or its cache (`0x004331b6`), then demands the full received `u16` equal its own file's checksum (`0x00433501`; its own avatar and the default fallbacks are exempt). On a mismatch it falls back to `default.png`. So an agent sends `chatproto.avatar_extra(file, bytes)`: 0 for a shipped `.png` (which matches, where a stock client's junk byte often would not), or the true signature for a `.vwp`. An agent that uses one of the shipped avatars needs no file transfer.
 
 **Private avatar** (type 2): the same fields, scrambled, plus two trailing bytes. The sender (`0x0041842b`) draws two key bytes (each 1 to 254), XORs everything after the four-byte header with a keystream seeded from the sender's nickname, the channel's name and those two bytes as a string (`0x0041838b`), appends the key bytes in the clear, and only then counts the checksum. The keystream (`0x00418bd8`, `0x00418c0a`) starts at `0x11`, adds each seed byte as a signed char, throws one step away, then steps `state = state * 0x343FD + 0x269EC3` using bits 16–23 of the state. `chatproto.encode_avatar`/`decode` implement this (they take the sender's nick and channel), with a round-trip test in `python/tests/test_presence.py`.
 

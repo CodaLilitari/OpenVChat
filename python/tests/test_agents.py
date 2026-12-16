@@ -20,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
 from vchatfmt import (avatar, build, chatproto, gif, hotlinks, image, mapview, palette, png8,  # noqa: E402
-                      quantize, wdb, worldfolder)
+                      quantize, vwp, wdb, worldfolder)
 
 try:
     from PIL import Image as PILImage
@@ -305,6 +305,21 @@ class ChatProtocol(unittest.TestCase):
         back = chatproto.decode(data)
         self.assertEqual(back.file, "Duggan.png")
         self.assertEqual(len(data), 4 + 4 + len("Duggan.png") + 1 + 2)
+
+    def test_avatar_extra(self):
+        # LoadImage's pwChecksum: 0 for every extension but .vwp, whose value is
+        # vchathlp export #6's signature of the file's key (see chatproto).
+        self.assertEqual(chatproto.avatar_extra("Duggan.png", b"not an image"), 0)
+        self.assertEqual(chatproto.avatar_extra("Mine.vwp"), 0)          # no bytes, no checksum
+        locked = vwp.encode(b"\x89PNG" + b"x" * 64, "secret", key=b"\x01\x02\x03\x04\x05")
+        self.assertEqual(chatproto.avatar_extra("Mine.vwp", locked), vwp.signature(locked))
+        self.assertNotEqual(chatproto.avatar_extra("Mine.VWP", locked), 0)
+        note = chatproto.AvatarNote("Mine.vwp", extra=chatproto.avatar_extra("Mine.vwp", locked),
+                                    private=True)
+        back = chatproto.decode(chatproto.encode_avatar(note, nick="alpha", channel="#room",
+                                                        key=b"\x07\xf1"),
+                                nick="alpha", channel="#room")
+        self.assertEqual(back.extra, vwp.signature(locked))
 
     def test_quoting(self):
         raw = bytes(range(256)) + b"\\\x01\x10\x00\n\r"
