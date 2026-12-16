@@ -34,7 +34,11 @@ Copy-Item build\chatwrap.dll build\check-bin\ -Force
 if ($LASTEXITCODE) { throw "check.exe failed ($LASTEXITCODE)" }
 
 # Live stage: two CChatSockets through miniircd, when it is installed.
+# PS 5.1 turns native stderr into a terminating NativeCommandError under
+# $ErrorActionPreference='Stop', so probe with it relaxed.
+$ErrorActionPreference = 'Continue'
 $mini = python -c "import miniircd, sys; print(miniircd.__file__)" 2>$null
+$ErrorActionPreference = 'Stop'
 if ($mini) {
     $port = 16669
     New-Item -ItemType Directory -Force -Path build\miniircd-state | Out-Null

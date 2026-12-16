@@ -11,9 +11,13 @@ operations return `E_NOTIMPL` (0x80004001). The full inventory and
 build order are in [docs/chatwrap-dropin-plan.md](../../docs/chatwrap-dropin-plan.md).
 
 Not yet proven against the real client: object layouts are this
-implementation's own (pimpl), `ChatStatus` values are unrecovered, and
-the `0xfc1/0xfc3` payload convention is slice-local until the client's
-dispatch confirms it in the live session.
+implementation's own (pimpl) and `ChatStatus` values are unrecovered.
+The CWMSG payload conventions now follow the original's
+`Handle*Message`/`Handle*CTCP` decompilation exactly: channel
+`0xfc1`/`0xfc3` carry member/text/nick-on-lookup-failure, direct
+`0xfc2`/`0xfc4` carry unresolved/sender/text, and CTCP diverts to
+`0xfd1`/`0xfd0` with a `{member, nick, 0, data, len, notice}` payload
+(all exercised by `check.exe live`).
 
 ## Build
 

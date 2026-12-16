@@ -121,6 +121,44 @@ static int live(int port)
         expect("live: b sees the new topic", seen);
     }
 
+    {
+        tagCWMSG direct = {0};
+        int ok = a->SendPrivMessage("bwick", "whisper hello") == 0 &&
+                 b->WaitForMessage(&direct, 0xfc2, TRUE, 8000) == 0;
+        if (ok) {
+            ok = direct.dwParam2 &&
+                 strcmp((const char *)direct.dwParam2, "awick") == 0 &&
+                 direct.dwParam3 &&
+                 strcmp((const char *)direct.dwParam3, "whisper hello") == 0;
+            CChatSocket::FreeMessage(&direct);
+        }
+        expect("live: direct whisper arrives as 0xfc2 sender/text", ok);
+    }
+
+    {
+        const char *action = "ACTION waves";
+        int seen = 0;
+        a->SendCTCP("#room", (void *)action,
+                    (unsigned long)strlen(action), 0);
+        unsigned long deadline = GetTickCount() + 8000;
+        while (GetTickCount() < deadline && !seen) {
+            tagCWMSG msg;
+            if (roomB->PeekMessageA(&msg, 0, TRUE) == 0) {
+                if (msg.wType == 0xfd1 && msg.dwParam1) {
+                    unsigned long *p =
+                        reinterpret_cast<unsigned long *>(msg.dwParam1);
+                    seen = p[3] && p[4] == strlen(action) &&
+                           memcmp((const void *)p[3], action, p[4]) == 0 &&
+                           p[0] != 0;
+                }
+                CChatSocket::FreeMessage(&msg);
+            } else {
+                Sleep(20);
+            }
+        }
+        expect("live: channel CTCP diverts to 0xfd1 payload", seen);
+    }
+
     roomA->Release();
     roomB->Release();
     expect("live: Close both", a->Close("bye") == 0 && b->Close("bye") == 0);

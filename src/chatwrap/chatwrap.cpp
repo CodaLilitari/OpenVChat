@@ -11,10 +11,11 @@
  * NICK, then USER <user> . . :<realname>; server PING is answered;
  * PONG posts CWMSG 0xfd2; PRIVMSG/NOTICE post 0xfc1/0xfc3.
  *
- * Slice-local conventions, to confirm against the real client dispatch
- * (vchat20.exe 0x0040e843) in the live session: for 0xfc1/0xfc3,
- * dwParam1 = sender CChatMember* (AddRef'd, may be NULL),
- * dwParam2 = malloc'd message text, dwParam3 = 0. For 0xfa6 (own join),
+ * Payload conventions follow the original's Handle*Message/CTCP
+ * (decomp 0x1000761c..0x100083bc): channel 0xfc1/0xfc3 carry
+ * member/text/nick-on-lookup-failure; direct 0xfc2/0xfc4 carry
+ * unresolved/sender/text; CTCP diverts to 0xfd1/0xfd0 with a 0x18
+ * {member,nick,0,data,len,notice} payload. For 0xfa6 (own join),
  * dwParam1 = CChatChannel* (AddRef'd). FreeMessage releases exactly
  * what this file posts. Everything else still returns E_NOTIMPL.
  *
@@ -43,8 +44,10 @@
 #define CHAT_E_NOTCONNECTED ((long)0x80040014L)
 
 #define CWMSG_CHANNEL_JOINED 0xfa6
-#define CWMSG_PRIVMSG 0xfc1
-#define CWMSG_NOTICE 0xfc3
+#define CWMSG_CHANNEL_MESSAGE 0xfc1 /* +2 for NOTICE (0xfc3) */
+#define CWMSG_DIRECT_MESSAGE 0xfc2  /* +2 for NOTICE (0xfc4) */
+#define CWMSG_DIRECT_CTCP 0xfd0
+#define CWMSG_CHANNEL_CTCP 0xfd1
 #define CWMSG_PONG 0xfd2
 
 namespace {
@@ -100,11 +103,29 @@ struct MessageQueue {
                 free(m);
                 if (items.empty())
                     ResetEvent(hasMessage);
-            } else if (m->wType == CWMSG_PRIVMSG || m->wType == CWMSG_NOTICE) {
-                if (m->dwParam1)
+            } else if (m->wType >= CWMSG_CHANNEL_MESSAGE && m->wType <= 0xfc4) {
+                if (m->dwParam1 && m->wType <= 0xfc3)
                     reinterpret_cast<CChatMember *>(m->dwParam1)->AddRef();
                 out->dwParam2 = reinterpret_cast<unsigned long>(
                     dup_or_null(reinterpret_cast<const char *>(m->dwParam2)));
+                out->dwParam3 = reinterpret_cast<unsigned long>(
+                    dup_or_null(reinterpret_cast<const char *>(m->dwParam3)));
+            } else if (m->wType == CWMSG_DIRECT_CTCP || m->wType == CWMSG_CHANNEL_CTCP) {
+                unsigned long *src = reinterpret_cast<unsigned long *>(m->dwParam1);
+                unsigned long *copy = static_cast<unsigned long *>(calloc(6, 4));
+                if (src && copy) {
+                    copy[0] = src[0];
+                    if (copy[0])
+                        reinterpret_cast<CChatMember *>(copy[0])->AddRef();
+                    copy[1] = reinterpret_cast<unsigned long>(
+                        dup_or_null(reinterpret_cast<const char *>(src[1])));
+                    copy[2] = src[2];
+                    copy[3] = reinterpret_cast<unsigned long>(
+                        dup_or_null(reinterpret_cast<const char *>(src[3])));
+                    copy[4] = src[4];
+                    copy[5] = src[5];
+                }
+                out->dwParam1 = reinterpret_cast<unsigned long>(copy);
             } else if (m->wType == CWMSG_PONG) {
                 out->dwParam1 = reinterpret_cast<unsigned long>(
                     dup_or_null(reinterpret_cast<const char *>(m->dwParam1)));
@@ -233,6 +254,54 @@ tagCWMSG *new_message(unsigned short type, unsigned long p1, unsigned long p2,
 
 CChatMember *find_or_add_member(CChatChannel *channel, const std::string &nick);
 
+/* FUN_10008ee0: strip framing \x01; FUN_10008f80 low-level dequote
+ * (\x10 escapes 0/n/r, otherwise literal); FUN_10009090 tagged-data
+ * unescape (\a -> \x01, \x -> x). False unless well-formed CTCP. */
+static bool ctcp_dequote(const std::string &text, char **dataOut, int *lenOut)
+{
+    size_t len = text.size();
+    while (len > 0 && (text[len - 1] == '\r' || text[len - 1] == '\n'))
+        len--;
+    if (len <= 2 || text[0] != '\x01' || text[len - 1] != '\x01')
+        return false;
+    std::string inner = text.substr(1, len - 2);
+    std::string low;
+    for (size_t i = 0; i < inner.size(); i++) {
+        if (inner[i] != '\x10') {
+            low += inner[i];
+            continue;
+        }
+        if (i + 1 >= inner.size())
+            break;
+        char e = inner[++i];
+        if (e == '0')
+            low += '\0';
+        else if (e == 'n')
+            low += '\n';
+        else if (e == 'r')
+            low += '\r';
+        else
+            low += e;
+    }
+    std::string out;
+    for (size_t i = 0; i < low.size(); i++) {
+        if (low[i] == '\\' && i + 1 < low.size()) {
+            char e = low[++i];
+            out += (e == 'a') ? '\x01' : e;
+        } else if (low[i] != '\\') {
+            out += low[i];
+        }
+    }
+    char *buf = static_cast<char *>(malloc(out.size() + 1));
+    if (!buf)
+        return false;
+    memcpy(buf, out.data(), out.size());
+    buf[out.size()] = '\0';
+    *dataOut = buf;
+    *lenOut = static_cast<int>(out.size());
+    return true;
+}
+
 void handle_line(CChatSocket *self, SocketImpl *impl, const std::string &text)
 {
     IrcLine line;
@@ -317,25 +386,62 @@ void handle_line(CChatSocket *self, SocketImpl *impl, const std::string &text)
     if ((line.command == "PRIVMSG" || line.command == "NOTICE") &&
         line.params.size() >= 2) {
         const std::string &target = line.params[0];
-        unsigned short type = line.command == "NOTICE" ? CWMSG_NOTICE : CWMSG_PRIVMSG;
+        const std::string &body = line.params[1];
+        int notice = line.command == "NOTICE" ? 2 : 0;
+        std::string sender = nick_of(line.prefix);
         CChatChannel *channel = NULL;
-        CChatMember *member = NULL;
         EnterCriticalSection(&impl->lock);
         for (size_t i = 0; i < impl->channels.size(); i++)
             if (_stricmp(impl_of(impl->channels[i])->name.c_str(), target.c_str()) == 0)
                 channel = impl->channels[i];
         LeaveCriticalSection(&impl->lock);
-        if (channel)
-            member = find_or_add_member(channel, nick_of(line.prefix));
-        if (member)
-            member->AddRef(); /* for the message payload */
-        tagCWMSG *m = new_message(
-            type, reinterpret_cast<unsigned long>(member),
-            reinterpret_cast<unsigned long>(dup_or_null(line.params[1])), 0);
-        if (channel)
-            impl_of(channel)->queue.post(m);
-        else
-            impl->queue.post(m);
+        if (!body.empty() && body[0] == '\x01') {
+            /* CTCP diverts exactly as in HandleChannelCTCP/HandleDirectCTCP:
+             * CWMSG +4 points at a 0x18 payload {member, nick, 0, data, len, notice}. */
+            char *data = NULL;
+            int dataLen = 0;
+            if (!ctcp_dequote(body, &data, &dataLen))
+                return;
+            unsigned long *payload = static_cast<unsigned long *>(calloc(6, 4));
+            if (!payload) {
+                free(data);
+                return;
+            }
+            payload[3] = reinterpret_cast<unsigned long>(data);
+            payload[4] = static_cast<unsigned long>(dataLen);
+            payload[5] = static_cast<unsigned long>(notice ? 1 : 0);
+            if (channel) {
+                CChatMember *member = channel->LookupMember(sender.c_str());
+                if (member) {
+                    payload[0] = reinterpret_cast<unsigned long>(member);
+                } else {
+                    payload[1] = reinterpret_cast<unsigned long>(dup_or_null(sender));
+                }
+                impl_of(channel)->queue.post(new_message(
+                    CWMSG_CHANNEL_CTCP, reinterpret_cast<unsigned long>(payload), 0, 0));
+            } else {
+                payload[1] = reinterpret_cast<unsigned long>(dup_or_null(sender));
+                impl->queue.post(new_message(
+                    CWMSG_DIRECT_CTCP, reinterpret_cast<unsigned long>(payload), 0, 0));
+            }
+            return;
+        }
+        if (channel) {
+            /* HandleChannelMessage: +4 member (no auto-create), +8 text,
+             * +0xc sender nick string only when the lookup fails. */
+            CChatMember *member = channel->LookupMember(sender.c_str());
+            impl_of(channel)->queue.post(new_message(
+                static_cast<unsigned short>(CWMSG_CHANNEL_MESSAGE + notice),
+                reinterpret_cast<unsigned long>(member),
+                reinterpret_cast<unsigned long>(dup_or_null(body)),
+                member ? 0 : reinterpret_cast<unsigned long>(dup_or_null(sender))));
+        } else {
+            /* HandleDirectMessage: +4 unresolved (0 here), +8 sender, +0xc text. */
+            impl->queue.post(new_message(
+                static_cast<unsigned short>(CWMSG_DIRECT_MESSAGE + notice), 0,
+                reinterpret_cast<unsigned long>(dup_or_null(sender)),
+                reinterpret_cast<unsigned long>(dup_or_null(body))));
+        }
         return;
     }
 }
@@ -438,12 +544,30 @@ void __cdecl CChatSocket::FreeMessage(tagCWMSG *message)
     case CWMSG_PONG:
         free(reinterpret_cast<void *>(message->dwParam1));
         break;
-    case CWMSG_PRIVMSG:
-    case CWMSG_NOTICE:
+    case CWMSG_CHANNEL_MESSAGE:
+    case CWMSG_CHANNEL_MESSAGE + 2:
         if (message->dwParam1)
             reinterpret_cast<CChatMember *>(message->dwParam1)->Release();
         free(reinterpret_cast<void *>(message->dwParam2));
+        free(reinterpret_cast<void *>(message->dwParam3));
         break;
+    case CWMSG_DIRECT_MESSAGE:
+    case CWMSG_DIRECT_MESSAGE + 2:
+        free(reinterpret_cast<void *>(message->dwParam2));
+        free(reinterpret_cast<void *>(message->dwParam3));
+        break;
+    case CWMSG_DIRECT_CTCP:
+    case CWMSG_CHANNEL_CTCP: {
+        unsigned long *payload = reinterpret_cast<unsigned long *>(message->dwParam1);
+        if (payload) {
+            if (payload[0])
+                reinterpret_cast<CChatMember *>(payload[0])->Release();
+            free(reinterpret_cast<void *>(payload[1]));
+            free(reinterpret_cast<void *>(payload[3]));
+            free(payload);
+        }
+        break;
+    }
     case CWMSG_CHANNEL_JOINED:
         if (message->dwParam1)
             reinterpret_cast<CChatChannel *>(message->dwParam1)->Release();
