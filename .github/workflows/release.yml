@@ -21,7 +21,7 @@ jobs:
             slug: windows-x64
           - os: ubuntu-latest
             slug: linux-x64
-          - os: macos-latest
+          - os: macos-15
             slug: macos-arm64
     steps:
       - uses: actions/checkout@v7
@@ -40,8 +40,13 @@ jobs:
             libdrm-dev libgbm-dev libgl1-mesa-dev libvulkan-dev mesa-vulkan-drivers \
             libdbus-1-dev libudev-dev libibus-1.0-dev libssl-dev
       - name: Configure & Build
+        shell: bash
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DOPENVCHAT_BUILD_LIBVCHAT=ON -DOPENVCHAT_BUILD_CLIENT=ON -DOPENVCHAT_BUILD_TESTS=OFF
+          EXTRA_CMAKE=""
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            EXTRA_CMAKE="-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0"
+          fi
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DOPENVCHAT_BUILD_LIBVCHAT=ON -DOPENVCHAT_BUILD_CLIENT=ON -DOPENVCHAT_BUILD_TESTS=OFF $EXTRA_CMAKE
           cmake --build build --config Release --parallel
       - name: Package portable zip & installer
         shell: bash
