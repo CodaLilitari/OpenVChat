@@ -14,3 +14,7 @@ workbench/
 *.gpr
 *.rep/
 *.decomp.c
+
+# Python
+__pycache__/
+*.pyc

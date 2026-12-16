@@ -11,6 +11,7 @@ A reverse-engineering and reimplementation project for **Microsoft V-Chat 2.0** 
 - **Compiler:** Visual C++ 5.0 (linker 5.10), with MFC 4.2 (`MFC42.DLL`) and `MSVCRT.DLL`.
 - **Analysis:** Ghidra 12.2 has analyzed the four V-Chat-specific modules: 2,840 functions, not counting import thunks and exception-unwind stubs. It has also analyzed Avatar Wizard 2.0 (301 functions) and V-Chat Author 1.1 (596). The symbol maps are in [`symbols/`](symbols/).
 - **Formats:** avatars, private avatars, gestures and worlds are written up in [docs/formats.md](docs/formats.md). The `.wdb` description reads all 53 world files we have to their last byte.
+- **Format library:** [`python/vchatfmt`](python/) reads and writes those formats in pure Python. Every shipped world, avatar, hotlink file and palette goes through it unchanged. Its private-avatar code matches the original `vchathlp.dll` byte for byte, run in an emulator.
 
 Nobody else has published a V-Chat decompilation, reimplementation or symbol map as of 15 December 2026. GitHub and the web were searched; see [docs/sources.md](docs/sources.md).
 
@@ -61,9 +62,9 @@ Alongside the client phases, a second track covers content:
 
 | Step | Goal | Status |
 | --- | --- | --- |
-| A. Formats | Describe avatars, `.vwp`, gestures, `.wdb`, `hotlinks.txt` and the world folder | mostly done |
-| B. Format library | Read and write those files, tested against the shipped files and the original tools | next |
-| C. Avatar editor | Open replacement for Avatar Wizard | — |
+| A. Formats | Describe avatars, `.vwp`, gestures, `.wdb`, `hotlinks.txt` and the world folder | done |
+| B. Format library | Read and write those files, tested against the shipped files and the original code | done ([`python/`](python/)) |
+| C. Avatar editor | Open replacement for Avatar Wizard | next |
 | D. World builder | Open replacement for V-Chat Author | — |
 
 ## Your own files
@@ -82,13 +83,16 @@ docs/sources.md              where each original file comes from, with SHA-256 h
 tools/ghidra/ExportAll.java  headless Ghidra script that produced the symbol maps
 tools/extract_originals.sh   extracts and checks the V-Chat binaries from your installer
 tools/wdb_walk.py            walks your world.wdb files end to end, as a check on docs/formats.md
+tools/vchathlp_emu.py        runs your vchathlp.dll in a CPU emulator, to test codecs against it
+python/vchatfmt/             format library: worlds, avatars, private avatars, palettes, hotlinks
+python/tests/                its tests, with optional checks against your own V-Chat files
 ```
 
 ## Related: V-Worlds
 
 V-Worlds, the Virtual Worlds Group's later platform, does not need a decompilation. Microsoft released its 1.5 source in February 2000 under the Microsoft Research Source License. cmoski's [VWorlds Revival](https://github.com/cmoski/vworlds-revival-pub) builds that source on Visual Studio 2022. That license requires changes to the V-Worlds code to stay under its own non-commercial terms. None of that code is part of OpenVChat.
 
-One part of the V-Worlds source does concern V-Chat: `vwgcache/readwdb.cpp` reads V-Chat's `.wdb` world files (same `WDBV` stamp, version 4). OpenVChat's description of the format was written from V-Chat's own binaries and only compared with that reader; see [docs/formats.md](docs/formats.md#worlddb).
+One part of the V-Worlds source does concern V-Chat: `vwgcache/readwdb.cpp` reads V-Chat's `.wdb` world files (same `WDBV` stamp, version 4). OpenVChat's description of the format was written from V-Chat's own binaries and only compared with that reader; see [docs/formats.md](docs/formats.md#worldwdb).
 
 ## Credits
 

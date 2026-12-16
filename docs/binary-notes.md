@@ -84,11 +84,12 @@ These details come from the decompiled code. Exact offsets will be confirmed whe
 - **Format:** encoded buffers start with the byte `0x01`. A key block sits at one fifth of the buffer's length. It holds a random 5-byte key (each byte 1–254, from `srand(GetTickCount())`), then a 16-bit length and a name of at most 64 characters, both XORed. The payload is XORed with a keystream seeded from the name and one key byte.
 - **Exports:** #4 encodes a buffer with a name. #3 decodes into a new buffer and #6 decodes in place (`vcgfx20.dll` imports #6). #5 opens a file and compares the name inside it with a given one. #1 and #2 read a 16-bit value derived from the key, from a buffer and from a file respectively.
 - **Errors:** `0x80070057` (`E_INVALIDARG`) and four of its own, `0x83E90001` to `0x83E90004` (buffer too small, file not opened, bad header, bad key block).
-- **Use:** the "name" is the avatar's password. Avatar Wizard writes `.vwp` files with it. `vcgfx20.dll` decodes them while loading images, and `vchat20.exe` checks passwords with #5. No real `.vwp` has been found to test against yet.
+- **Use:** the "name" is the avatar's password. Avatar Wizard writes `.vwp` files with it. `vcgfx20.dll` decodes them while loading images, and `vchat20.exe` checks passwords with #5. The 16-bit value from #1 and #2 is a signature derived from the key.
+- **Checked:** [`tools/vchathlp_emu.py`](../tools/vchathlp_emu.py) runs this DLL in a CPU emulator. Its exports #1 to #6 agree with OpenVChat's own codec on every shipped avatar. The same harness will test the drop-in replacement.
 
 ## The `.wdb` world format
 
-All 53 `world.wdb` files we have start with the stamp `WDBV` and the version `4`: 30 in the Museum installer and 23 in the original release archives. [formats.md](formats.md#worlddb) now describes the whole format. It was written from V-Chat's own code: `vcgfx20.dll`'s reader (`0x1100e596`, frames at `0x1100ea0d`, meshes at `0x1100f03d`) and Author 1.1's writer (`0x0040a700`). A walker that follows it reads all 53 files to their last byte.
+All 53 `world.wdb` files we have start with the stamp `WDBV` and the version `4`: 30 in the Museum installer and 23 in the original release archives. [formats.md](formats.md#worldwdb) now describes the whole format. It was written from V-Chat's own code: `vcgfx20.dll`'s reader (`0x1100e596`, frames at `0x1100ea0d`, meshes at `0x1100f03d`) and Author 1.1's writer (`0x0040a700`). A walker that follows it reads all 53 files to their last byte.
 
 The V-Worlds 1.5 source, which Microsoft published in 2000, has its own reader for the same stamp and version: `vwgcache/readwdb.cpp`. Its layout agrees. That source is under the Microsoft Research Source License, whose terms OpenVChat's Apache-2.0 license cannot take on, so OpenVChat does not use its code.
 

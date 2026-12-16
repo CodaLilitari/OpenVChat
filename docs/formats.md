@@ -6,7 +6,7 @@ This page describes the files V-Chat 2.0 reads and writes: avatars, private avat
 - its graphics library, `vcgfx20.dll`
 - Avatar Wizard 2.0.0.108 and V-Chat Author 1.10.0005
 
-Each finding was then checked against the files that shipped with V-Chat. Where the 1995 SDK draft says something else, this page says so. The SDK is quoted nowhere; what it says is restated in our own words.
+Where files that shipped with V-Chat exist, the findings were checked against them. Where the 1995 SDK draft says something else, this page says so. The SDK is quoted nowhere; what it says is restated in our own words.
 
 Byte layouts are little-endian. `u8`, `u16` and `u32` are unsigned integers of 8, 16 and 32 bits. `f32` and `f64` are IEEE floats. A `str8` is a `u8` length followed by that many bytes of text, with no terminator.
 
@@ -97,7 +97,18 @@ The key block:
 - **PNG:** seed a fresh keystream from the password followed by the fifth key byte. XOR each PNG byte with the next keystream byte, in file order, skipping over the key block. The PNG is `S` − `P` − 8 bytes long.
 - **Password:** at least one character, with no spaces. It is stored in the file itself; the program compares what the user types with it. The scrambling hides the image from casual copying, but it is not encryption.
 
-This has not yet been tested on a real `.vwp`: none of the archives we have contain one. The next step is to make one with our own encoder and have the original code open it.
+None of the archives we have contain a real `.vwp`, so the layout was checked against V-Chat's own code instead. [`tools/vchathlp_emu.py`](../tools/vchathlp_emu.py) runs `vchathlp.dll` in a CPU emulator. For every shipped avatar:
+
+- its encoder's output matches ours byte for byte, given the same key
+- its decoders open our files
+- its password check accepts the right password and refuses a wrong one
+
+Avatar Wizard's own reader and writer have only been read, not run. They follow the same layout.
+
+Two more details from `vchathlp.dll`:
+
+- **Signature.** It derives a 16-bit signature from the key: seed a keystream from the five key bytes, skip two keystream bytes, and take the third × 256 + the fourth. Exports #1, #2 and #6 return it. What the client uses it for is not known yet.
+- **Small images.** The PNG must be long enough to reach the key block's offset. With a tiny image and a long password, the original encoder reads past the end of the image. Real avatars are far larger than that.
 
 ## Worlds
 
@@ -125,7 +136,7 @@ The client keeps each world in its own folder, with a shared folder for things e
 | `Data\world.pal` | no | the world's 8-bit palette: a RIFF `PAL ` file. The client accepts only version `0x300` with exactly 256 entries, and leaves the first and last ten to Windows' system colours. Most shipped palettes keep pure green at index 250, as the SDK says; six keep it elsewhere. Two in the Museum installer (Hanami and Help) are not palettes at all, so the client rejects them. |
 | `Data\hotlinks.txt` | no | web links and portals; see below |
 | `Data\about.txt` | no | plain text for the client's "about this world" box; the client reads up to 2 KB of it |
-| `Images\*.gif` | — | textures. Their sides must be powers of two (64, 128, 256 and so on); pure green is transparent. |
+| `Images\*.gif` | — | textures. The SDK requires sides that are powers of two (64, 128, 256 and so on); pure green is transparent. |
 | `Sounds\sound.htm` | no | the world's sounds; see below |
 
 The 1995 SDK also lists `world.txt`, a welcome message. No 2.0 binary names that file.
@@ -133,6 +144,8 @@ The 1995 SDK also lists `world.txt`, a welcome message. No 2.0 binary names that
 ### `world.wdb`
 
 `world.wdb` is a Direct3D Retained Mode scene saved with MFC's `CArchive`. This description comes from the client's reader in `vcgfx20.dll` (`0x1100e596` and the functions it calls) and Author's writer (`0x0040a700`). A walker that follows it, [`tools/wdb_walk.py`](../tools/wdb_walk.py), reads all 53 `world.wdb` files we have to their last byte, with nothing left over. The 53 are the 30 in the Museum installer and 23 in the original release archives. The reader in the V-Worlds 1.5 source agrees with this layout; OpenVChat does not use its code.
+
+Coordinates follow Direct3D: y is up, and the ground is the x–z plane. The client tests each move against the walls in the x–z plane and clamps y between the two height limits (`0x110018af`).
 
 **Header**
 
@@ -142,9 +155,9 @@ The 1995 SDK also lists `world.txt`, a welcome message. No 2.0 binary names that
 | `u32` | version, always 4 |
 | `u32` | background colour, `0xAARRGGBB` with alpha `FF` |
 | `u16` | number of walls, `W` |
-| `W` × 4 `f64` | each wall: its two end points, x1, y1, x2, y2 |
-| `f64` | how high avatars may go |
-| `f64` | how low avatars may go |
+| `W` × 4 `f64` | each wall: its two end points on the ground, x1, z1, x2, z2 |
+| `f64` | the highest an avatar may go (y) |
+| `f64` | the lowest an avatar may go (y) |
 | frame | the root frame, which holds everything else |
 
 **Frame** (recursive)
@@ -243,7 +256,7 @@ In 2.0, a world's sounds are not loaded by file name. `sound.htm` is a small web
 - `URLWav` and `MIDISrc` nodes, which name the sound files (`song.wav`, `song2.wav`, `song.mid`, `collide.wav`, `enter.wav`, `exit.wav`, `portal.wav`).
 - `Loop` nodes, which repeat them.
 
-The 1995 SDK, written for V-Chat 1.0, simply had the world ship sound files with those names.
+The 1995 SDK, written for V-Chat 1.0, simply had a world ship sound files with fixed names, most of them the ones above.
 
 ## Launching V-Chat
 

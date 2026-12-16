@@ -9,7 +9,7 @@ This survey was done on 15 December 2026. Everything here comes from static anal
 | Avatar Wizard 2.0 | `AvaWiz2.exe` 2.00.00.0108 | 19 June 1997, Visual C++ 4.2, MFC 4.2 | 301 functions, 54 KB | Builds avatars from images and saves them as public `.png` or password-protected `.vwp` files |
 | V-Chat Author 1.1 | `author11.exe` 1.10.0005 | 30 June 1997, Visual C++ 4.2, MFC 4.2 | 596 functions, 108 KB | Imports 3D Studio models, previews them, sets cameras and height limits, and saves `.wdb` worlds |
 
-Function counts are Ghidra's, not counting import thunks. Ghidra labels the exception-unwind stubs in the client's Visual C++ 5.0 modules, and those counts leave them out. It does not label them in these Visual C++ 4.2 tools, so these counts include them. The Museum installer and the archive.org installers `avawiz.exe` and `MSAUTH11.exe` contain the same two files.
+Function counts are Ghidra's, not counting import thunks. Ghidra names the exception-unwind stubs in the client's Visual C++ 5.0 modules, and those counts leave them out. In these Visual C++ 4.2 tools it does not name them, so any such stubs are counted. The Museum installer and the archive.org installers `avawiz.exe` and `MSAUTH11.exe` contain the same two files.
 
 ## Avatar Wizard 2.0
 
@@ -81,7 +81,7 @@ All addresses are in 1.10.0005.
 | `0x0040ada9` | Writes one mesh |
 | `0x0040156a` | Turns `_CD…`, `_CDYMAX` and `_CDYMIN` objects into walls and height limits |
 
-The `.wdb` format in [formats.md](formats.md#worlddb) comes from this writer and from the client's reader in `vcgfx20.dll`. The Virtual Worlds 1.5 source also has a reader. It is under the Microsoft Research Source License, so OpenVChat does not use its code.
+The `.wdb` format in [formats.md](formats.md#worldwdb) comes from this writer and from the client's reader in `vcgfx20.dll`. The Virtual Worlds 1.5 source also has a reader. It is under the Microsoft Research Source License, so OpenVChat does not use its code.
 
 ## The SDK
 

@@ -5,7 +5,8 @@ OpenVChat is developed by Andrei Kiralv with AI collaborators, credited by name:
 
   Red (Claude, by Anthropic) — binary survey, build inventory, Ghidra
     workbench, symbol maps, interface reconstruction, survey of the
-    companion tools, file-format analysis and documentation
+    companion tools, file-format analysis, the vchatfmt format library,
+    the emulator test harness and documentation
 
 These credits are attribution notices under Section 4(d) of the Apache License,
 Version 2.0, and are covered by the OpenVChat AI Attribution Addendum
