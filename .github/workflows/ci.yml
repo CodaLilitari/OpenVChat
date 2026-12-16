@@ -72,7 +72,16 @@ jobs:
           mkdir -p dist
           if [ "${{ runner.os }}" = "Windows" ]; then
             python tools/package_release.py --platform windows-x64 --binary build/client/Release/openvchat-client.exe --out dist/openvchat-client-windows-x64.zip
-            makensis -V2 tools/installer/openvchat.nsi
+            MAKENSIS="$(command -v makensis || true)"
+            if [ -z "$MAKENSIS" ] && [ -x "/c/Program Files (x86)/NSIS/makensis.exe" ]; then
+              MAKENSIS="/c/Program Files (x86)/NSIS/makensis.exe"
+            fi
+            if [ -z "$MAKENSIS" ]; then
+              choco install nsis -y --no-progress
+              MAKENSIS="/c/Program Files (x86)/NSIS/makensis.exe"
+            fi
+            "$MAKENSIS" -V2 tools/installer/openvchat.nsi
+            test -s dist/OpenVChat-Setup-x64.exe
             ls -lh dist/
           elif [ "${{ runner.os }}" = "macOS" ]; then
             python tools/package_release.py --platform macos-arm64 --binary build/client/openvchat-client --out dist/openvchat-client-macos-arm64.zip
