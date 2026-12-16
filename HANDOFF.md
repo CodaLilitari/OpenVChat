@@ -16,7 +16,7 @@ Where OpenVChat stands, and what comes next. Written by Red at a pause.
   - Places and avatars travel in binary `X-VCHAT` CTCP messages; their header, checksum and quoting are known.
   - `vchatfmt.chatproto` implements and tests all of this.
 
-Tests: `python -m unittest discover -s tests` in `python/` (98 tests). In `blender/tests`, run the add-on's tests with `pip install bpy`. Setting `OPENVCHAT_ORIGINALS` also runs the checks against the shipped files.
+Tests: `python -m unittest discover -s tests` in `python/` (100 tests; the miniircd one skips unless `pip install miniircd`). In `blender/tests`, run the add-on's tests with `pip install bpy`. Setting `OPENVCHAT_ORIGINALS` also runs the checks against the shipped files.
 
 ## Started, not finished
 

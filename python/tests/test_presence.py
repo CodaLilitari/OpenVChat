@@ -448,5 +448,73 @@ class PresenceWorlds(unittest.TestCase):
                  what="the topic loads the Lobby")
 
 
+class RealIrcd(unittest.TestCase):
+    """Two Sessions through miniircd, an IRCd nobody here wrote (step 3, headless half).
+
+    Skipped unless miniircd is importable (pip install miniircd). TinyIrc above
+    only proves presence against our own reading of IRC; this proves the same
+    journey against a real server's registration, NAMES and relay behaviour.
+    """
+
+    def test_two_sessions_through_miniircd(self):
+        import shutil
+        import socket
+        import subprocess
+
+        try:
+            import miniircd  # noqa: F401
+            server_py = miniircd.__file__
+        except ImportError:
+            exe = shutil.which("miniircd")
+            if not exe:
+                self.skipTest("miniircd is not installed (pip install miniircd)")
+            server_py = None
+        fast_presence(self)
+        with tempfile.TemporaryDirectory() as state:
+            probe = socket.socket()
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+            probe.close()
+            cmd = [sys.executable, server_py] if server_py else [exe]
+            proc = subprocess.Popen(cmd + ["--listen", "127.0.0.1", "--ports", str(port),
+                                           "--state-dir", state],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.addCleanup(proc.terminate)
+            deadline = time.time() + 15
+            while True:
+                try:
+                    socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                    break
+                except OSError:
+                    if time.time() > deadline or proc.poll() is not None:
+                        self.fail("miniircd did not start listening")
+                    time.sleep(0.1)
+            alpha = presence.Session("127.0.0.1", port=port, nick="alpha", avatar="Duggan.png")
+            beta = presence.Session("127.0.0.1", port=port, nick="beta", avatar="Cat.png")
+            self.addCleanup(alpha.close)
+            self.addCleanup(beta.close)
+            alpha.connect(timeout=10)
+            beta.connect(timeout=10)
+            alpha.join("#room")
+            beta.join("#room")
+            wait_for(lambda: member(alpha, "beta") and member(alpha, "beta").place
+                     and member(alpha, "beta").avatar == "Cat.png",
+                     timeout=10, what="alpha sees beta through miniircd")
+            wait_for(lambda: member(beta, "alpha") and member(beta, "alpha").place
+                     and member(beta, "alpha").avatar == "Duggan.png",
+                     timeout=10, what="beta sees alpha through miniircd")
+            alpha.new_events(); beta.new_events()
+            alpha.say("hello from alpha")
+            alpha.gesture("wave")
+            seen = []
+            deadline = time.time() + 10
+            while time.time() < deadline and len([e for e in seen if e["kind"] in ("said", "gesture")]) < 2:
+                seen += beta.wait(max(0.0, deadline - time.time()))
+            self.assertEqual([e["kind"] for e in seen if e["kind"] in ("said", "gesture")],
+                             ["said", "gesture"])
+            self.assertEqual(member(beta, "alpha").last_gesture, "waves")
+            self.assertIn("alpha", [p["nick"] for p in beta.look()["people"]])
+
+
 if __name__ == "__main__":
     unittest.main()
