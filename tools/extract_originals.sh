@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
-# Extracts the V-Chat 2.0 binaries from an installer you supply and checks them
-# against the hashes in docs/sources.md. OpenVChat ships none of these files.
+# Extracts the V-Chat 2.0 binaries and its companion tools from an installer you
+# supply and checks them against the hashes in docs/sources.md. OpenVChat ships
+# none of these files.
 #
 # Usage: tools/extract_originals.sh <installer> <output-dir>
 #   <installer> is one of:
-#     "Microsoft V-Chat 2.0 Suite Setup.exe"  (MS V-Chat Museum, Inno Setup; 2.0.0.220)
+#     "Microsoft V-Chat 2.0 Suite Setup.exe"  (MS V-Chat Museum, Inno Setup; 2.0.0.220,
+#                                              Avatar Wizard 2.0 and Author 1.1)
 #     "2.0.0.220 vchat2L.exe"                 (Microsoft CAB self-extractor; 2.0.0.220)
 #     "vchat2.exe"                            (Microsoft CAB self-extractor; 2.0.0.217)
+#     "avawiz.exe"                            (Microsoft CAB self-extractor; Avatar Wizard 2.0)
+#     "MSAUTH11.exe"                          (Microsoft CAB self-extractor; Author 1.1)
 # Needs innoextract (Museum installer) or cabextract (Microsoft installers).
+# Each installer holds only some of the files; the ones it lacks are listed as absent.
 set -euo pipefail
 
 if [ $# -ne 2 ]; then
@@ -26,7 +31,7 @@ else
   cabextract -q -d "$work" "$installer"
 fi
 
-modules="vchat20.exe chatwrap.dll vcgfx20.dll vchathlp.dll vchcomp.dll vchpng.dll"
+modules="vchat20.exe chatwrap.dll vcgfx20.dll vchathlp.dll vchcomp.dll vchpng.dll AvaWiz2.exe author11.exe"
 
 declare -A known=(
   [59e0752f968716fcdfe402a2a63632dfe7b62207ad3ef4f38fdbcc6243b5d412]="2.0.0.220 vchat20.exe"
@@ -41,16 +46,19 @@ declare -A known=(
   [d608cac0a1d26cc47d619d9d5e43715b4dc98d7fea7562e5435ee5e596bbce91]="2.0.0.217 vchathlp.dll"
   [a85b5ce884cbb0700cdf80ef967b1aa20f489b3c6b70e88f5f6d5ec7071f7b08]="2.0.0.217 vchcomp.dll"
   [de5f115ca7af8acb72ecef275b26fcaf890b73f04ee9acb862ff6f7c9e340f4d]="2.0.0.217 vchpng.dll"
+  [e7035c2c1096deeecf87ffb83b7dcee89528b28cc31a2439e3d6bae0c403d68e]="Avatar Wizard 2.0.0.108 AvaWiz2.exe"
+  [8210600056eb5d20a53fa4ac9bfa5039e118d029625deed61d1fba108f805169]="Author 1.1.0005 author11.exe"
 )
 
 status=0
+found=0
 for m in $modules; do
   src=$(find "$work" -type f -iname "$m" | head -n 1)
   if [ -z "$src" ]; then
-    echo "missing  $m"
-    status=1
+    echo "absent   $m"
     continue
   fi
+  found=$((found + 1))
   cp "$src" "$out/$m"
   h=$(sha256sum "$out/$m" | cut -d' ' -f1)
   if [ -n "${known[$h]+x}" ]; then
@@ -60,4 +68,8 @@ for m in $modules; do
     status=1
   fi
 done
+if [ "$found" -eq 0 ]; then
+  echo "no V-Chat files found in $installer" >&2
+  status=1
+fi
 exit $status

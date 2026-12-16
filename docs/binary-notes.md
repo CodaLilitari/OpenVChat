@@ -76,25 +76,25 @@ Its resources hold a 14,440-byte type library (`VCGFX20Lib`) and ATL registry sc
 
 Parameter names in the type library include `flPosX`/`flPosY`/`flPosZ`, `flDirX`/`flDirY`/`flDirZ`, `flDegrees`, `dwCamera`, `cGestures`, `dwMinPeriod` and `dwMaxPeriod` (idle gestures), and `pwChecksum`.
 
-## vchathlp.dll: a keyed XOR codec
+## vchathlp.dll: the private-avatar codec
 
-These details come from the decompiled code. Exact offsets will be confirmed when the replacement is tested against the original.
+These details come from the decompiled code. Exact offsets will be confirmed when the replacement is tested against the original. Avatar Wizard contains the same codec, which settles what it is for: it scrambles and password-locks private avatars (`.vwp`). The full layout is in [formats.md](formats.md#private-avatars-vwp).
 
 - **Keystream:** one 32-bit state. To seed it from a string, start at `0x45A353BA`, and for each character (sign-extended) set the state to `rotl32(state + c, 7)`. Then advance once. Each step is `state = state * 0x41C64E6D + 0x3039` (the classic C `rand()` constants); the keystream byte is the low byte of the new state.
 - **Format:** encoded buffers start with the byte `0x01`. A key block sits at one fifth of the buffer's length. It holds a random 5-byte key (each byte 1–254, from `srand(GetTickCount())`), then a 16-bit length and a name of at most 64 characters, both XORed. The payload is XORed with a keystream seeded from the name and one key byte.
 - **Exports:** #4 encodes a buffer with a name. #3 decodes into a new buffer and #6 decodes in place (`vcgfx20.dll` imports #6). #5 opens a file and compares the name inside it with a given one. #1 and #2 read a 16-bit value derived from the key, from a buffer and from a file respectively.
 - **Errors:** `0x80070057` (`E_INVALIDARG`) and four of its own, `0x83E90001` to `0x83E90004` (buffer too small, file not opened, bad header, bad key block).
-- **Inferred use:** `vcgfx20.dll` decodes with it while loading images, and `vchat20.exe` encodes with it and checks names. So it most likely ties custom avatars to their creator's name; `UploadSignature=%d` in `vchat20.exe` fits that. This still needs confirming with a real custom avatar.
+- **Use:** the "name" is the avatar's password. Avatar Wizard writes `.vwp` files with it. `vcgfx20.dll` decodes them while loading images, and `vchat20.exe` checks passwords with #5. No real `.vwp` has been found to test against yet.
 
-## The `.wdb` world format: Microsoft's own reader exists
+## The `.wdb` world format
 
-All 30 `world.wdb` files in the Museum installer start with the stamp `WDBV` and the version `4`. The V-Worlds 1.5 source, which Microsoft published in 2000, has a reader for exactly that stamp and version: `vwgcache/readwdb.cpp` (645 lines). It defines `dwArchiveStamp` as `'W','D','B','V'` and `dwArchiveVersion` as `0x00000004`. It reads the file with MFC's `CArchive` into Direct3D Retained Mode frames. Its structures cover materials and textures (`CMatList`, `MatEntry`), per-face material and wrap flags (`FaceInfo`), lights (`LightInfo`), frames and meshes (`ReadFrame`, `ReadMesh`). V-Worlds' geometry cache loads any file ending in `.wdb` through it (`vwgcache/vwgcacho.cpp`).
+All 53 `world.wdb` files we have start with the stamp `WDBV` and the version `4`: 30 in the Museum installer and 23 in the original release archives. [formats.md](formats.md#worlddb) now describes the whole format. It was written from V-Chat's own code: `vcgfx20.dll`'s reader (`0x1100e596`, frames at `0x1100ea0d`, meshes at `0x1100f03d`) and Author 1.1's writer (`0x0040a700`). A walker that follows it reads all 53 files to their last byte.
 
-So the parts of the format that flatplaces.net could not decode, such as the light records, are described in Microsoft's source. That source is under the Microsoft Research Source License, whose terms OpenVChat's Apache-2.0 license cannot take on. OpenVChat may use it as a reference to write a format description in its own words, but must not copy its code.
+The V-Worlds 1.5 source, which Microsoft published in 2000, has its own reader for the same stamp and version: `vwgcache/readwdb.cpp`. Its layout agrees. That source is under the Microsoft Research Source License, whose terms OpenVChat's Apache-2.0 license cannot take on, so OpenVChat does not use its code.
 
 ## Open questions
 
-1. Where DirectDraw, Direct3D and `d3drm.dll` come in: `vcgfx20.dll` imports none of them, so it probably loads them at run time.
+1. Where DirectDraw, Direct3D and `d3drm.dll` are loaded. `vcgfx20.dll` imports none of them, yet it builds its scenes through Direct3D Retained Mode interfaces, so it must load them at run time.
 2. How V-Chat 2.0 carries avatar position, gestures and avatar transfers over IRC: `SendCTCP`, `SendPrivMessageList` and `tagCWMSG` are where to start.
 3. Who calls `vchcomp.dll` other than `vchpng.dll`. Avatar transfers may be compressed.
 4. Why `vchat20.exe` imports `WriteProcessMemory`.

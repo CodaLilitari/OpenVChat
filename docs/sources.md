@@ -13,6 +13,16 @@ Where each original file comes from. OpenVChat ships none of them. The hashes le
 | `Vchat releases worlds and files.zip` (1.1, 2.0.0.172 beta and 2.0.0.217 installers, Avatar Wizard, Author 1.1, avatars, 168 world files) | archive.org item `vchatreleasesworlds` | `e3c3c05fad82530412e64ff1c2eb87237679c461c3d6b03c9cc5f5e4d89762c9` |
 | `sdk.doc` (V-Chat SDK 1.0 beta documentation; the rest of the SDK is lost) | archive.org item `v-chatsdk_20221219` | `281a3cd35c45a44b26c21ef802f5bfd36d4f4a631724dcbfd329add46f15961f` |
 
+The `vchatreleasesworlds` archive holds these installers:
+
+| File | What it installs | SHA-256 |
+| --- | --- | --- |
+| `vchat1.1.exe` | V-Chat 1.1.0243 | `fbabb4a8f1ee014a24b19db7daf38e27f443d217d0cfad4ff89b8c6a604529b6` |
+| `vchat2b.exe` | V-Chat 2.0.0.172 beta | `ae13fb49cdc62eda0050d2a05d0d793c4d0d93d05fcad57aa90b4394b716881b` |
+| `vchat2.exe` | V-Chat 2.0.0.217 (the same file as the Tucows item above) | `11d30e8467401dd3c8cf9c85066cf15eb6245742705b1273e51ff0262ce6f008` |
+| `avawiz.exe` | Avatar Wizard 2.0.0.108 | `027f56e7074117b4d8af26467aa49cc071fda0df4bbddd37a30015fa88cedaee` |
+| `MSAUTH11.exe` | V-Chat Author 1.10.0005 | `0fd9a824ebcf330ff3226fc93492427e02e1ea47642e05193a3a7c53ddc82008` |
+
 ## V-Chat binaries
 
 From the installers above.
@@ -48,7 +58,8 @@ The 2.0.0.220 binaries are identical in archive.org's installer and in the Museu
 | Smith, Farnham & Drucker, "The Social Life of Small Graphical Chat Spaces", CHI 2000 | `microsoft.com/en-us/research/wp-content/uploads/1999/09/The-Social-Life-of-Small-Graphical-Chat-Spaces.pdf` |
 | IRCX draft (Microsoft's IRC extensions) | `irchelp.org/protocol/ircx.html` |
 | `.wdb` world format notes and renders | flatplaces.net ("Not Quite 3D"), Phil Richards |
-| Microsoft's own `.wdb` reader, `vwgcache/readwdb.cpp`, in the Virtual Worlds 1.5 source (Microsoft Research Source License; a reference only, its code is not used) | `source.exe` from vworlds.org, Wayback Machine capture of 17 April 2001, SHA-256 `5c8f617b93056643fa2b9148520f23c13fa4c371a05ffcb675b170b63f8dd521` |
+| V-Chat SDK 1.0 beta documentation, a 35-page Microsoft draft of 29 November 1995 marked "Microsoft Confidential". OpenVChat uses it as a reference only: [formats.md](formats.md) restates what it says in our own words and copies none of its text. | `sdk.doc` from archive.org (above). The Museum installer's `sdk.pdf` is the same document exported with OpenOffice 4.1.1 on 27 October 2023, SHA-256 `4b1292bee19675bea60171b7d7ceacec2f6cdf401c49fd14ef845397d61b767a`. |
+| Microsoft's `.wdb` reader in the Virtual Worlds 1.5 source, `vwgcache/readwdb.cpp` (Microsoft Research Source License). [formats.md](formats.md) was written from V-Chat's own binaries; this reader was only compared with it, and its code is not used. | `source.exe` from vworlds.org, Wayback Machine capture of 17 April 2001, SHA-256 `5c8f617b93056643fa2b9148520f23c13fa4c371a05ffcb675b170b63f8dd521` |
 
 ## Related tools
 
