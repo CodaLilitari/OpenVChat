@@ -603,4 +603,84 @@ fragment float4 main0(VsOut in [[stage_in]],
 }
 )MSL";
 
+constexpr const char kWorldVertHlsl[] = R"HLSL(
+cbuffer VsUniforms : register(b0, space1) {
+    column_major float4x4 mvp;
+    column_major float4x4 model;
+    float4 ambient_color;
+    float4 sun_dir;
+    float4 sun_color;
+    float4 light_pos[4];
+    float4 light_col[4];
+};
+struct VsIn {
+    float3 pos    : TEXCOORD0;
+    float3 normal : TEXCOORD1;
+    float2 uv     : TEXCOORD2;
+    float4 color  : TEXCOORD3;
+};
+struct VsOut {
+    float4 position : SV_Position;
+    float2 uv       : TEXCOORD0;
+    float4 color    : TEXCOORD1;
+};
+VsOut main(VsIn inp) {
+    VsOut o;
+    float4 world_p = mul(model, float4(inp.pos, 1.0));
+    o.position = mul(mvp, float4(inp.pos, 1.0));
+    o.uv = inp.uv;
+    float3 wn = mul((float3x3)model, inp.normal);
+    float len = length(wn);
+    wn = (len > 1e-5) ? (wn / len) : float3(0.0, 1.0, 0.0);
+    if (ambient_color.w > 0.5) {
+        float3 lit = ambient_color.rgb;
+        float3 sdir = normalize(sun_dir.xyz);
+        float ndotl = max(dot(wn, sdir), 0.0);
+        float back_fill = max(-dot(wn, sdir), 0.0) * 0.15;
+        lit += sun_color.rgb * (ndotl + back_fill);
+        [unroll]
+        for (int i = 0; i < 4; ++i) {
+            if (light_pos[i].w > 0.5) {
+                float3 to_l = light_pos[i].xyz - world_p.xyz;
+                float d = length(to_l);
+                float3 ldir = (d > 1e-4) ? (to_l / d) : float3(0.0, 1.0, 0.0);
+                float atten = 1.0 / (1.0 + light_col[i].w * d + 0.002 * d * d);
+                lit += light_col[i].rgb * (max(dot(wn, ldir), 0.0) * atten);
+            }
+        }
+        o.color = float4(inp.color.rgb * clamp(lit, 0.0, 1.5), inp.color.a);
+    } else {
+        o.color = inp.color;
+    }
+    return o;
+}
+)HLSL";
+
+constexpr const char kWorldFragHlsl[] = R"HLSL(
+Texture2D u_tex : register(t0, space2);
+SamplerState u_smp : register(s0, space2);
+cbuffer FsUniforms : register(b0, space3) {
+    float4 params;
+};
+struct VsOut {
+    float4 position : SV_Position;
+    float2 uv       : TEXCOORD0;
+    float4 color    : TEXCOORD1;
+};
+float4 main(VsOut inp) : SV_Target0 {
+    float4 col = inp.color;
+    if (params.x > 0.5) {
+        float2 uv = inp.uv;
+        if (params.z > 1.5) {
+            uv.y = (params.w + clamp(frac(uv.y), 0.001, 0.999)) / params.z;
+        }
+        col *= u_tex.Sample(u_smp, uv);
+    }
+    if (col.a < params.y) {
+        discard;
+    }
+    return col;
+}
+)HLSL";
+
 } // namespace openvchat::shaders

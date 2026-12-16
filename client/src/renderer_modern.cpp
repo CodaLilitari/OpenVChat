@@ -13,6 +13,18 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <vector>
+
+#ifdef _WIN32
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#  include <d3dcommon.h>
+#endif
 
 namespace openvchat {
 
@@ -88,6 +100,31 @@ void fill_light_uniforms(const WorldScene& scene, bool lit, VsUniforms& u) {
     u.sun_color[0] = sr; u.sun_color[1] = sg; u.sun_color[2] = sb; u.sun_color[3] = 0.0f;
 }
 
+#ifdef _WIN32
+bool compile_hlsl_dxbc(const char* source, const char* target, std::vector<uint8_t>& out) {
+    using PfnD3DCompile = HRESULT(WINAPI*)(
+        LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*,
+        LPCSTR, LPCSTR, UINT, UINT, ID3DBlob**, ID3DBlob**);
+    static HMODULE mod = LoadLibraryA("d3dcompiler_47.dll");
+    if (!mod) return false;
+    auto fn = reinterpret_cast<PfnD3DCompile>(GetProcAddress(mod, "D3DCompile"));
+    if (!fn) return false;
+    ID3DBlob* code = nullptr;
+    ID3DBlob* errs = nullptr;
+    HRESULT hr = fn(source, std::strlen(source), "world.hlsl", nullptr, nullptr,
+                    "main", target, 0, 0, &code, &errs);
+    if (errs) errs->Release();
+    if (FAILED(hr) || !code) {
+        if (code) code->Release();
+        return false;
+    }
+    const auto* ptr = static_cast<const uint8_t*>(code->GetBufferPointer());
+    out.assign(ptr, ptr + code->GetBufferSize());
+    code->Release();
+    return !out.empty();
+}
+#endif
+
 } // namespace
 
 ModernRenderer::~ModernRenderer() {
@@ -102,7 +139,10 @@ bool ModernRenderer::init(SDL_Window* window, int width, int height, bool headle
     width_ = std::max(1, width);
     height_ = std::max(1, height);
 
-    const SDL_GPUShaderFormat supported = SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL;
+    SDL_GPUShaderFormat supported = SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL;
+#ifdef _WIN32
+    supported |= SDL_GPU_SHADERFORMAT_DXBC;
+#endif
     gpu_ = SDL_CreateGPUDevice(supported, false, nullptr);
 
     if (gpu_) {
@@ -195,6 +235,10 @@ bool ModernRenderer::init_gpu_pipelines(std::string* err_out) {
     fsi.num_samplers = 1;
     fsi.num_uniform_buffers = 1;
 
+#ifdef _WIN32
+    std::vector<uint8_t> vs_dxbc;
+    std::vector<uint8_t> fs_dxbc;
+#endif
     if (fmts & SDL_GPU_SHADERFORMAT_SPIRV) {
         vsi.format = SDL_GPU_SHADERFORMAT_SPIRV;
         vsi.code = shaders::kWorldVertSpv;
@@ -213,8 +257,21 @@ bool ModernRenderer::init_gpu_pipelines(std::string* err_out) {
         fsi.code = reinterpret_cast<const Uint8*>(shaders::kWorldFragMsl);
         fsi.code_size = std::strlen(shaders::kWorldFragMsl);
         fsi.entrypoint = "main0";
+#ifdef _WIN32
+    } else if ((fmts & SDL_GPU_SHADERFORMAT_DXBC) &&
+               compile_hlsl_dxbc(shaders::kWorldVertHlsl, "vs_5_1", vs_dxbc) &&
+               compile_hlsl_dxbc(shaders::kWorldFragHlsl, "ps_5_1", fs_dxbc)) {
+        vsi.format = SDL_GPU_SHADERFORMAT_DXBC;
+        vsi.code = vs_dxbc.data();
+        vsi.code_size = vs_dxbc.size();
+        vsi.entrypoint = "main";
+        fsi.format = SDL_GPU_SHADERFORMAT_DXBC;
+        fsi.code = fs_dxbc.data();
+        fsi.code_size = fs_dxbc.size();
+        fsi.entrypoint = "main";
+#endif
     } else {
-        if (err_out) *err_out = "SDL3 GPU device supports neither SPIR-V nor MSL";
+        if (err_out) *err_out = "SDL3 GPU device supports no embedded shader format";
         return false;
     }
 
@@ -858,5 +915,30 @@ bool ModernRenderer::readback_rgba(std::vector<uint8_t>& out_rgba, int& out_w, i
 std::unique_ptr<IRenderer> create_modern_renderer() {
     return std::make_unique<ModernRenderer>();
 }
+
+#ifdef _WIN32
+bool compile_hlsl_dxbc(const char* source, const char* target, std::vector<uint8_t>& out) {
+    using PfnD3DCompile = HRESULT(WINAPI*)(
+        LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*,
+        LPCSTR, LPCSTR, UINT, UINT, ID3DBlob**, ID3DBlob**);
+    static HMODULE mod = LoadLibraryA("d3dcompiler_47.dll");
+    if (!mod) return false;
+    auto fn = reinterpret_cast<PfnD3DCompile>(GetProcAddress(mod, "D3DCompile"));
+    if (!fn) return false;
+    ID3DBlob* code = nullptr;
+    ID3DBlob* errs = nullptr;
+    HRESULT hr = fn(source, std::strlen(source), "world.hlsl", nullptr, nullptr,
+                    "main", target, 0, 0, &code, &errs);
+    if (errs) errs->Release();
+    if (FAILED(hr) || !code) {
+        if (code) code->Release();
+        return false;
+    }
+    const auto* ptr = static_cast<const uint8_t*>(code->GetBufferPointer());
+    out.assign(ptr, ptr + code->GetBufferSize());
+    code->Release();
+    return !out.empty();
+}
+#endif
 
 } // namespace openvchat

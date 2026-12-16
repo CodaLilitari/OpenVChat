@@ -32,9 +32,13 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq \
+            pkg-config \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
-            libxfixes-dev libxss-dev libasound2-dev libpulse-dev \
-            libwayland-dev libxkbcommon-dev libdrm-dev libgbm-dev libssl-dev
+            libxfixes-dev libxss-dev libxtst-dev libxinerama-dev \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev \
+            libwayland-dev libxkbcommon-dev wayland-protocols \
+            libdrm-dev libgbm-dev libgl1-mesa-dev libvulkan-dev mesa-vulkan-drivers \
+            libdbus-1-dev libudev-dev libibus-1.0-dev libssl-dev
 
       - name: Install miniircd
         run: pip install miniircd
