@@ -916,29 +916,4 @@ std::unique_ptr<IRenderer> create_modern_renderer() {
     return std::make_unique<ModernRenderer>();
 }
 
-#ifdef _WIN32
-bool compile_hlsl_dxbc(const char* source, const char* target, std::vector<uint8_t>& out) {
-    using PfnD3DCompile = HRESULT(WINAPI*)(
-        LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*,
-        LPCSTR, LPCSTR, UINT, UINT, ID3DBlob**, ID3DBlob**);
-    static HMODULE mod = LoadLibraryA("d3dcompiler_47.dll");
-    if (!mod) return false;
-    auto fn = reinterpret_cast<PfnD3DCompile>(GetProcAddress(mod, "D3DCompile"));
-    if (!fn) return false;
-    ID3DBlob* code = nullptr;
-    ID3DBlob* errs = nullptr;
-    HRESULT hr = fn(source, std::strlen(source), "world.hlsl", nullptr, nullptr,
-                    "main", target, 0, 0, &code, &errs);
-    if (errs) errs->Release();
-    if (FAILED(hr) || !code) {
-        if (code) code->Release();
-        return false;
-    }
-    const auto* ptr = static_cast<const uint8_t*>(code->GetBufferPointer());
-    out.assign(ptr, ptr + code->GetBufferSize());
-    code->Release();
-    return !out.empty();
-}
-#endif
-
 } // namespace openvchat
