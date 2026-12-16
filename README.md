@@ -55,7 +55,7 @@ Two constraints are already known:
 | Phase | Goal | Status |
 | --- | --- | --- |
 | 1. Survey | Build inventory, module map, symbol maps, interface headers | in progress |
-| 2. Drop-ins | `vchcomp`, `vchpng` and `vchathlp` first, each matching the original byte for byte in tests. Then `chatwrap`, then `vcgfx20` | `vchathlp` done ([`src/vchathlp`](src/vchathlp/)); `vchcomp`/`vchpng` next |
+| 2. Drop-ins | `vchcomp`, `vchpng` and `vchathlp` first, each matching the original byte for byte in tests. Then `chatwrap`, then `vcgfx20` | `vchathlp` + `vchcomp` done ([`src/`](src/)); `vchpng` next |
 | 3. Hook | Replace `vchat20.exe` functions in batches, with a replacement ledger | — |
 | 4. Modernize | TLS and today's IRC servers in `chatwrap`, renderer, sound | — |
 | 5. Standalone | 64-bit, multi-platform client that reads your own V-Chat files | — |
@@ -106,6 +106,7 @@ blender/vchat_worlds/        Blender add-on: import V-Chat worlds and export Ble
 blender/tests/               its tests, including a round trip of every world you have
 tools/build_blender_addon.py builds the add-on's installable zip
 src/vchathlp/                Phase 2 drop-in for vchathlp.dll (plain C, six ordinal exports)
+src/vchcomp/                 Phase 2 drop-in for vchcomp.dll (era-correct zlib 1.0.4 rebuild)
 ```
 
 ## Related: V-Worlds

@@ -1,0 +1,29 @@
+LIBRARY vchcomp
+EXPORTS
+    _adler32@12 @1
+    _compress@16 @2
+    _crc32@12 @3
+    _deflate@8 @4
+    _deflateCopy@8 @5
+    _deflateEnd@4 @6
+    _deflateInit2_@32 @7
+    _deflateInit_@16 @8
+    _deflateParams@12 @9
+    _deflateReset@4 @10
+    _deflateSetDictionary@12 @11
+    _gzclose@4 @12
+    _gzdopen@8 @13
+    _gzerror@8 @14
+    _gzflush@8 @15
+    _gzopen@8 @16
+    _gzread@12 @17
+    _gzwrite@12 @18
+    _inflate@8 @19
+    _inflateEnd@4 @20
+    _inflateInit2_@16 @21
+    _inflateInit_@12 @22
+    _inflateReset@4 @23
+    _inflateSetDictionary@12 @24
+    _inflateSync@4 @25
+    _uncompress@16 @26
+    _zlibVersion@0 @27
