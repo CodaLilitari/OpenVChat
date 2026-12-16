@@ -483,8 +483,9 @@ class RealIrcd(unittest.TestCase):
             port = probe.getsockname()[1]
             probe.close()
             cmd = [sys.executable, server_py] if server_py else [exe]
+            extra = ["--setuid", "root"] if hasattr(os, "geteuid") and os.geteuid() == 0 else []
             proc = subprocess.Popen(cmd + ["--listen", "127.0.0.1", "--ports", str(port),
-                                           "--state-dir", state],
+                                           "--state-dir", state] + extra,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self.addCleanup(proc.terminate)
             deadline = time.time() + 15
