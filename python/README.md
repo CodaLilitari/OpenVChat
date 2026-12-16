@@ -27,6 +27,7 @@
 - Every shipped avatar (93 files) reads without problems.
 - Every `hotlinks.txt` (25 files) and every palette V-Chat accepts (26 files) round-trips.
 - Its GIF reader gives the same pixels as Pillow for 825 of the 826 shipped textures; the last is cut short, and both stop where its data runs out.
+- `tests/test_agents.py` covers the agent tools: pictures of every PNG kind, palettes, world descriptions and maps, the world builder (faces turned the right way, textures upright), avatars from pictures, the IRC message format, and the MCP server over standard input and output.
 - The gesture table matches the bytes in `vchat20.exe` and `AvaWiz2.exe`.
 - For private avatars, [`tools/vchathlp_emu.py`](../tools/vchathlp_emu.py) runs the original `vchathlp.dll` in a CPU emulator. Its encoder's output matches ours byte for byte. Its decoders open our files, and its password check accepts the right password and refuses a wrong one.
 

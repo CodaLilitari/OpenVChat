@@ -69,6 +69,16 @@ Alongside the client phases, a second track covers content:
 | C. Avatar editor | Open replacement for Avatar Wizard | done ([`web/avatar-editor/`](web/avatar-editor/)) |
 | D. World builder | Open replacement for V-Chat Author, as a Blender add-on | done ([`blender/`](blender/)) |
 
+A third track opens the worlds to AI agents ([docs/agents.md](docs/agents.md)):
+
+| Step | Goal | Status |
+| --- | --- | --- |
+| 1. Agent tools | An MCP server to describe, map, check and build worlds and make avatars, and a scripting interface for the Blender add-on | done ([`python/openvchat_mcp/`](python/openvchat_mcp/)) |
+| 2. Protocol | V-Chat's IRC messages for places, avatars and gestures | read from the binaries, not yet tested against the client ([docs/protocol.md](docs/protocol.md)) |
+| 3. Presence | Agents join worlds as avatars that V-Chat users see | draft (`presence.py`) |
+| 4. Live test | An agent and the real V-Chat 2.0 client in one channel | next |
+| 5. V-Worlds | The same hooks for the V-Worlds fork | later |
+
 ## Your own files
 
 OpenVChat contains none of V-Chat's files. [`tools/extract_originals.sh`](tools/extract_originals.sh) pulls the binaries out of an installer you supply, including Avatar Wizard and V-Chat Author, and checks them against the hashes in [docs/sources.md](docs/sources.md).

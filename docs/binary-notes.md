@@ -61,7 +61,7 @@ Strings and the functions that use them in `vchat20.exe` (addresses are 2.0.0.22
 | `Cookie=%d`, `ServerType=%d`, `IsStaging=%d`, `UploadSignature=%d` | `0x004285e3` | Connection settings |
 | `\urlava.lst` | `0x004122f7` | List of avatars fetched by URL |
 
-Avatar gesture strings in `vchat20.exe`: "smiles", "waves", "looks sad", "is angry", "shrugs", "flirts", "does something silly".
+Avatar gesture strings in `vchat20.exe`: "smiles", "waves", "looks sad", "is angry", "shrugs", "flirts", "does something silly". They are the words of the CTCP `ACTION`s that carry gestures between clients; [protocol.md](protocol.md) has the details.
 
 Settings live under `HKCU\Software\Microsoft\V-Chat\2.0`. Files are looked up in `%s\Worlds\%s\{Data,Images,Sounds,Avatars}`, then in `%s\Shared\...` and `%s\Cache`.
 
@@ -96,6 +96,6 @@ The V-Worlds 1.5 source, which Microsoft published in 2000, has its own reader f
 ## Open questions
 
 1. Where DirectDraw, Direct3D and `d3drm.dll` are loaded. `vcgfx20.dll` imports none of them, yet it builds its scenes through Direct3D Retained Mode interfaces, so it must load them at run time.
-2. How V-Chat 2.0 carries avatar position, gestures and avatar transfers over IRC: `SendCTCP`, `SendPrivMessageList` and `tagCWMSG` are where to start.
+2. Partly answered in [protocol.md](protocol.md): gestures travel as CTCP `ACTION`s, and places and avatar names as binary `X-VCHAT` CTCP messages. Still open: how the client picks a channel's world, how custom avatar files travel, the private-avatar scrambling, and the layout of `tagCWMSG`.
 3. Who calls `vchcomp.dll` other than `vchpng.dll`. Avatar transfers may be compressed.
 4. Why `vchat20.exe` imports `WriteProcessMemory`.

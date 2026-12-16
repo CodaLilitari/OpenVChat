@@ -105,3 +105,4 @@ The tools are separate programs, so they don't need the client's hook approach. 
 1. **Formats:** done. [`python/vchatfmt`](../python/) reads and writes every format, checked against the shipped files and the original `vchathlp.dll`.
 2. **Avatar editor:** done. [`web/avatar-editor`](../web/avatar-editor/) runs in any browser, builds the 20-frame strip from ordinary pictures, previews the gestures, and saves `.png` and `.vwp`.
 3. **World builder:** done. [`blender/`](../blender/) is a Blender add-on on top of `vchatfmt`. Blender's own importers bring in glTF, OBJ, FBX and `.3ds`. The add-on sets cameras, walls, height limits and hotlinks, writes `.wdb` and the world folder, and opens existing worlds for editing.
+4. **For agents:** done for files. AI agents can describe, map, check and build worlds and make avatars through the MCP server, and drive the Blender add-on through its scripting interface; see [agents.md](agents.md).
