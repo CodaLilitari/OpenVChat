@@ -17,6 +17,8 @@ a.tool:focus-visible,a.tool:hover{outline:3px solid var(--accent)}
 a.tool b{display:block;font-size:22px}
 a.tool span{color:var(--soft)}
 .swatch{flex:none;width:72px;height:72px;border-radius:12px;background:#00ff00}
+.swatch.cube{background:linear-gradient(135deg,#ffa62b 0 50%,#c2106d 50% 100%)}
+a.tool+a.tool{margin-top:16px}
 footer{margin-top:40px;font-size:15px;color:var(--soft)}
 footer a{color:var(--accent)}
 </style>
@@ -24,10 +26,14 @@ footer a{color:var(--accent)}
 <body>
 <main>
   <h1>OpenVChat tools</h1>
-  <p>Open tools for Microsoft V-Chat 2.0's files. They run in your browser; your files stay on your device.</p>
+  <p>Open tools for Microsoft V-Chat 2.0's files. The avatar editor runs in your browser, and your files stay on your device.</p>
   <a class="tool" href="avatar-editor/">
     <span class="swatch" aria-hidden="true"></span>
     <span><b>Avatar editor</b><span>Build, edit and preview the twenty-frame avatars, and save public .png or private .vwp files. It replaces Avatar Wizard.</span></span>
+  </a>
+  <a class="tool" href="downloads/vchat_worlds.zip" download>
+    <span class="swatch cube" aria-hidden="true"></span>
+    <span><b>World builder for Blender</b><span>A Blender add-on that opens V-Chat worlds and exports your scenes as new ones. It replaces V-Chat Author. Download the zip, then install it in Blender 4.2 or later with Edit, Preferences, Get Extensions, Install from Disk.</span></span>
   </a>
   <footer>Source, file formats and the reverse-engineering notes: <a href="https://github.com/CodaLilitari/OpenVChat">github.com/CodaLilitari/OpenVChat</a></footer>
 </main>

@@ -1,10 +1,10 @@
-# Publishes the web tools in web/ to GitHub Pages, after the codec tests pass.
+# Publishes the web tools in web/ and the Blender add-on's zip to GitHub Pages, after the codec tests pass.
 name: Web tools
 
 on:
   push:
     branches: [main]
-    paths: ["web/**", ".github/workflows/pages.yml"]
+    paths: ["web/**", "blender/**", "python/vchatfmt/**", "tools/build_blender_addon.py", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -31,6 +31,10 @@ jobs:
         run: node --test web/avatar-editor/tests/*.test.mjs
       - name: Collect the site
         run: rsync -a --exclude tests --exclude README.md web/ _site/
+      - name: Build the Blender add-on
+        run: |
+          python3 tools/build_blender_addon.py _site/downloads
+          cp _site/downloads/vchat_worlds-*.zip _site/downloads/vchat_worlds.zip
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

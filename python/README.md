@@ -8,6 +8,7 @@
 | `avatar` | `.png`, `.vwp` | The 20-frame avatar strip: frames, problems, contact sheets, and building a strip from frames. It also holds the gesture timings. |
 | `vwp` | `.vwp` | Encodes and decodes private avatars |
 | `png8` | `.png` | A small reader and writer for 8-bit palette PNGs |
+| `gif` | `.gif` | Reads world textures, including damaged ones as leniently as V-Chat does, and writes 8-bit GIFs |
 | `palette` | `world.pal` | Reads and writes RIFF palettes, and says why V-Chat would reject one |
 | `hotlinks` | `hotlinks.txt` | Reads and writes web links and portals, with the client's own parsing rules |
 | `obj` | — | Exports a world's geometry as OBJ, with a material file naming its textures |
@@ -17,6 +18,7 @@
 - Every `world.wdb` we have (53 files) reads and writes back byte for byte.
 - Every shipped avatar (93 files) reads without problems.
 - Every `hotlinks.txt` (25 files) and every palette V-Chat accepts (26 files) round-trips.
+- Its GIF reader gives the same pixels as Pillow for 825 of the 826 shipped textures; the last is cut short, and both stop where its data runs out.
 - The gesture table matches the bytes in `vchat20.exe` and `AvaWiz2.exe`.
 - For private avatars, [`tools/vchathlp_emu.py`](../tools/vchathlp_emu.py) runs the original `vchathlp.dll` in a CPU emulator. Its encoder's output matches ours byte for byte. Its decoders open our files, and its password check accepts the right password and refuses a wrong one.
 

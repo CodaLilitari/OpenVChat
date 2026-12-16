@@ -2,7 +2,8 @@
 
 V-Chat uses Direct3D's left-handed coordinates (y up). OBJ files are normally
 right-handed, so the export flips z and reverses each face's winding. Texture
-v is flipped as well. Materials go in a companion .mtl file that names the
+v stays as it is: V-Chat's loaders hand Direct3D bottom-up bitmaps, so its v
+already runs up from the image's bottom, as OBJ's does. Materials go in a companion .mtl file that names the
 world's textures (V-Chat keeps them as GIF files in the world's Images folder).
 """
 import os
@@ -54,7 +55,7 @@ def export(world, obj_path, image_folder="Images"):
                 x, y, z = _apply(matrix, v)
                 lines.append(f"v {x:.6g} {y:.6g} {-z:.6g}")
             for u, v in mesh.uvs:
-                lines.append(f"vt {u:.6g} {1 - v:.6g}")
+                lines.append(f"vt {u:.6g} {v:.6g}")
             current = None
             for face in mesh.faces:
                 surface = mesh.surfaces[face.surface] if face.surface < len(mesh.surfaces) else wdb.Surface()

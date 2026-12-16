@@ -136,7 +136,7 @@ The client keeps each world in its own folder, with a shared folder for things e
 | `Data\world.pal` | no | the world's 8-bit palette: a RIFF `PAL ` file. The client accepts only version `0x300` with exactly 256 entries, and leaves the first and last ten to Windows' system colours. Most shipped palettes keep pure green at index 250, as the SDK says; six keep it elsewhere. Two in the Museum installer (Hanami and Help) are not palettes at all, so the client rejects them. |
 | `Data\hotlinks.txt` | no | web links and portals; see below |
 | `Data\about.txt` | no | plain text for the client's "about this world" box; the client reads up to 2 KB of it |
-| `Images\*.gif` | — | textures. The SDK requires sides that are powers of two (64, 128, 256 and so on); pure green is transparent. |
+| `Images\*.gif` | — | textures. The SDK requires sides that are powers of two (64, 128, 256 and so on) and asks for 256 × 256 or smaller. The client takes a texture as it is when its width, and the height of each animation frame, are powers of two from 16 to 512; otherwise it resamples it. One colour is transparent: a GIF's own transparency entry if it has one (only HutchSpace's `hvending.gif` does), else pure green if any pixel uses it (`0x11003954`). |
 | `Sounds\sound.htm` | no | the world's sounds; see below |
 
 The 1995 SDK also lists `world.txt`, a welcome message. No 2.0 binary names that file.
@@ -165,7 +165,7 @@ Coordinates follow Direct3D: y is up, and the ground is the x–z plane. The cli
 | Type | Field |
 | --- | --- |
 | `str8` | name. The client lower-cases it. The root frame's name is empty. |
-| 16 `f32` | 4 × 4 transform relative to the parent frame |
+| 16 `f32` | 4 × 4 transform relative to the parent frame, in Direct3D's row-vector order. It can hold shear: Compass and homespace 1.1 have frames whose axes are not at right angles, where a parent's uneven scale was folded into a turned child. |
 | 3 `f32` | velocity |
 | 3 `f32` | rotation axis |
 | `f32` | rotation angle per update, in radians (0 for still objects) |
@@ -192,7 +192,7 @@ Coordinates follow Direct3D: y is up, and the ground is the x–z plane. The cli
 | `u16` + data | face data, given as a length in bytes. It is a list of `u16`s. For each face: its vertex count, then for each corner the vertex index, followed by the normal index if the mesh has normals. A count of 0 ends the list. |
 | `u8` | colour source: 1 = per vertex, anything else = per face |
 | `u8` | drawing quality: 0 wireframe; 1 solid, unlit; 2 solid, flat-shaded, lit; anything higher solid, Gouraud-shaded, lit. The shipped worlds use 0, 1, 3 and 4. |
-| `V` × 2 `f32` | texture coordinates, one pair per vertex |
+| `V` × 2 `f32` | texture coordinates, one pair per vertex. `v` runs up from the bottom of the picture as you see it: the GIF and PNG loaders (`vcgfx20.dll`, `0x110027fd` and `0x11004ee8`) fill bottom-up Windows bitmaps, row by row from the last, and Direct3D takes the bitmap's first row as the texture's top. Text on the Lobby's signs only reads the right way up with this reading. |
 | `V` × `u32` | vertex colours, one per vertex (used only with the per-vertex colour source) |
 | `u8` + surfaces | the mesh's surface table |
 | `F` × 2 `u8` | for each face: its surface number, then flags (bit 0 wraps the texture in u, bit 1 in v) |
@@ -217,7 +217,7 @@ V-Chat gives a meaning to some object names. Some are handled by the client when
 | `ANIMffpp` | client | Animated texture. The texture holds `ff` frames stacked top to bottom; each is shown for `pp` hundredths of a second, looping. Example: `ANIM0410` has 4 frames at 0.1 s each. |
 | `portal` + digit (`portal01` …) | client | An object avatars can walk into, to use the portal that `hotlinks.txt` gives it |
 | `SPINxxxx` | Author | Author stores a spin in the frame's rotation fields: `xxxx` tenths of a degree per update. `SPIN3550` turns by −5°. If fewer than four digits follow `SPIN`, or the number is 0 or at least 3600, Author picks a random rate. The client just applies the stored rotation. |
-| `_CD…` | Author | Collision object. Author turns each into one wall in the header, by our reading from its longest edge. |
+| `_CD…` | Author | Collision object. Author turns each into one wall in the header, by our reading from its longest edge. Lodge and CartoonCity keep their collision objects as empty frames, with the meshes removed. |
 | `_CDYMAX`, `_CDYMIN` | Author | Height limits. Author stores the lowest point of `_CDYMAX` and the highest point of `_CDYMIN`, scaled with the world. |
 | `WIRE…` | Author | Drawn as wireframe: Author sets the mesh's quality byte to 0. The 1995 SDK does not mention this name. |
 

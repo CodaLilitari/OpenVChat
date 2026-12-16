@@ -12,6 +12,7 @@ A reverse-engineering and reimplementation project for **Microsoft V-Chat 2.0** 
 - **Analysis:** Ghidra 12.2 has analyzed the four V-Chat-specific modules: 2,840 functions, not counting import thunks and exception-unwind stubs. It has also analyzed Avatar Wizard 2.0 (301 functions) and V-Chat Author 1.1 (596). The symbol maps are in [`symbols/`](symbols/).
 - **Formats:** avatars, private avatars, gestures and worlds are written up in [docs/formats.md](docs/formats.md). The `.wdb` description reads all 53 world files we have to their last byte.
 - **Format library:** [`python/vchatfmt`](python/) reads and writes those formats in pure Python. Every shipped world, avatar, hotlink file and palette goes through it unchanged. Its private-avatar code matches the original `vchathlp.dll` byte for byte, run in an emulator.
+- **World builder:** a [Blender add-on](blender/) opens V-Chat worlds and makes new ones. All 53 shipped worlds come back unchanged when imported and exported again.
 
 Nobody else has published a V-Chat decompilation, reimplementation or symbol map as of 15 December 2026. GitHub and the web were searched; see [docs/sources.md](docs/sources.md).
 
@@ -33,7 +34,7 @@ More detail is in [docs/binary-notes.md](docs/binary-notes.md).
 | Tool | File | What it does | Plan |
 | --- | --- | --- | --- |
 | Avatar Wizard 2.0 | `AvaWiz2.exe` 2.0.0.108 | Builds avatars from ordinary images; saves public `.png` and password-locked `.vwp` avatars | Replaced by the browser [avatar editor](web/avatar-editor/) |
-| V-Chat Author 1.1 | `author11.exe` 1.10.0005 | Imports 3D Studio models, sets cameras, walls and height limits, and saves `.wdb` worlds | A Blender add-on built on `vchatfmt`, so Blender's own importers (glTF, OBJ, 3DS) feed it |
+| V-Chat Author 1.1 | `author11.exe` 1.10.0005 | Imports 3D Studio models, sets cameras, walls and height limits, and saves `.wdb` worlds | Replaced by the [Blender add-on](blender/), which Blender's own importers (glTF, OBJ, FBX, 3DS) feed |
 
 Both are separate programs, so they will be replaced by new tools rather than hooked. The avatar editor is live at **https://codalilitari.github.io/OpenVChat/avatar-editor/**. The V-Chat SDK 1.0 beta documentation (1995) survives and is used as a reference. [docs/tools.md](docs/tools.md) has the survey.
 
@@ -65,7 +66,7 @@ Alongside the client phases, a second track covers content:
 | A. Formats | Describe avatars, `.vwp`, gestures, `.wdb`, `hotlinks.txt` and the world folder | done |
 | B. Format library | Read and write those files, tested against the shipped files and the original code | done ([`python/`](python/)) |
 | C. Avatar editor | Open replacement for Avatar Wizard | done ([`web/avatar-editor/`](web/avatar-editor/)) |
-| D. World builder | Open replacement for V-Chat Author, as a Blender add-on | next |
+| D. World builder | Open replacement for V-Chat Author, as a Blender add-on | done ([`blender/`](blender/)) |
 
 ## Your own files
 
@@ -87,6 +88,9 @@ tools/vchathlp_emu.py        runs your vchathlp.dll in a CPU emulator, to test c
 python/vchatfmt/             format library: worlds, avatars, private avatars, palettes, hotlinks
 python/tests/                its tests, with optional checks against your own V-Chat files
 web/avatar-editor/           browser avatar editor: open, crop, key, preview gestures, save .png or .vwp
+blender/vchat_worlds/        Blender add-on: import V-Chat worlds and export Blender scenes as worlds
+blender/tests/               its tests, including a round trip of every world you have
+tools/build_blender_addon.py builds the add-on's installable zip
 ```
 
 ## Related: V-Worlds
