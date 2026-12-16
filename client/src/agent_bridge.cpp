@@ -75,6 +75,11 @@ AgentBridge::~AgentBridge() {
 
 bool AgentBridge::start(int port, const std::string& bearer_token) {
     stop();
+#ifdef __EMSCRIPTEN__
+    (void)port;
+    (void)bearer_token;
+    return false;
+#else
 #ifdef _WIN32
     WSADATA wsa{};
     WSAStartup(MAKEWORD(2, 2), &wsa);
@@ -109,6 +114,7 @@ bool AgentBridge::start(int port, const std::string& bearer_token) {
     running_.store(true);
     thread_ = std::thread([this]() { accept_loop(); });
     return true;
+#endif
 }
 
 void AgentBridge::stop() {

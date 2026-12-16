@@ -8,6 +8,7 @@
 
 #include <SDL3/SDL_keyboard.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -74,10 +75,27 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
                                   const std::string& hovered_status,
                                   const std::vector<std::string>& discovered_worlds,
                                   const std::vector<ClientEvent>& chat_log,
+                                  const std::vector<AccessibleAnnouncement>& a11y_log,
                                   bool overview_camera,
                                   const UiCallbacks& cb) {
 #ifdef OPENVCHAT_HAS_IMGUI
     if (!initialized_ || headless_) return nullptr;
+
+    if (cfg.accessibility.high_contrast != applied_high_contrast_) {
+        applied_high_contrast_ = cfg.accessibility.high_contrast;
+        if (applied_high_contrast_) {
+            ImGui::StyleColorsDark();
+            ImGuiStyle& st = ImGui::GetStyle();
+            st.Colors[ImGuiCol_WindowBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.96f);
+            st.Colors[ImGuiCol_Text] = ImVec4(1.0f, 1.0f, 0.90f, 1.0f);
+            st.Colors[ImGuiCol_Border] = ImVec4(1.0f, 0.90f, 0.20f, 1.0f);
+            st.FrameBorderSize = 1.5f;
+            st.WindowBorderSize = 2.0f;
+        } else {
+            ImGui::StyleColorsDark();
+        }
+    }
+    ImGui::GetIO().FontGlobalScale = std::clamp(cfg.accessibility.ui_scale, 0.8f, 2.0f);
 
     if (!buffers_synced_) {
         copy_str(server_buf_, sizeof(server_buf_), cfg.server);
@@ -333,6 +351,17 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
             }
 
             ImGui::Separator();
+            ImGui::Text("Accessibility (%s):", AccessibilityManager::tts_backend_name());
+            if (ImGui::Checkbox("Text-to-Speech (TTS)", &cfg.accessibility.tts_enabled) ||
+                ImGui::Checkbox("Announce gestures in text/TTS", &cfg.accessibility.announce_gestures) ||
+                ImGui::Checkbox("Announce arrivals/departures", &cfg.accessibility.announce_arrivals) ||
+                ImGui::Checkbox("High-contrast UI theme", &cfg.accessibility.high_contrast) ||
+                ImGui::SliderFloat("UI Scale", &cfg.accessibility.ui_scale, 0.9f, 2.0f, "%.2fx")) {
+                if (cb.on_options_changed) cb.on_options_changed();
+            }
+            ImGui::Checkbox("Show Accessible Transcript Window", &show_a11y_log_);
+
+            ImGui::Separator();
             ImGui::Text("Key Bindings (click to rebind):");
             struct BindRow { const char* label; SDL_Scancode* key; };
             BindRow rows[] = {
@@ -372,11 +401,24 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
         ImGui::End();
     }
 
+    if (show_a11y_log_) {
+        ImGui::SetNextWindowSize(ImVec2(420, 260), ImGuiCond_FirstUseEver);
+        if (ImGui::Begin("Accessible Transcript", &show_a11y_log_)) {
+            for (const auto& a : a11y_log) {
+                ImGui::TextWrapped("[%s] %s", a.category.c_str(), a.text.c_str());
+            }
+            if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY()) {
+                ImGui::SetScrollHereY(1.0f);
+            }
+        }
+        ImGui::End();
+    }
+
     ImGui::Render();
     return ImGui::GetDrawData();
 #else
     (void)cfg; (void)scene; (void)irc; (void)active_renderer_name; (void)hovered_status;
-    (void)discovered_worlds; (void)chat_log; (void)overview_camera; (void)cb;
+    (void)discovered_worlds; (void)chat_log; (void)a11y_log; (void)overview_camera; (void)cb;
     return nullptr;
 #endif
 }

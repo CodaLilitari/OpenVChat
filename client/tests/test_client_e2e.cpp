@@ -367,11 +367,54 @@ void test_shipped_worlds_both_backends() {
     g_passed++;
 }
 
+void test_accessibility_and_gesture_narration() {
+    const fs::path tmp = fs::temp_directory_path() / "openvchat_a11y_test";
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+    fs::create_directories(tmp);
+    const fs::path transcript = tmp / "sr_transcript.txt";
+
+    openvchat::AccessibilityManager a11y;
+    openvchat::AccessibilitySettings s;
+    s.tts_enabled = false;
+    s.announce_gestures = true;
+    s.announce_arrivals = true;
+    s.transcript_path = transcript.string();
+    a11y.init(s, /*headless=*/true);
+
+    a11y.announce_world("Lobby", 3);
+    a11y.announce_arrival("Alice", true);
+    a11y.announce_gesture("Alice", "wave");
+    a11y.announce_gesture("Bob", "silly");
+    a11y.announce_chat("Alice", "hello everyone");
+    a11y.announce_whisper("Bob", "secret note");
+
+    const auto items = a11y.recent(20);
+    CHECK(items.size() == 6);
+    CHECK(items[0].text.find("Entered world Lobby") != std::string::npos);
+    CHECK(items[1].text.find("Alice entered the world") != std::string::npos);
+    CHECK(items[2].text == "Alice waves.");
+    CHECK(items[3].text == "Bob does something silly.");
+    CHECK(items[4].text == "Alice says: hello everyone");
+    CHECK(items[5].text == "Whisper from Bob: secret note");
+
+    // Verify transcript file captured all 6 announcements for external screen readers.
+    const auto raw = vchat::read_file_bytes(transcript.string());
+    const std::string content(raw.begin(), raw.end());
+    CHECK(content.find("[gesture] Alice waves.") != std::string::npos);
+    CHECK(content.find("[whisper] Whisper from Bob: secret note") != std::string::npos);
+
+    a11y.shutdown();
+    fs::remove_all(tmp, ec);
+    g_passed++;
+}
+
 } // namespace
 
 int main() {
     test_sound_graph_and_renderers();
     test_agent_bridge();
+    test_accessibility_and_gesture_narration();
     test_shipped_worlds_both_backends();
 
     std::cout << "client_e2e tests: " << g_passed << " suites passed, " << g_failed << " failed\n";

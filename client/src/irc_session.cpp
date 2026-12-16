@@ -5,7 +5,11 @@
 #include "vchat/binary.hpp"
 #include "vchat/vwp.hpp"
 
-#ifdef _WIN32
+#ifdef __EMSCRIPTEN__
+#  include <emscripten/websocket.h>
+   using SocketHandle = EMSCRIPTEN_WEBSOCKET_T;
+   constexpr SocketHandle kInvalidSocket = 0;
+#elif defined(_WIN32)
 #  define WIN32_LEAN_AND_MEAN
 #  include <winsock2.h>
 #  include <ws2tcpip.h>
@@ -83,7 +87,10 @@ std::string encode_outgoing_text(const std::string& utf8, bool allow_utf8) {
 
 void close_socket(SocketHandle s) {
     if (s == kInvalidSocket) return;
-#ifdef _WIN32
+#ifdef __EMSCRIPTEN__
+    emscripten_websocket_close(s, 1000, "Leaving");
+    emscripten_websocket_delete(s);
+#elif defined(_WIN32)
     closesocket(s);
 #else
     ::close(s);
@@ -118,6 +125,10 @@ struct IrcSession::Impl {
     int port = 6667;
     std::string nick = "Vespera";
     std::string avatar = "Default.png";
+    std::string pending_password;
+    std::string pending_realname;
+    std::string pending_channel;
+    std::vector<uint8_t> rx_buf;
     std::string worlds_root;
     std::string world_folder;
     std::string channel;
@@ -148,15 +159,27 @@ struct IrcSession::Impl {
     std::thread reader_thread;
 
     int raw_recv(uint8_t* buf, size_t len) {
+#ifdef __EMSCRIPTEN__
+        (void)buf;
+        (void)len;
+        return 0;
+#else
 #ifdef OPENVCHAT_HAS_OPENSSL
         if (ssl) {
             return SSL_read(ssl, buf, static_cast<int>(len));
         }
 #endif
         return static_cast<int>(::recv(sock, reinterpret_cast<char*>(buf), static_cast<int>(len), 0));
+#endif
     }
 
     bool raw_send_all(const uint8_t* data, size_t len) {
+#ifdef __EMSCRIPTEN__
+        if (sock == kInvalidSocket) return false;
+        return emscripten_websocket_send_binary(
+                   sock, const_cast<uint8_t*>(data), static_cast<uint32_t>(len)) ==
+               EMSCRIPTEN_RESULT_SUCCESS;
+#else
         size_t sent = 0;
         while (sent < len) {
             int n = 0;
@@ -173,6 +196,7 @@ struct IrcSession::Impl {
             sent += static_cast<size_t>(n);
         }
         return true;
+#endif
     }
 
     void cleanup_tls() {
@@ -216,6 +240,85 @@ bool IrcSession::connect(const ConnectParams& params, std::string* err_out) {
         if (err_out) *err_out = "server host is empty";
         return false;
     }
+#ifdef __EMSCRIPTEN__
+    if (!emscripten_websocket_is_supported()) {
+        if (err_out) *err_out = "WebSockets are not supported in this browser";
+        return false;
+    }
+    std::string ws_url = params.server;
+    if (ws_url.rfind("ws://", 0) != 0 && ws_url.rfind("wss://", 0) != 0) {
+        ws_url = std::string(params.tls ? "wss://" : "ws://") + params.server +
+                 ":" + std::to_string(params.port);
+    }
+    EmscriptenWebSocketCreateAttributes attr;
+    emscripten_websocket_init_create_attributes(&attr);
+    attr.url = ws_url.c_str();
+    attr.protocols = "binary";
+    attr.createOnMainThread = EM_TRUE;
+    EMSCRIPTEN_WEBSOCKET_T ws = emscripten_websocket_new(&attr);
+    if (ws <= 0) {
+        if (err_out) *err_out = "could not open WebSocket to " + ws_url;
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> lk(impl_->mu);
+        impl_->sock = ws;
+        impl_->use_tls = params.tls;
+        impl_->utf8_chat = params.utf8_chat;
+        impl_->server = params.server;
+        impl_->port = params.port;
+        impl_->nick = params.nick.empty() ? "Vespera" : params.nick;
+        impl_->avatar = params.avatar;
+        impl_->worlds_root = params.worlds_root;
+        impl_->pending_password = params.password;
+        impl_->pending_realname = params.realname;
+        impl_->rx_buf.clear();
+        impl_->channel.clear();
+        impl_->topic_world.clear();
+        impl_->last_error.clear();
+        impl_->registered = false;
+        impl_->joined = false;
+        impl_->members.clear();
+        impl_->closed.store(false);
+    }
+    emscripten_websocket_set_onopen_callback(
+        ws, this,
+        [](int, const EmscriptenWebSocketOpenEvent*, void* ud) -> EM_BOOL {
+            auto* self = static_cast<IrcSession*>(ud);
+            if (!self->impl_->pending_password.empty()) {
+                std::string p = "PASS " + self->impl_->pending_password;
+                self->send_raw_line(std::vector<uint8_t>(p.begin(), p.end()), false);
+            }
+            {
+                std::string n = "NICK " + self->impl_->nick;
+                self->send_raw_line(std::vector<uint8_t>(n.begin(), n.end()), false);
+            }
+            {
+                std::string u = "USER vchat 0 * :" + self->impl_->pending_realname;
+                self->send_raw_line(std::vector<uint8_t>(u.begin(), u.end()), false);
+            }
+            return EM_TRUE;
+        });
+    emscripten_websocket_set_onmessage_callback(
+        ws, this,
+        [](int, const EmscriptenWebSocketMessageEvent* ev, void* ud) -> EM_BOOL {
+            auto* self = static_cast<IrcSession*>(ud);
+            if (ev && ev->data && ev->numBytes > 0) {
+                self->feed_incoming_bytes(ev->data, static_cast<size_t>(ev->numBytes));
+            }
+            return EM_TRUE;
+        });
+    emscripten_websocket_set_onclose_callback(
+        ws, this,
+        [](int, const EmscriptenWebSocketCloseEvent*, void* ud) -> EM_BOOL {
+            auto* self = static_cast<IrcSession*>(ud);
+            self->impl_->closed.store(true);
+            self->impl_->registered = false;
+            self->impl_->joined = false;
+            return EM_TRUE;
+        });
+    return true;
+#else
     if (params.tls) {
 #ifndef OPENVCHAT_HAS_OPENSSL
         if (err_out) *err_out = "TLS requested, but this build has no OpenSSL support";
@@ -330,6 +433,7 @@ bool IrcSession::connect(const ConnectParams& params, std::string* err_out) {
         return false;
     }
     return true;
+#endif
 }
 
 void IrcSession::disconnect(const std::string& quit_msg) {
@@ -344,10 +448,12 @@ void IrcSession::disconnect(const std::string& quit_msg) {
         }
     }
     if (impl_->sock != kInvalidSocket) {
-#ifdef _WIN32
+#ifndef __EMSCRIPTEN__
+#  ifdef _WIN32
         ::shutdown(impl_->sock, SD_BOTH);
-#else
+#  else
         ::shutdown(impl_->sock, SHUT_RDWR);
+#  endif
 #endif
         close_socket(impl_->sock);
         impl_->sock = kInvalidSocket;
@@ -468,6 +574,21 @@ bool IrcSession::join(const std::string& chan_in, int timeout_ms, std::string* e
         impl_->joined = false;
         impl_->topic_world.clear();
     }
+#ifdef __EMSCRIPTEN__
+    {
+        std::lock_guard<std::mutex> lk(impl_->mu);
+        impl_->pending_channel = chan;
+        if (!impl_->registered) {
+            return true;
+        }
+    }
+    {
+        std::string j = "JOIN " + chan;
+        send_raw_line(std::vector<uint8_t>(j.begin(), j.end()), false);
+    }
+    (void)timeout_ms;
+    return true;
+#else
     if (!old_chan.empty()) {
         std::string part = "PART " + old_chan;
         send_raw_line(std::vector<uint8_t>(part.begin(), part.end()), false);
@@ -496,6 +617,7 @@ bool IrcSession::join(const std::string& chan_in, int timeout_ms, std::string* e
     ev.channel = chan;
     push_event(std::move(ev));
     return true;
+#endif
 }
 
 void IrcSession::leave_channel() {
@@ -652,25 +774,32 @@ void IrcSession::update_place(const vchat::chatproto::Place& place, bool force) 
     }
 }
 
+void IrcSession::feed_incoming_bytes(const uint8_t* data, size_t len) {
+    impl_->rx_buf.insert(impl_->rx_buf.end(), data, data + len);
+    while (true) {
+        auto it = std::find(impl_->rx_buf.begin(), impl_->rx_buf.end(), static_cast<uint8_t>('\n'));
+        if (it == impl_->rx_buf.end()) break;
+        std::vector<uint8_t> line(impl_->rx_buf.begin(), it);
+        impl_->rx_buf.erase(impl_->rx_buf.begin(), it + 1);
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        if (!line.empty()) {
+            handle_line(line);
+        }
+    }
+}
+
 void IrcSession::read_loop() {
-    std::vector<uint8_t> buf;
+#ifdef __EMSCRIPTEN__
+    return;
+#else
     uint8_t chunk[4096];
+    impl_->rx_buf.clear();
     while (!impl_->closed.load()) {
         const int n = impl_->raw_recv(chunk, sizeof(chunk));
         if (n <= 0) break;
-        buf.insert(buf.end(), chunk, chunk + n);
-        while (true) {
-            auto it = std::find(buf.begin(), buf.end(), static_cast<uint8_t>('\n'));
-            if (it == buf.end()) break;
-            std::vector<uint8_t> line(buf.begin(), it);
-            buf.erase(buf.begin(), it + 1);
-            if (!line.empty() && line.back() == '\r') {
-                line.pop_back();
-            }
-            if (!line.empty()) {
-                handle_line(line);
-            }
-        }
+        feed_incoming_bytes(chunk, static_cast<size_t>(n));
     }
     const bool was_closed = impl_->closed.exchange(true);
     {
@@ -685,6 +814,7 @@ void IrcSession::read_loop() {
         ev.text = impl_->last_error.empty() ? "server closed connection" : impl_->last_error;
         push_event(std::move(ev));
     }
+#endif
 }
 
 void IrcSession::handle_line(const std::vector<uint8_t>& line) {
@@ -742,10 +872,22 @@ void IrcSession::handle_line(const std::vector<uint8_t>& line) {
             impl_->place_interval_ms = std::clamp(next, 1000, 8000);
         }
     } else if (cmd == "001") {
-        std::lock_guard<std::mutex> lk(impl_->mu);
-        if (params.size() > 1) impl_->nick = param_str(1);
-        impl_->registered = true;
-        impl_->cv.notify_all();
+        std::string auto_join;
+        {
+            std::lock_guard<std::mutex> lk(impl_->mu);
+            if (params.size() > 1) impl_->nick = param_str(1);
+            impl_->registered = true;
+            auto_join = impl_->pending_channel;
+            impl_->cv.notify_all();
+        }
+#ifdef __EMSCRIPTEN__
+        if (!auto_join.empty()) {
+            std::string j = "JOIN " + auto_join;
+            send_raw_line(std::vector<uint8_t>(j.begin(), j.end()), false);
+        }
+#else
+        (void)auto_join;
+#endif
     } else if (cmd == "433" || cmd == "432") {
         std::string new_nick;
         {

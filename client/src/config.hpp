@@ -2,6 +2,8 @@
 // Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
 #pragma once
 
+#include "accessibility.hpp"
+
 #include <SDL3/SDL_scancode.h>
 #include <SDL3/SDL_gamepad.h>
 
@@ -64,6 +66,7 @@ struct ClientConfig {
     int max_frames = 0;               // Stop after N frames if > 0
 
     KeyBindings keys;
+    AccessibilitySettings accessibility;
 
     static ClientConfig from_args(int argc, char** argv);
     bool load_ini(const std::string& path);

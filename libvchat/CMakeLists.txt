@@ -32,6 +32,6 @@ else()
     target_compile_options(vchat PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-if(OPENVCHAT_BUILD_TESTS AND BUILD_TESTING)
+if(OPENVCHAT_BUILD_TESTS AND BUILD_TESTING AND NOT EMSCRIPTEN)
     add_subdirectory(tests)
 endif()

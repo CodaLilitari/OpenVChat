@@ -10,6 +10,10 @@
 #  include <imgui_impl_sdl3.h>
 #endif
 
+#ifdef __EMSCRIPTEN__
+#  include <emscripten.h>
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -136,6 +140,7 @@ bool ClientApp::init(const ClientConfig& cfg, std::string* err_out) {
     audio_.init(cfg_.headless);
     audio_.set_volume(cfg_.master_volume);
     audio_.set_muted(cfg_.muted);
+    a11y_.init(cfg_.accessibility, cfg_.headless);
     open_gamepad_if_available();
     refresh_world_list();
 
@@ -191,6 +196,7 @@ bool ClientApp::init(const ClientConfig& cfg, std::string* err_out) {
 void ClientApp::shutdown() {
     agent_bridge_.stop();
     irc_.disconnect();
+    a11y_.shutdown();
     audio_.shutdown();
     if (renderer_) {
         renderer_->shutdown();
@@ -255,6 +261,11 @@ bool ClientApp::load_world(const std::string& world_path_or_name, std::string* e
         audio_.load_world_sounds(*scene_.folder(), cfg_.vchat_root);
         irc_.set_avatar(cfg_.avatar, scene_.folder()->folder());
     }
+    size_t portal_count = 0;
+    for (const auto& l : scene_.hotlinks()) {
+        if (l.kind == vchat::hotlinks::kPortal) ++portal_count;
+    }
+    a11y_.announce_world(scene_.name(), portal_count);
 
     // Sync our entry place with IRC if already joined.
     vchat::chatproto::Place p;
@@ -520,8 +531,21 @@ void ClientApp::sync_irc_events() {
     for (const auto& ev : fresh) {
         last_seen_event_ = std::max(last_seen_event_, ev.seq);
         chat_log_.push_back(ev);
-        if (ev.kind == "arrived") audio_.trigger("ENTRY");
-        else if (ev.kind == "left") audio_.trigger("EXIT");
+        if (ev.kind == "arrived") {
+            audio_.trigger("ENTRY");
+            a11y_.announce_arrival(ev.who, true);
+        } else if (ev.kind == "left") {
+            audio_.trigger("EXIT");
+            a11y_.announce_arrival(ev.who, false);
+        } else if (ev.kind == "said") {
+            a11y_.announce_chat(ev.who, ev.text);
+        } else if (ev.kind == "whisper") {
+            a11y_.announce_whisper(ev.who, ev.text);
+        } else if (ev.kind == "gesture") {
+            a11y_.announce_gesture(ev.who, ev.gesture);
+        } else if (ev.kind == "action") {
+            a11y_.announce_gesture(ev.who, ev.text);
+        }
     }
     while (chat_log_.size() > 300) {
         chat_log_.erase(chat_log_.begin());
@@ -627,6 +651,14 @@ std::string ClientApp::build_state_json() const {
             << ",\"who\":\"" << AgentBridge::json_escape(e.who) << "\""
             << ",\"text\":\"" << AgentBridge::json_escape(e.text) << "\""
             << ",\"gesture\":\"" << AgentBridge::json_escape(e.gesture) << "\"}";
+    }
+    oss << "],\"accessibility\":[";
+    const auto a11y_items = a11y_.recent(30);
+    for (size_t i = 0; i < a11y_items.size(); ++i) {
+        if (i > 0) oss << ",";
+        oss << "{\"seq\":" << a11y_items[i].seq
+            << ",\"category\":\"" << AgentBridge::json_escape(a11y_items[i].category) << "\""
+            << ",\"text\":\"" << AgentBridge::json_escape(a11y_items[i].text) << "\"}";
     }
     oss << "]}";
     return oss.str();
@@ -807,7 +839,10 @@ bool ClientApp::step_frame(float dt_seconds) {
         UiCallbacks cb;
         cb.on_send_chat = [this](const std::string& t) { handle_chat_command(t); };
         cb.on_send_whisper = [this](const std::string& n, const std::string& t) { irc_.whisper(n, t); };
-        cb.on_gesture = [this](const std::string& g) { irc_.send_gesture(g); };
+        cb.on_gesture = [this](const std::string& g) {
+            irc_.send_gesture(g);
+            a11y_.announce_gesture(irc_.nick(), g);
+        };
         cb.on_open_world = [this](const std::string& p) { (void)load_world(p); };
         cb.on_activate_hotlink = [this](int idx) { activate_hotlink(idx); };
         cb.on_disconnect = [this]() { irc_.disconnect(); };
@@ -835,12 +870,13 @@ bool ClientApp::step_frame(float dt_seconds) {
             if (renderer_) renderer_->set_options(ropts);
             audio_.set_volume(cfg_.master_volume);
             audio_.set_muted(cfg_.muted);
+            a11y_.update_settings(cfg_.accessibility);
             refresh_world_list();
         };
 
         draw_data = ui_.build_frame(cfg_, scene_, irc_, renderer_->backend_name(),
                                     hovered_status_, discovered_worlds_, chat_log_,
-                                    overview_mode_, cb);
+                                    a11y_.recent(60), overview_mode_, cb);
 
         const auto billboards = build_billboards();
         renderer_->render_frame(scene_, active_camera(), billboards, elapsed_, draw_data);
@@ -870,6 +906,28 @@ bool ClientApp::save_screenshot(const std::string& png_path) {
 }
 
 int ClientApp::run() {
+#ifdef __EMSCRIPTEN__
+    struct EmLoopState {
+        ClientApp* app = nullptr;
+        std::chrono::steady_clock::time_point prev;
+    };
+    static EmLoopState state;
+    state.app = this;
+    state.prev = std::chrono::steady_clock::now();
+    emscripten_set_main_loop_arg(
+        [](void* ud) {
+            auto* st = static_cast<EmLoopState*>(ud);
+            const auto now = std::chrono::steady_clock::now();
+            float dt = std::chrono::duration<float>(now - st->prev).count();
+            st->prev = now;
+            dt = std::clamp(dt, 0.001f, 0.1f);
+            if (!st->app->step_frame(dt)) {
+                emscripten_cancel_main_loop();
+            }
+        },
+        &state, 0, true);
+    return 0;
+#else
     auto prev = std::chrono::steady_clock::now();
     int frames = 0;
     while (true) {
@@ -891,6 +949,7 @@ int ClientApp::run() {
         }
     }
     return 0;
+#endif
 }
 
 } // namespace openvchat

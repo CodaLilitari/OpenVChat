@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenVChat — WebAssembly SDL3 Client</title>
+  <style>
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: #0e131b; color: #e8eef7;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    header {
+      padding: 6px 12px; background: #161f2c; border-bottom: 1px solid #2b3a50;
+      display: flex; align-items: center; gap: 12px; font-size: 13px;
+    }
+    header strong { font-size: 14px; color: #8ad4ff; }
+    header label { cursor: pointer; background: #233349; padding: 4px 10px; border-radius: 4px; }
+    header label:hover { background: #2d425e; }
+    #status { margin-left: auto; color: #9db2cc; }
+    main { flex: 1; position: relative; display: flex; }
+    canvas#canvas {
+      width: 100%; height: 100%; display: block; outline: none;
+    }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0;
+    }
+  </style>
+</head>
+<body>
+  <header role="banner">
+    <strong>OpenVChat Web</strong>
+    <label for="world-files">Load local V-Chat World folder
+      <input id="world-files" type="file" webkitdirectory multiple hidden />
+    </label>
+    <span>Connect via WebSocket IRC gateway (<code>tools/ws_irc_gateway.py</code>)</span>
+    <span id="status" role="status">Loading WebAssembly client…</span>
+  </header>
+  <main role="main">
+    <canvas id="canvas" tabindex="0" aria-label="OpenVChat 3D world viewport" oncontextmenu="event.preventDefault()"></canvas>
+    <div id="openvchat-sr-live" class="sr-only" aria-live="polite" aria-atomic="true" role="status"></div>
+  </main>
+  <script>
+    var statusEl = document.getElementById('status');
+    var Module = {
+      canvas: document.getElementById('canvas'),
+      setStatus: function(text) {
+        statusEl.textContent = text || 'Ready';
+      },
+      onRuntimeInitialized: function() {
+        statusEl.textContent = 'Ready — drop or select your own V-Chat World folder';
+        try { Module.FS.mkdirTree('/vchat/Worlds'); } catch (e) {}
+      }
+    };
+    document.getElementById('world-files').addEventListener('change', async function(ev) {
+      var files = Array.from(ev.target.files || []);
+      if (!files.length || !Module.FS) return;
+      statusEl.textContent = 'Mounting ' + files.length + ' files into /vchat/Worlds…';
+      for (var f of files) {
+        var rel = (f.webkitRelativePath || f.name).replace(/^\/+/, '');
+        var full = '/vchat/Worlds/' + rel;
+        var dir = full.substring(0, full.lastIndexOf('/'));
+        try { Module.FS.mkdirTree(dir); } catch (e) {}
+        var buf = new Uint8Array(await f.arrayBuffer());
+        Module.FS.writeFile(full, buf);
+      }
+      statusEl.textContent = 'Mounted ' + files.length + ' files — open Settings -> V-Chat Folder = /vchat';
+      var live = document.getElementById('openvchat-sr-live');
+      if (live) live.textContent = 'Mounted local world folder with ' + files.length + ' files.';
+    });
+  </script>
+  {{{ SCRIPT }}}
+</body>
+</html>

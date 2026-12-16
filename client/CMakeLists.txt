@@ -57,10 +57,13 @@ if(OPENVCHAT_CLIENT_IMGUI)
     target_link_libraries(openvchat_imgui PUBLIC SDL3::SDL3)
 endif()
 
-# 3. Optional OpenSSL for IRC over TLS (port 6697)
-find_package(OpenSSL QUIET)
+# 3. Optional OpenSSL for IRC over TLS (port 6697; browsers use wss:// via WebSocket)
+if(NOT EMSCRIPTEN)
+    find_package(OpenSSL QUIET)
+endif()
 
 add_library(openvchat_client_core STATIC
+    src/accessibility.cpp
     src/config.cpp
     src/audio.cpp
     src/irc_session.cpp
@@ -96,7 +99,7 @@ else()
 endif()
 
 if(WIN32)
-    target_link_libraries(openvchat_client_core PRIVATE ws2_32)
+    target_link_libraries(openvchat_client_core PRIVATE ws2_32 ole32)
     target_compile_definitions(openvchat_client_core PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
 endif()
 
@@ -109,7 +112,22 @@ endif()
 add_executable(openvchat-client src/main.cpp)
 target_link_libraries(openvchat-client PRIVATE openvchat_client_core)
 
-if(OPENVCHAT_BUILD_TESTS AND BUILD_TESTING)
+if(EMSCRIPTEN)
+    set_target_properties(openvchat-client PROPERTIES
+        SUFFIX ".html"
+        OUTPUT_NAME "index"
+    )
+    target_link_options(openvchat-client PRIVATE
+        "-sALLOW_MEMORY_GROWTH=1"
+        "-sINITIAL_MEMORY=67108864"
+        "-sUSE_ZLIB=1"
+        "-sEXPORTED_RUNTIME_METHODS=['FS','UTF8ToString']"
+        "-lwebsocket.js"
+        "--shell-file=${CMAKE_CURRENT_SOURCE_DIR}/web/index.html"
+    )
+endif()
+
+if(OPENVCHAT_BUILD_TESTS AND BUILD_TESTING AND NOT EMSCRIPTEN)
     add_executable(test_client_e2e tests/test_client_e2e.cpp)
     target_link_libraries(test_client_e2e PRIVATE openvchat_client_core)
     if(MSVC)

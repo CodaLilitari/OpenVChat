@@ -1,0 +1,101 @@
+name: Release Packages
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-desktop:
+    name: Package (${{ matrix.slug }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            slug: windows-x64
+          - os: ubuntu-latest
+            slug: linux-x64
+          - os: macos-latest
+            slug: macos-arm64
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install Linux SDL3 build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
+            libxfixes-dev libxss-dev libxtst-dev libxinerama-dev \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev \
+            libwayland-dev libxkbcommon-dev wayland-protocols \
+            libdrm-dev libgbm-dev libgl1-mesa-dev libvulkan-dev mesa-vulkan-drivers \
+            libdbus-1-dev libudev-dev libibus-1.0-dev libssl-dev
+      - name: Configure & Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DOPENVCHAT_BUILD_LIBVCHAT=ON -DOPENVCHAT_BUILD_CLIENT=ON -DOPENVCHAT_BUILD_TESTS=OFF
+          cmake --build build --config Release --parallel
+      - name: Package portable zip & installer
+        shell: bash
+        run: |
+          mkdir -p dist
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            python tools/package_release.py --platform windows-x64 --binary build/client/Release/openvchat-client.exe --out dist/openvchat-client-windows-x64.zip
+            MAKENSIS="$(command -v makensis || true)"
+            if [ -z "$MAKENSIS" ] && [ -x "/c/Program Files (x86)/NSIS/makensis.exe" ]; then
+              MAKENSIS="/c/Program Files (x86)/NSIS/makensis.exe"
+            fi
+            if [ -z "$MAKENSIS" ]; then
+              choco install nsis -y --no-progress
+              MAKENSIS="/c/Program Files (x86)/NSIS/makensis.exe"
+            fi
+            "$MAKENSIS" -V2 "-DAPP_VERSION=${GITHUB_REF_NAME#v}" tools/installer/openvchat.nsi
+          else
+            python tools/package_release.py --platform ${{ matrix.slug }} --binary build/client/openvchat-client --out dist/openvchat-client-${{ matrix.slug }}.zip
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.slug }}
+          path: dist/*
+
+  build-web:
+    name: Package (web-wasm)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: "4.0.6"
+      - name: Build Emscripten WebAssembly bundle
+        run: |
+          emcmake cmake -B build-web -DCMAKE_BUILD_TYPE=Release -DOPENVCHAT_BUILD_LIBVCHAT=ON -DOPENVCHAT_BUILD_CLIENT=ON -DOPENVCHAT_BUILD_TESTS=OFF
+          cmake --build build-web --parallel
+          mkdir -p dist
+          python3 tools/package_release.py --platform web-wasm --web-dir build-web/client --out dist/openvchat-client-web-wasm.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-web-wasm
+          path: dist/*
+
+  publish-release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-desktop, build-web]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: artifacts/*
+          generate_release_notes: true

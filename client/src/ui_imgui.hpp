@@ -2,6 +2,7 @@
 // Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
 #pragma once
 
+#include "accessibility.hpp"
 #include "config.hpp"
 #include "irc_session.hpp"
 #include "scene.hpp"
@@ -46,6 +47,7 @@ public:
                             const std::string& hovered_status,
                             const std::vector<std::string>& discovered_worlds,
                             const std::vector<ClientEvent>& chat_log,
+                            const std::vector<AccessibleAnnouncement>& a11y_log,
                             bool overview_camera,
                             const UiCallbacks& cb);
 
@@ -65,6 +67,8 @@ private:
     bool show_settings_ = false;
     bool show_worlds_ = false;
     bool show_connect_ = false;
+    bool show_a11y_log_ = false;
+    bool applied_high_contrast_ = false;
     int rebinding_slot_ = -1;
 };
 

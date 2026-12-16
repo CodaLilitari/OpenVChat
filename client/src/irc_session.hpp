@@ -112,6 +112,7 @@ private:
     bool send_raw_line(const std::vector<uint8_t>& line, bool pace = true);
     bool send_vchat(const std::string& target, const std::vector<uint8_t>& payload);
     void read_loop();
+    void feed_incoming_bytes(const uint8_t* data, size_t len);
     void handle_line(const std::vector<uint8_t>& line);
     void handle_privmsg(const std::string& sender, const std::string& target,
                         const std::vector<uint8_t>& body, bool is_notice);
