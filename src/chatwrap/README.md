@@ -1,11 +1,19 @@
-# chatwrap.dll drop-in (Phase 2, skeleton)
+# chatwrap.dll drop-in (Phase 2, socket core)
 
-**Status: loadable skeleton, no networking.** This builds a 32-bit
-`chatwrap.dll` exporting the 61 symbols `vchat20.exe` imports, under
-their exact MSVC mangled names, so the client can load it. Everything
-that would touch a socket returns `E_NOTIMPL` (0x80004001) rather than
-pretending to work. The full inventory and build order are in
-[docs/chatwrap-dropin-plan.md](../../docs/chatwrap-dropin-plan.md).
+**Status: loadable, plain-IRC core working; IRCX and most message
+types still missing.** This builds a 32-bit `chatwrap.dll` exporting
+the 61 symbols `vchat20.exe` imports, under their exact MSVC mangled
+names. `ChatInitialize`/`Terminate`, `Connect`, `Login`, `JoinChannel`,
+channel/member messaging, `CWMSG` queues (`Peek`/`Wait`/`FreeMessage`),
+PING/PONG and topic/member tracking behave against a real IRC server
+(`check.exe live`, two sockets through miniircd). Unimplemented
+operations return `E_NOTIMPL` (0x80004001). The full inventory and
+build order are in [docs/chatwrap-dropin-plan.md](../../docs/chatwrap-dropin-plan.md).
+
+Not yet proven against the real client: object layouts are this
+implementation's own (pimpl), `ChatStatus` values are unrecovered, and
+the `0xfc1/0xfc3` payload convention is slice-local until the client's
+dispatch confirms it in the live session.
 
 ## Build
 
@@ -14,10 +22,12 @@ src\chatwrap\build.ps1
 ```
 
 That compiles the DLL, diffs `dumpbin /exports` against
-`expected-imports.txt` (the client's 61 imports, mangled), then runs
-`check.exe`: `LoadLibrary`, symbol resolution, refcounts, an
-MFC42-layout empty `CString`, and honest `E_NOTIMPL` from
-`ChatInitialize`/`Connect`/`ChatTerminate`.
+`expected-imports.txt` (the client's 61 imports, mangled), runs the
+unit checks (symbol resolution, error codes `0x80040012/0F/14`,
+refcounts, MFC42-layout `CString`), and — when `pip install miniircd`
+has been done — the live stage: two `CChatSocket`s connect, log in,
+join `#room`, exchange channel messages as `CWMSG`s both ways, look
+each other up, round-trip a `PING`/`0xfd2`, and propagate a topic.
 
 ## Files
 

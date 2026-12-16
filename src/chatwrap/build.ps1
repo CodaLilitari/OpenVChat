@@ -1,7 +1,8 @@
-# Builds the 32-bit chatwrap skeleton DLL, diffs its exports against the
-# 61 symbols vchat20.exe imports (exact MSVC mangled names), and runs the
-# load check. Needs Visual Studio (x86 C++ tools); no MFC is linked - the
-# MFC42-layout CString subset lives in cstring42.cpp (see its warning).
+# Builds the 32-bit chatwrap drop-in DLL, diffs its exports against the
+# 61 symbols vchat20.exe imports (exact MSVC mangled names), runs the unit
+# checks, then - when miniircd is installed - the live two-socket journey.
+# Needs Visual Studio (x86 C++ tools); no MFC is linked - the MFC42-layout
+# CString subset lives in cstring42.cpp (see its warning).
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
@@ -31,3 +32,27 @@ if (-not $?) { throw 'check build failed' }
 Copy-Item build\chatwrap.dll build\check-bin\ -Force
 & .\build\check-bin\check.exe .\build\check-bin\chatwrap.dll
 if ($LASTEXITCODE) { throw "check.exe failed ($LASTEXITCODE)" }
+
+# Live stage: two CChatSockets through miniircd, when it is installed.
+$mini = python -c "import miniircd, sys; print(miniircd.__file__)" 2>$null
+if ($mini) {
+    $port = 16669
+    New-Item -ItemType Directory -Force -Path build\miniircd-state | Out-Null
+    $proc = Start-Process -FilePath 'python' -PassThru -WindowStyle Hidden `
+        -ArgumentList "`"$mini`" --listen 127.0.0.1 --ports $port --state-dir `"build\miniircd-state`""
+    try {
+        $deadline = (Get-Date).AddSeconds(15)
+        do {
+            Start-Sleep -Milliseconds 250
+            $listening = Test-NetConnection -ComputerName 127.0.0.1 -Port $port `
+                -InformationLevel Quiet -WarningAction SilentlyContinue
+        } while (-not $listening -and (Get-Date) -lt $deadline)
+        if (-not $listening) { throw 'miniircd did not start listening' }
+        & .\build\check-bin\check.exe live $port
+        if ($LASTEXITCODE) { throw "live check failed ($LASTEXITCODE)" }
+    } finally {
+        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+    }
+} else {
+    Write-Host 'SKIP live stage: miniircd is not installed (pip install miniircd)'
+}

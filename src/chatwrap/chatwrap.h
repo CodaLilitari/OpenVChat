@@ -70,7 +70,7 @@ public:
     long JoinChannel(const char *channel, const char *key);
     long ListChannels(const char *mask);
     long ListXChannelsPICS(const char *mask);
-    long Login(const char *nick, const char *user, const char *realName, const char *password);
+    long Login(const char *nick, const char *user, const char *password, const char *realName);
     long PeekMessageA(tagCWMSG *message, unsigned short type, int remove);
     long Send(void *data, unsigned long length);
     long SendCTCP(const char *target, void *data, unsigned long length, int flag);
@@ -83,11 +83,20 @@ public:
     long WaitForNextMessage(unsigned long timeout, CChatChannel **channel);
     long WhoIs(const char *nick);
 
+    /* Drop-in internals (not in the original ABI, never exported):
+     * channel/member factories, needed because their ctors are protected. */
+    CChatChannel *make_channel(const char *name);
+    CChatMember *make_member(CChatChannel *channel, const char *nick);
+
 protected:
     ~CChatSocket(void);
 
 private:
     long m_refCount;
+    void *m_impl; /* struct SocketImpl in chatwrap.cpp (not the 1998 layout) */
+public:
+    void *impl_ptr() const { return m_impl; }
+    void set_impl_ptr(void *p) { m_impl = p; }
 };
 
 class CChatChannel {
@@ -121,6 +130,11 @@ protected:
 
 private:
     long m_refCount;
+    void *m_impl; /* struct ChannelImpl in chatwrap.cpp */
+public:
+    void *impl_ptr() const { return m_impl; }
+    void set_impl_ptr(void *p) { m_impl = p; }
+    friend class CChatSocket;
 };
 
 class CChatMember {
@@ -145,4 +159,10 @@ protected:
 private:
     long m_refCount;
     unsigned long m_userData;
+    void *m_impl; /* struct MemberImpl in chatwrap.cpp */
+public:
+    void *impl_ptr() const { return m_impl; }
+    void set_impl_ptr(void *p) { m_impl = p; }
+    friend class CChatSocket;
+    friend class CChatChannel;
 };
