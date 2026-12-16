@@ -6,7 +6,9 @@ the 61 symbols `vchat20.exe` imports, under their exact MSVC mangled
 names. `ChatInitialize`/`Terminate`, `Connect`, `Login`, `JoinChannel`,
 channel/member messaging, `CWMSG` queues (`Peek`/`Wait`/`FreeMessage`),
 PING/PONG, topic/member tracking, membership churn (JOIN/PART/KICK/
-QUIT/NICK as `0xfa5`/`0xfa6`/`0xfa7`/`0xfa9`/`0xfac`), channel modes
+QUIT/NICK as `0xfa5`/`0xfa6`/`0xfa7`/`0xfa9`/`0xfac`), the numeric
+reply family (login `0xfa3`, WHOIS/WHO/LIST/MOTD results, generic
+`0xfa1`), channel modes
 (MODE/324/367/368 in as `0xfbb`/`0xfbc`/`0xfb4`/`0xfca`/`0xfbe`/`0xfbf`;
 every setter out with the original's operator gates), and the
 `WhoIs`/`ListChannels`/`SendMOTDRequest`/`Kick` sends behave against

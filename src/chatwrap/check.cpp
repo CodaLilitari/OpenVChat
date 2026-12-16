@@ -542,12 +542,211 @@ static int modes(int port, const char *logPath)
     return failures;
 }
 
+static int streq(unsigned long p, const char *want)
+{
+    return p && strcmp(reinterpret_cast<const char *>(p), want) == 0;
+}
+
+static int wait_socket(CChatSocket *socket, unsigned short type, tagCWMSG *out)
+{
+    return socket->WaitForMessage(out, type, TRUE, 8000) == 0;
+}
+
+/* Numeric replies against fakeircd.py: login/WHOIS/WHO/LIST/MOTD,
+ * NAMES-end routing, topic, and the direct-message recipient array. */
+static int numerics(int port)
+{
+    char server[64];
+    _snprintf_s(server, sizeof server, _TRUNCATE, "127.0.0.1:%d", port);
+    expect("numerics: ChatInitialize", ChatInitialize() == 0);
+    CChatSocket *a = new CChatSocket();
+    expect("numerics: Connect+Login",
+           a->Connect(server) == 0 && a->Login("numy", "numy", NULL, "Num Y") == 0);
+    {
+        tagCWMSG msg = {0};
+        int ok = wait_socket(a, 0xfa3, &msg);
+        if (ok)
+            CChatSocket::FreeMessage(&msg);
+        expect("numerics: first numeric posts 0xfa3 logged-in", ok);
+        ok = wait_socket(a, 0xfa1, &msg);
+        if (ok) {
+            ok = msg.dwParam2 == 1 && streq(msg.dwParam1, "welcome");
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("numerics: 001 also lands as generic 0xfa1 with its code", ok);
+    }
+    CChatChannel *room = join_and_wait(a, "#room");
+    expect("numerics: joined #room", room != NULL);
+    if (!room)
+        return failures;
+    {
+        tagCWMSG msg = {0};
+        int ok = wait_type(room, 0xfc0, &msg, 8000);
+        if (ok) {
+            ok = msg.dwParam1 == 0 &&
+                 strcmp((const char *)room->GetTopic(), "v:{-a Lobby }") == 0;
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("numerics: 332 stores the topic and posts 0xfc0 with 0", ok);
+        ok = wait_type(room, 0xfa8, &msg, 8000);
+        if (ok)
+            CChatSocket::FreeMessage(&msg);
+        expect("numerics: first 366 posts channel 0xfa8", ok);
+        ok = wait_socket(a, 0xfab, &msg);
+        if (ok) {
+            ok = streq(msg.dwParam1, "#room");
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("numerics: repeated 366 posts socket 0xfab with the name", ok);
+    }
+    {
+        tagCWMSG msg = {0};
+        expect("numerics: WhoIs sends", a->WhoIs("pal") == 0);
+        int ok = wait_socket(a, 0xfcb, &msg);
+        if (ok) {
+            ok = streq(msg.dwParam1, "pal") &&
+                 streq(msg.dwParam2, "paluser@palhost") &&
+                 streq(msg.dwParam3, "Pal Real");
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("numerics: 311 posts 0xfcb nick/user@host/realname", ok);
+        CChatMember *pal = room->LookupMember("pal");
+        ok = pal && strcmp((const char *)pal->GetUserNameA(), "paluser@palhost") == 0 &&
+             strcmp((const char *)pal->GetRealName(), "Pal Real") == 0;
+        if (pal)
+            pal->Release();
+        expect("numerics: 311 fills the member's names", ok);
+        ok = wait_socket(a, 0xfce, &msg);
+        if (ok) {
+            ok = streq(msg.dwParam1, "pal") && streq(msg.dwParam2, "@#room #elsewhere");
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("numerics: 319 posts 0xfce nick/channels", ok);
+        ok = wait_socket(a, 0xfcc, &msg);
+        if (ok) {
+            ok = streq(msg.dwParam1, "pal");
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("numerics: 313 posts 0xfcc", ok);
+        ok = wait_socket(a, 0xfcd, &msg);
+        if (ok) {
+            ok = streq(msg.dwParam1, "pal") && msg.dwParam2 == 42;
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("numerics: 317 posts 0xfcd with idle seconds", ok);
+        ok = wait_socket(a, 0xfcf, &msg);
+        if (ok) {
+            ok = streq(msg.dwParam1, "pal");
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("numerics: 318 posts 0xfcf", ok);
+    }
+    {
+        const char *who = "WHO #room\r\n";
+        tagCWMSG msg = {0};
+        int ok = a->Send((void *)who, (unsigned long)strlen(who)) == 0 &&
+                 wait_socket(a, 0xfb2, &msg);
+        if (ok) {
+            unsigned long *r = reinterpret_cast<unsigned long *>(msg.dwParam1);
+            ok = r && streq(r[0], "lurkuser@lurkhost") && streq(r[1], "+lurker") &&
+                 streq(r[2], "#room") && streq(r[3], "Lurk Er") && r[4] == 0 &&
+                 r[5] == 0 && r[6] == 0;
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("numerics: 352 posts the 0xfb2 WHO record", ok);
+        CChatMember *lurker = room->LookupMember("lurker");
+        ok = lurker &&
+             strcmp((const char *)lurker->GetRealName(), "Lurk Er") == 0;
+        if (lurker)
+            lurker->Release();
+        expect("numerics: 352 fills the member's real name", ok);
+        ok = wait_socket(a, 0xfb3, &msg);
+        if (ok) {
+            ok = streq(msg.dwParam1, "#room");
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("numerics: 315 posts 0xfb3 with the mask", ok);
+    }
+    {
+        tagCWMSG msg = {0};
+        int ok = a->ListChannels(NULL) == 0 && wait_socket(a, 0xfb0, &msg);
+        if (ok) {
+            ok = streq(msg.dwParam1, "#room") && msg.dwParam2 == 3 &&
+                 streq(msg.dwParam3, "v:{-a Lobby }");
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("numerics: 322 posts 0xfb0 channel/count/topic", ok);
+        ok = wait_socket(a, 0xfb0, &msg);
+        if (ok) {
+            ok = streq(msg.dwParam1, "#quiet") && msg.dwParam2 == 1;
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("numerics: second 322 follows", ok);
+        ok = wait_socket(a, 0xfb1, &msg);
+        if (ok)
+            CChatSocket::FreeMessage(&msg);
+        expect("numerics: 323 posts 0xfb1", ok);
+    }
+    {
+        tagCWMSG msg = {0};
+        int ok = a->SendMOTDRequest() == 0 && wait_socket(a, 0xfc5, &msg);
+        if (ok) {
+            ok = streq(msg.dwParam1, "- fake Message of the Day -");
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("numerics: 375 posts 0xfc5", ok);
+        ok = a->PeekMessageA(&msg, 0xfc6, FALSE) == 0 || wait_socket(a, 0xfc6, &msg);
+        if (ok) {
+            ok = streq(msg.dwParam1, "- be excellent");
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("numerics: 372 posts 0xfc6", ok);
+        ok = wait_socket(a, 0xfc7, &msg);
+        if (ok)
+            CChatSocket::FreeMessage(&msg);
+        expect("numerics: 376 posts 0xfc7", ok);
+    }
+    {
+        tagCWMSG msg = {0};
+        int ok = a->SendPrivMessage("#room", "whisperme") == 0 &&
+                 wait_socket(a, 0xfc2, &msg);
+        if (ok) {
+            unsigned long *r = reinterpret_cast<unsigned long *>(msg.dwParam1);
+            ok = r && streq(r[0], "numy") && r[1] == 0 &&
+                 streq(msg.dwParam2, "pal") && streq(msg.dwParam3, "psst");
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("numerics: direct 0xfc2 carries the recipient array", ok);
+        ok = a->SendPrivMessage("#room", "ctcpme") == 0 &&
+             wait_socket(a, 0xfd0, &msg);
+        if (ok) {
+            unsigned long *p = reinterpret_cast<unsigned long *>(msg.dwParam1);
+            unsigned long *r =
+                p ? reinterpret_cast<unsigned long *>(p[2]) : NULL;
+            ok = p && r && streq(p[1], "pal") && streq(r[0], "numy") &&
+                 r[1] == 0 && p[4] == 8 && p[3] &&
+                 memcmp((const void *)p[3], "PING 123", 8) == 0;
+            CChatSocket::FreeMessage(&msg);
+        }
+        expect("numerics: direct CTCP 0xfd0 payload carries recipients + data", ok);
+    }
+
+    room->Release();
+    expect("numerics: Close", a->Close("bye") == 0);
+    a->Release();
+    expect("numerics: ChatTerminate", ChatTerminate() == 0);
+    printf(failures ? "%d FAILURES\n" : "ALL PASS\n", failures);
+    return failures;
+}
+
 int __cdecl main(int argc, char **argv)
 {
     if (argc > 2 && strcmp(argv[1], "live") == 0)
         return live(atoi(argv[2]));
     if (argc > 3 && strcmp(argv[1], "modes") == 0)
         return modes(atoi(argv[2]), argv[3]);
+    if (argc > 2 && strcmp(argv[1], "numerics") == 0)
+        return numerics(atoi(argv[2]));
 
     const char *dllPath = argc > 1 ? argv[1] : "chatwrap.dll";
     HMODULE dll = LoadLibraryA(dllPath);

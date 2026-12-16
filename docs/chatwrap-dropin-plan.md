@@ -13,9 +13,19 @@ user limit, key/ban/member-mode sub-handlers posting `0xfbb`/`0xfbc`/
 `ChatStatus` values (0/1/2 from NAMES prefixes and `+v`/`+o`), and
 every mode setter with the original's operator gates and wire
 strings — verified by `check.exe modes` against the scripted
-`fakeircd.py` (miniircd speaks only `±k`). What remains of step 4 is
-the numeric-result family (WHOIS/WHO replies, LIST, MOTD bodies,
-errors) and IRCX. `chatwrap.dll` (81,408 bytes,
+`fakeircd.py` (miniircd speaks only `±k`). The numeric-result family
+is done too: a `HandleResultCode`-shaped dispatch (login `0xfa3` on
+the first numeric, WHOIS `0xfcb`–`0xfcf` with member user/real-name
+fills, WHO `0xfb2` records, LIST `0xfb0`/`0xfb1`, MOTD
+`0xfc5`–`0xfc7`, NAMES-end `0xfa8`/`0xfab` routing, topic `0xfc0`,
+generic `0xfa1`, and 302/312/321 dropped exactly as the original
+drops them), cross-checked line-by-line against the original's own
+copy/free switch tables (`FUN_1000a4b0`/`FUN_1000a860`) — which also
+corrected two shipped details: direct messages carry a
+NULL-terminated recipient string array at +4 (and in direct-CTCP
+payloads), and peek-copies of CTCP data are binary-safe. Verified by
+`check.exe numerics`. Step 4 remainder: INVITE (341/`0xfc8`), the
+ERROR path (`0xfa2`), and IRCX. `chatwrap.dll` (81,408 bytes,
 2.0.0.220) is V-Chat's IRC/IRCX engine: three C++ classes exported by
 mangled name, **231 exports** in total. It imports only KERNEL32 (17),
 USER32 (1), MFC42 (39) and MSVCRT (16); sockets come from MFC's

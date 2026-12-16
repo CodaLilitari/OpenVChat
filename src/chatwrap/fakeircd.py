@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""Scripted one-connection IRC server for check.exe's `modes` stage.
+"""Scripted IRC server for check.exe's `modes` and `numerics` stages.
 
-miniircd only implements MODE +/-k, so the o/v/b/l/p/s handling and the
-mode setters are verified against this faker instead. It accepts one
-client, completes registration, echoes its JOIN with a NAMES list that
-carries '@' and '+' prefixes, then plays a timed sequence of MODE lines
-from a channel peer. Every line the client sends is appended to the log
-file named on the command line so the check can assert wire strings.
+miniircd only implements MODE +/-k and a fixed numeric set, so the
+o/v/b/l/p/s handling, the mode setters, and the WHOIS/WHO/LIST/MOTD
+reply family are verified against this faker instead. Each accepted
+client that registers gets: a 001, its JOIN echoed with a 332 and a
+NAMES list carrying '@' and '+' prefixes, then a timed sequence of
+MODE lines from a channel peer. WHOIS/WHO/LIST/MOTD get scripted
+numeric replies, and two magic channel messages ("whisperme",
+"ctcpme") trigger a direct PRIVMSG and a direct CTCP back. Every line
+the client sends is appended to the log file named on the command line
+so the check can assert wire strings. Sessions repeat until killed;
+bare TCP probes that never register are skipped.
 
 Usage: fakeircd.py <port> <logpath>
 """
@@ -19,16 +24,7 @@ import time
 STAGE_GAP = 0.25
 
 
-def main():
-    port = int(sys.argv[1])
-    log = open(sys.argv[2], "a", buffering=1)
-    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind(("127.0.0.1", port))
-    srv.listen(5)
-    conn, _ = srv.accept()
-    # Readiness probes (e.g. Test-NetConnection) connect and hang up
-    # without registering; the registration loop below re-accepts then.
+def serve(conn, log):
     send_lock = threading.Lock()
     joined = threading.Event()
     state = {"nick": "modey"}
@@ -42,6 +38,7 @@ def main():
             return
         nick = state["nick"]
         script = [
+            ":fake 366 %s #room :End of NAMES" % nick,
             ":pal!u@h MODE #room +nt",
             ":pal!u@h MODE #room -v lurker",
             ":pal!u@h MODE #room +o lurker",
@@ -55,28 +52,26 @@ def main():
         ]
         for line in script:
             time.sleep(STAGE_GAP)
-            send(line)
+            try:
+                send(line)
+            except OSError:
+                return
 
     threading.Thread(target=stages, daemon=True).start()
-
+    conn.settimeout(3)
     buf = b""
     welcomed = False
-    conn.settimeout(3)
     while True:
         try:
             data = conn.recv(4096)
         except socket.timeout:
             if welcomed:
                 continue
-            data = b""
+            return
+        except OSError:
+            return
         if not data:
-            if welcomed:
-                break
-            conn.close()
-            conn, _ = srv.accept()
-            conn.settimeout(3)
-            buf = b""
-            continue
+            return
         buf += data
         while b"\n" in buf:
             raw, buf = buf.split(b"\n", 1)
@@ -94,6 +89,7 @@ def main():
             elif cmd == "JOIN" and not joined.is_set():
                 nick = state["nick"]
                 send(":%s!u@h JOIN #room" % nick)
+                send(":fake 332 %s #room :v:{-a Lobby }" % nick)
                 send(":fake 353 %s = #room :%s @pal +lurker" % (nick, nick))
                 send(":fake 366 %s #room :End of NAMES" % nick)
                 joined.set()
@@ -103,11 +99,52 @@ def main():
                 nick = state["nick"]
                 send(":fake 367 %s #room *!*@bad.host pal!u@h 12345" % nick)
                 send(":fake 368 %s #room :End of channel ban list" % nick)
+            elif cmd == "WHOIS":
+                nick = state["nick"]
+                send(":fake 311 %s pal paluser palhost * :Pal Real" % nick)
+                send(":fake 319 %s pal :@#room #elsewhere" % nick)
+                send(":fake 313 %s pal :is an IRC operator" % nick)
+                send(":fake 317 %s pal 42 1700000000 :seconds idle, signon time" % nick)
+                send(":fake 318 %s pal :End of WHOIS" % nick)
+            elif cmd == "WHO":
+                nick = state["nick"]
+                send(":fake 352 %s #room lurkuser lurkhost fake lurker H+ :0 Lurk Er" % nick)
+                send(":fake 315 %s #room :End of WHO" % nick)
+            elif cmd == "LIST":
+                nick = state["nick"]
+                send(":fake 322 %s #room 3 :v:{-a Lobby }" % nick)
+                send(":fake 322 %s #quiet 1 :" % nick)
+                send(":fake 323 %s :End of LIST" % nick)
+            elif cmd == "MOTD":
+                nick = state["nick"]
+                send(":fake 375 %s :- fake Message of the Day -" % nick)
+                send(":fake 372 %s :- be excellent" % nick)
+                send(":fake 376 %s :End of MOTD" % nick)
+            elif cmd == "PRIVMSG" and ":whisperme" in line:
+                send(":pal!u@h PRIVMSG %s :psst" % state["nick"])
+            elif cmd == "PRIVMSG" and ":ctcpme" in line:
+                send(":pal!u@h PRIVMSG %s :\x01PING 123\x01" % state["nick"])
             elif cmd == "PING":
                 token = parts[1] if len(parts) > 1 else ":fake"
                 send(":fake PONG %s" % token)
-    conn.close()
-    srv.close()
+
+
+def main():
+    port = int(sys.argv[1])
+    log = open(sys.argv[2], "a", buffering=1)
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", port))
+    srv.listen(5)
+    while True:
+        conn, _ = srv.accept()
+        try:
+            serve(conn, log)
+        finally:
+            try:
+                conn.close()
+            except OSError:
+                pass
 
 
 if __name__ == "__main__":

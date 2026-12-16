@@ -70,6 +70,24 @@
 #define CWMSG_BAN_LIST_ITEM 0xfbe
 #define CWMSG_BAN_LIST_END 0xfbf
 #define CWMSG_BAN_CHANGED 0xfca
+#define CWMSG_SERVER_MESSAGE 0xfa1
+#define CWMSG_ERROR_MESSAGE 0xfa2
+#define CWMSG_LOGGED_IN 0xfa3
+#define CWMSG_NAMES_END 0xfa8
+#define CWMSG_NAMES_END_UNKNOWN 0xfab
+#define CWMSG_LIST_ITEM 0xfb0
+#define CWMSG_LIST_END 0xfb1
+#define CWMSG_WHO_ITEM 0xfb2
+#define CWMSG_WHO_END 0xfb3
+#define CWMSG_TOPIC_CHANGED 0xfc0
+#define CWMSG_MOTD_START 0xfc5
+#define CWMSG_MOTD_LINE 0xfc6
+#define CWMSG_MOTD_END 0xfc7
+#define CWMSG_WHOIS_USER 0xfcb
+#define CWMSG_WHOIS_OPERATOR 0xfcc
+#define CWMSG_WHOIS_IDLE 0xfcd
+#define CWMSG_WHOIS_CHANNELS 0xfce
+#define CWMSG_WHOIS_END 0xfcf
 #define CWMSG_CHANNEL_MESSAGE 0xfc1 /* +2 for NOTICE (0xfc3) */
 #define CWMSG_DIRECT_MESSAGE 0xfc2  /* +2 for NOTICE (0xfc4) */
 #define CWMSG_DIRECT_CTCP 0xfd0
@@ -91,6 +109,63 @@ char *dup_or_null(const std::string &s)
 char *dup_ptr_or_null(const char *s)
 {
     return s ? dup_or_null(std::string(s)) : NULL;
+}
+
+/* NULL-terminated char** arrays (FUN_1000a410/FUN_1000a470): the +4
+ * payload of direct messages and word [2] of direct-CTCP payloads.
+ * Elements lose one leading '@'/'+' (FUN_10009660). */
+unsigned long *make_strarray(const std::vector<std::string> &items)
+{
+    unsigned long *arr =
+        static_cast<unsigned long *>(calloc(items.size() + 1, 4));
+    if (!arr)
+        return NULL;
+    for (size_t i = 0; i < items.size(); i++) {
+        const char *s = items[i].c_str();
+        if (*s == '@' || *s == '+')
+            s++;
+        arr[i] = reinterpret_cast<unsigned long>(dup_ptr_or_null(s));
+    }
+    return arr;
+}
+
+unsigned long *dup_strarray(const unsigned long *src)
+{
+    if (!src)
+        return NULL;
+    size_t count = 0;
+    while (src[count])
+        count++;
+    unsigned long *arr = static_cast<unsigned long *>(calloc(count + 1, 4));
+    if (!arr)
+        return NULL;
+    for (size_t i = 0; i < count; i++)
+        arr[i] = reinterpret_cast<unsigned long>(
+            dup_ptr_or_null(reinterpret_cast<const char *>(src[i])));
+    return arr;
+}
+
+void free_strarray(unsigned long *arr)
+{
+    if (!arr)
+        return;
+    for (size_t i = 0; arr[i]; i++)
+        free(reinterpret_cast<void *>(arr[i]));
+    free(arr);
+}
+
+std::vector<std::string> split_commas(const std::string &s)
+{
+    std::vector<std::string> out;
+    size_t at = 0;
+    for (;;) {
+        size_t comma = s.find(',', at);
+        out.push_back(s.substr(at, comma == std::string::npos ? comma : comma - at));
+        if (comma == std::string::npos)
+            break;
+        at = comma + 1;
+    }
+    return out;
 }
 
 struct MessageQueue {
@@ -135,8 +210,13 @@ struct MessageQueue {
                 if (items.empty())
                     ResetEvent(hasMessage);
             } else if (m->wType >= CWMSG_CHANNEL_MESSAGE && m->wType <= 0xfc4) {
-                if (m->dwParam1 && m->wType <= 0xfc3)
-                    reinterpret_cast<CChatMember *>(m->dwParam1)->AddRef();
+                if (m->wType <= 0xfc3) {
+                    if (m->dwParam1)
+                        reinterpret_cast<CChatMember *>(m->dwParam1)->AddRef();
+                } else {
+                    out->dwParam1 = reinterpret_cast<unsigned long>(dup_strarray(
+                        reinterpret_cast<const unsigned long *>(m->dwParam1)));
+                }
                 out->dwParam2 = reinterpret_cast<unsigned long>(
                     dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam2)));
                 out->dwParam3 = reinterpret_cast<unsigned long>(
@@ -150,13 +230,63 @@ struct MessageQueue {
                         reinterpret_cast<CChatMember *>(copy[0])->AddRef();
                     copy[1] = reinterpret_cast<unsigned long>(
                         dup_ptr_or_null(reinterpret_cast<const char *>(src[1])));
-                    copy[2] = src[2];
-                    copy[3] = reinterpret_cast<unsigned long>(
-                        dup_ptr_or_null(reinterpret_cast<const char *>(src[3])));
-                    copy[4] = src[4];
+                    copy[2] = reinterpret_cast<unsigned long>(dup_strarray(
+                        reinterpret_cast<const unsigned long *>(src[2])));
+                    /* Data is binary (X-VCHAT): copy len bytes, not a C string. */
+                    if (src[3] && src[4]) {
+                        void *bytes = malloc(src[4]);
+                        if (bytes)
+                            memcpy(bytes, reinterpret_cast<const void *>(src[3]),
+                                   src[4]);
+                        copy[3] = reinterpret_cast<unsigned long>(bytes);
+                        copy[4] = src[4];
+                    } else {
+                        copy[3] = 0;
+                        copy[4] = 0;
+                    }
                     copy[5] = src[5];
                 }
                 out->dwParam1 = reinterpret_cast<unsigned long>(copy);
+            } else if (m->wType == CWMSG_SERVER_MESSAGE ||
+                       m->wType == CWMSG_LIST_ITEM) {
+                out->dwParam1 = reinterpret_cast<unsigned long>(
+                    dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam1)));
+                out->dwParam3 = reinterpret_cast<unsigned long>(
+                    dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam3)));
+            } else if (m->wType == CWMSG_WHOIS_USER) {
+                out->dwParam1 = reinterpret_cast<unsigned long>(
+                    dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam1)));
+                out->dwParam2 = reinterpret_cast<unsigned long>(
+                    dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam2)));
+                out->dwParam3 = reinterpret_cast<unsigned long>(
+                    dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam3)));
+            } else if (m->wType == CWMSG_WHOIS_CHANNELS) {
+                out->dwParam1 = reinterpret_cast<unsigned long>(
+                    dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam1)));
+                out->dwParam2 = reinterpret_cast<unsigned long>(
+                    dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam2)));
+            } else if (m->wType == CWMSG_WHO_ITEM) {
+                unsigned long *src =
+                    reinterpret_cast<unsigned long *>(m->dwParam1);
+                unsigned long *copy = static_cast<unsigned long *>(calloc(7, 4));
+                if (src && copy) {
+                    for (int k = 0; k < 7; k++)
+                        copy[k] = src[k];
+                    for (int k = 0; k < 4; k++)
+                        copy[k] = reinterpret_cast<unsigned long>(
+                            dup_ptr_or_null(reinterpret_cast<const char *>(src[k])));
+                }
+                out->dwParam1 = reinterpret_cast<unsigned long>(copy);
+            } else if (m->wType == CWMSG_NAMES_END_UNKNOWN ||
+                       m->wType == CWMSG_WHO_END ||
+                       m->wType == CWMSG_TOPIC_CHANGED ||
+                       m->wType == CWMSG_MOTD_START ||
+                       m->wType == CWMSG_MOTD_LINE ||
+                       m->wType == CWMSG_WHOIS_OPERATOR ||
+                       m->wType == CWMSG_WHOIS_IDLE ||
+                       m->wType == CWMSG_WHOIS_END) {
+                out->dwParam1 = reinterpret_cast<unsigned long>(
+                    dup_ptr_or_null(reinterpret_cast<const char *>(m->dwParam1)));
             } else if (m->wType == CWMSG_PONG) {
                 out->dwParam1 = reinterpret_cast<unsigned long>(
                     dup_or_null(reinterpret_cast<const char *>(m->dwParam1)));
@@ -213,6 +343,8 @@ struct MemberImpl {
     std::string nick;
     unsigned long status; /* ChatStatus: 0 plain, 1 voice, 2 operator */
     int visible;          /* MODE +v flag, read back when -o lands */
+    std::string userName; /* "user@host" combined, filled by WHOIS/WHO */
+    std::string realName;
     MemberImpl(CChatChannel *c, const std::string &n)
         : channel(c), nick(n), status(0), visible(0) {}
 };
@@ -225,10 +357,12 @@ struct ChannelImpl {
     unsigned long dwMode;    /* i=0x08 t=0x10 n=0x20 m=0x40 */
     unsigned long userLimit; /* 0xFFFFFFFF = none */
     unsigned long security;  /* 1 public, 2 secret (+s), 3 private (+p) */
+    bool gotMemberList;      /* first 366 posts 0xfa8, repeats post 0xfab */
     MessageQueue queue;
     std::vector<CChatMember *> members;
     ChannelImpl(CChatSocket *s, const std::string &n)
-        : socket(s), name(n), dwMode(0), userLimit(0xFFFFFFFFUL), security(1) {}
+        : socket(s), name(n), dwMode(0), userLimit(0xFFFFFFFFUL), security(1),
+          gotMemberList(false) {}
 };
 
 struct SocketImpl {
@@ -237,12 +371,15 @@ struct SocketImpl {
     HANDLE stopEvent;
     CRITICAL_SECTION lock;
     bool loggedIn;
+    bool whoisMemberUpdated; /* first 311 of a batch fills member names */
+    bool whoMemberUpdated;   /* same gate for 352, reset by 315 */
     std::string server;
     std::string nick;
     MessageQueue queue;
     std::vector<CChatChannel *> channels;
     SocketImpl()
-        : sock(INVALID_SOCKET), thread(NULL), stopEvent(NULL), loggedIn(false)
+        : sock(INVALID_SOCKET), thread(NULL), stopEvent(NULL), loggedIn(false),
+          whoisMemberUpdated(false), whoMemberUpdated(false)
     {
         InitializeCriticalSection(&lock);
     }
@@ -503,6 +640,28 @@ static bool ctcp_dequote(const std::string &text, char **dataOut, int *lenOut)
     return true;
 }
 
+/* WHOIS/WHO fill a member's still-empty user/real names. The original
+ * looks the nick up socket-wide and fills the first match; filling
+ * every channel's instance of the nick is the same person. */
+void fill_member_names(SocketImpl *impl, const std::string &nick,
+                       const std::string &userAtHost, const std::string &realName)
+{
+    std::vector<CChatChannel *> channels;
+    EnterCriticalSection(&impl->lock);
+    channels = impl->channels;
+    LeaveCriticalSection(&impl->lock);
+    for (size_t i = 0; i < channels.size(); i++) {
+        CChatMember *member = find_member_raw(impl_of(channels[i]), nick);
+        if (!member)
+            continue;
+        MemberImpl *mimpl = impl_of(member);
+        if (mimpl->userName.empty() && !userAtHost.empty())
+            mimpl->userName = userAtHost;
+        if (mimpl->realName.empty() && !realName.empty())
+            mimpl->realName = realName;
+    }
+}
+
 CChatChannel *find_channel(SocketImpl *impl, const std::string &name)
 {
     CChatChannel *channel = NULL;
@@ -576,10 +735,238 @@ void handle_line(CChatSocket *self, SocketImpl *impl, const std::string &text)
             reinterpret_cast<unsigned long>(dup_or_null(token)), 0, 0));
         return;
     }
-    if (line.command == "001") {
-        EnterCriticalSection(&impl->lock);
-        impl->loggedIn = true;
-        LeaveCriticalSection(&impl->lock);
+    if (line.command.size() == 3 && isdigit((unsigned char)line.command[0]) &&
+        isdigit((unsigned char)line.command[1]) &&
+        isdigit((unsigned char)line.command[2])) {
+        /* HandleResultCode (0x1000c7b0): the first numeric after Login
+         * adopts the echoed nick and posts 0xfa3, then dispatches. */
+        int code = atoi(line.command.c_str());
+        const std::vector<std::string> &pa = line.params;
+        if (!impl->loggedIn) {
+            EnterCriticalSection(&impl->lock);
+            impl->loggedIn = true;
+            if (!pa.empty() && !pa[0].empty())
+                impl->nick = pa[0];
+            LeaveCriticalSection(&impl->lock);
+            impl->queue.post(new_message(CWMSG_LOGGED_IN, 0, 0, 0));
+        }
+        switch (code) {
+        case 302:
+        case 312:
+        case 321:
+            return; /* silently dropped by the original's switch */
+        case 311:
+        case 314: {
+            if (pa.size() < 6)
+                break;
+            std::string userAtHost = pa[2] + "@" + pa[3];
+            if (!impl->whoisMemberUpdated) {
+                impl->whoisMemberUpdated = true;
+                fill_member_names(impl, pa[1], userAtHost, pa[5]);
+            }
+            impl->queue.post(new_message(
+                CWMSG_WHOIS_USER,
+                reinterpret_cast<unsigned long>(dup_ptr_or_null(pa[1].c_str())),
+                reinterpret_cast<unsigned long>(dup_or_null(userAtHost)),
+                reinterpret_cast<unsigned long>(dup_ptr_or_null(pa[5].c_str()))));
+            return;
+        }
+        case 313:
+            if (pa.size() < 2)
+                break;
+            impl->queue.post(new_message(
+                CWMSG_WHOIS_OPERATOR,
+                reinterpret_cast<unsigned long>(dup_ptr_or_null(pa[1].c_str())),
+                0, 0));
+            return;
+        case 317:
+            if (pa.size() < 3)
+                break;
+            impl->queue.post(new_message(
+                CWMSG_WHOIS_IDLE,
+                reinterpret_cast<unsigned long>(dup_ptr_or_null(pa[1].c_str())),
+                static_cast<unsigned long>(atol(pa[2].c_str())), 0));
+            return;
+        case 318:
+        case 369:
+            impl->whoisMemberUpdated = false;
+            if (pa.size() < 2)
+                break;
+            impl->queue.post(new_message(
+                CWMSG_WHOIS_END,
+                reinterpret_cast<unsigned long>(dup_ptr_or_null(pa[1].c_str())),
+                0, 0));
+            return;
+        case 319:
+            if (pa.size() < 3)
+                break;
+            impl->queue.post(new_message(
+                CWMSG_WHOIS_CHANNELS,
+                reinterpret_cast<unsigned long>(dup_ptr_or_null(pa[1].c_str())),
+                reinterpret_cast<unsigned long>(dup_ptr_or_null(pa[2].c_str())),
+                0));
+            return;
+        case 352: {
+            if (pa.size() < 8)
+                break;
+            const std::string &flags = pa[6];
+            size_t at = 1;
+            int ircOp = 0;
+            if (at < flags.size() && flags[at] == '*') {
+                ircOp = 1;
+                at++;
+            }
+            char prefix = 0;
+            if (at < flags.size() && (flags[at] == '@' || flags[at] == '+'))
+                prefix = flags[at];
+            std::string trailing = pa[7];
+            size_t space = trailing.find(' ');
+            long hops = atol(trailing.c_str());
+            std::string realName =
+                space == std::string::npos ? "" : trailing.substr(space + 1);
+            std::string userAtHost = pa[2] + "@" + pa[3];
+            unsigned long *record =
+                static_cast<unsigned long *>(calloc(7, 4));
+            if (record) {
+                record[0] = reinterpret_cast<unsigned long>(dup_or_null(userAtHost));
+                std::string shownNick =
+                    (prefix ? std::string(1, prefix) : "") + pa[5];
+                record[1] =
+                    reinterpret_cast<unsigned long>(dup_or_null(shownNick));
+                record[2] =
+                    reinterpret_cast<unsigned long>(dup_ptr_or_null(pa[1].c_str()));
+                record[3] =
+                    reinterpret_cast<unsigned long>(dup_or_null(realName));
+                record[4] = flags.empty() || flags[0] != 'H' ? 1UL : 0UL;
+                record[5] = static_cast<unsigned long>(ircOp);
+                record[6] = static_cast<unsigned long>(hops);
+            }
+            if (!impl->whoMemberUpdated) {
+                impl->whoMemberUpdated = true;
+                fill_member_names(impl, pa[5], userAtHost, realName);
+            }
+            impl->queue.post(new_message(
+                CWMSG_WHO_ITEM, reinterpret_cast<unsigned long>(record), 0, 0));
+            return;
+        }
+        case 315:
+            impl->whoMemberUpdated = false;
+            if (pa.size() < 2)
+                break;
+            impl->queue.post(new_message(
+                CWMSG_WHO_END,
+                reinterpret_cast<unsigned long>(dup_ptr_or_null(pa[1].c_str())),
+                0, 0));
+            return;
+        case 322:
+            if (pa.size() < 3)
+                break;
+            impl->queue.post(new_message(
+                CWMSG_LIST_ITEM,
+                reinterpret_cast<unsigned long>(dup_ptr_or_null(pa[1].c_str())),
+                static_cast<unsigned long>(atoi(pa[2].c_str())),
+                reinterpret_cast<unsigned long>(
+                    pa.size() >= 4 ? dup_ptr_or_null(pa[3].c_str()) : NULL)));
+            return;
+        case 323:
+            impl->queue.post(new_message(CWMSG_LIST_END, 0, 0, 0));
+            return;
+        case 324: {
+            CChatChannel *channel =
+                pa.size() >= 3 ? find_channel(impl, pa[1]) : NULL;
+            if (channel) {
+                std::vector<std::string> args(pa.begin() + 3, pa.end());
+                handle_modes(channel, pa[2], args);
+            }
+            return;
+        }
+        case 331:
+        case 332: {
+            if (pa.size() < 2)
+                break;
+            CChatChannel *channel = find_channel(impl, pa[1]);
+            if (channel) {
+                impl_of(channel)->topic =
+                    code == 332 && pa.size() >= 3 ? pa[2] : "";
+                impl_of(channel)->queue.post(
+                    new_message(CWMSG_TOPIC_CHANGED, 0, 0, 0));
+            }
+            return;
+        }
+        case 353: {
+            if (pa.size() < 4)
+                break;
+            CChatChannel *channel = find_channel(impl, pa[2]);
+            if (channel) {
+                std::string names = pa[3];
+                size_t at = 0;
+                while (at < names.size()) {
+                    size_t sp = names.find(' ', at);
+                    std::string nick = names.substr(
+                        at, sp == std::string::npos ? sp : sp - at);
+                    if (!nick.empty())
+                        find_or_add_member(channel, nick);
+                    at = sp == std::string::npos ? names.size() : sp + 1;
+                }
+            }
+            return;
+        }
+        case 366: {
+            if (pa.size() < 2)
+                break;
+            CChatChannel *channel = find_channel(impl, pa[1]);
+            if (channel && !impl_of(channel)->gotMemberList) {
+                impl_of(channel)->gotMemberList = true;
+                impl_of(channel)->queue.post(
+                    new_message(CWMSG_NAMES_END, 0, 0, 0));
+            } else {
+                impl->queue.post(new_message(
+                    CWMSG_NAMES_END_UNKNOWN,
+                    reinterpret_cast<unsigned long>(
+                        dup_ptr_or_null(pa[1].c_str())),
+                    0, 0));
+            }
+            return;
+        }
+        case 367:
+            if (pa.size() < 3)
+                break;
+            if (CChatChannel *channel = find_channel(impl, pa[1]))
+                impl_of(channel)->queue.post(new_message(
+                    CWMSG_BAN_LIST_ITEM,
+                    reinterpret_cast<unsigned long>(
+                        dup_ptr_or_null(pa[2].c_str())),
+                    0, 0));
+            return;
+        case 368:
+            if (pa.size() < 2)
+                break;
+            if (CChatChannel *channel = find_channel(impl, pa[1]))
+                impl_of(channel)->queue.post(
+                    new_message(CWMSG_BAN_LIST_END, 0, 0, 0));
+            return;
+        case 372:
+        case 375:
+            if (pa.size() < 2)
+                break;
+            impl->queue.post(new_message(
+                code == 372 ? CWMSG_MOTD_LINE : CWMSG_MOTD_START,
+                reinterpret_cast<unsigned long>(dup_ptr_or_null(pa[1].c_str())),
+                0, 0));
+            return;
+        case 376:
+            impl->queue.post(new_message(CWMSG_MOTD_END, 0, 0, 0));
+            return;
+        default:
+            break;
+        }
+        /* HandleServerMessage: 0xfa1, dup of the first token or trailing
+         * text after our nick, the numeric code, no extra string. */
+        impl->queue.post(new_message(
+            CWMSG_SERVER_MESSAGE,
+            reinterpret_cast<unsigned long>(
+                pa.size() >= 2 ? dup_ptr_or_null(pa[1].c_str()) : NULL),
+            static_cast<unsigned long>(code), 0));
         return;
     }
     if (line.command == "JOIN" && !line.params.empty()) {
@@ -606,27 +993,6 @@ void handle_line(CChatSocket *self, SocketImpl *impl, const std::string &text)
             find_or_add_member(channel, nick_of(line.prefix));
         return;
     }
-    if (line.command == "353" && line.params.size() >= 4) {
-        CChatChannel *channel = NULL;
-        EnterCriticalSection(&impl->lock);
-        for (size_t i = 0; i < impl->channels.size(); i++)
-            if (_stricmp(impl_of(impl->channels[i])->name.c_str(),
-                         line.params[2].c_str()) == 0)
-                channel = impl->channels[i];
-        LeaveCriticalSection(&impl->lock);
-        if (channel) {
-            std::string names = line.params[3];
-            size_t at = 0;
-            while (at < names.size()) {
-                size_t sp = names.find(' ', at);
-                std::string nick = names.substr(at, sp == std::string::npos ? sp : sp - at);
-                if (!nick.empty())
-                    find_or_add_member(channel, nick);
-                at = sp == std::string::npos ? names.size() : sp + 1;
-            }
-        }
-        return;
-    }
     if (line.command == "MODE" && line.params.size() >= 2) {
         /* HandleModeMessage -> HandleModes. MODE for a user target is
          * dropped by the channel lookup, as in the original. */
@@ -635,31 +1001,6 @@ void handle_line(CChatSocket *self, SocketImpl *impl, const std::string &text)
             std::vector<std::string> args(line.params.begin() + 2, line.params.end());
             handle_modes(channel, line.params[1], args);
         }
-        return;
-    }
-    if (line.command == "324" && line.params.size() >= 3) {
-        /* Channel-mode reply reaches HandleModes via HandleResultCode. */
-        CChatChannel *channel = find_channel(impl, line.params[1]);
-        if (channel) {
-            std::vector<std::string> args(line.params.begin() + 3, line.params.end());
-            handle_modes(channel, line.params[2], args);
-        }
-        return;
-    }
-    if (line.command == "367" && line.params.size() >= 3) {
-        /* HandleBanList: 0xfbe, +4 dup of the mask; setter/time dropped. */
-        CChatChannel *channel = find_channel(impl, line.params[1]);
-        if (channel)
-            impl_of(channel)->queue.post(new_message(
-                CWMSG_BAN_LIST_ITEM,
-                reinterpret_cast<unsigned long>(dup_ptr_or_null(line.params[2].c_str())),
-                0, 0));
-        return;
-    }
-    if (line.command == "368" && line.params.size() >= 2) {
-        CChatChannel *channel = find_channel(impl, line.params[1]);
-        if (channel)
-            impl_of(channel)->queue.post(new_message(CWMSG_BAN_LIST_END, 0, 0, 0));
         return;
     }
     if (line.command == "PART" && !line.params.empty()) {
@@ -721,16 +1062,18 @@ void handle_line(CChatSocket *self, SocketImpl *impl, const std::string &text)
         }
         return;
     }
-    if ((line.command == "332" && line.params.size() >= 3) ||
-        (line.command == "TOPIC" && line.params.size() >= 2)) {
-        bool numbered = line.command == "332";
-        const std::string &name = line.params[numbered ? 1 : 0];
-        const std::string &topic = line.params[numbered ? 2 : 1];
-        EnterCriticalSection(&impl->lock);
-        for (size_t i = 0; i < impl->channels.size(); i++)
-            if (_stricmp(impl_of(impl->channels[i])->name.c_str(), name.c_str()) == 0)
-                impl_of(impl->channels[i])->topic = topic;
-        LeaveCriticalSection(&impl->lock);
+    if (line.command == "TOPIC" && line.params.size() >= 2) {
+        /* HandleTopicMessage with the numeric flag clear: 0xfc0 carries
+         * a dup of the setter's nick (the 332 form carries 0). */
+        CChatChannel *channel = find_channel(impl, line.params[0]);
+        if (channel) {
+            impl_of(channel)->topic = line.params[1];
+            impl_of(channel)->queue.post(new_message(
+                CWMSG_TOPIC_CHANGED,
+                reinterpret_cast<unsigned long>(
+                    dup_or_null(nick_of(line.prefix))),
+                0, 0));
+        }
         return;
     }
     if ((line.command == "PRIVMSG" || line.command == "NOTICE") &&
@@ -747,7 +1090,8 @@ void handle_line(CChatSocket *self, SocketImpl *impl, const std::string &text)
         LeaveCriticalSection(&impl->lock);
         if (!body.empty() && body[0] == '\x01') {
             /* CTCP diverts exactly as in HandleChannelCTCP/HandleDirectCTCP:
-             * CWMSG +4 points at a 0x18 payload {member, nick, 0, data, len, notice}. */
+             * CWMSG +4 points at a 0x18 payload {member, nick, recipients
+             * (direct only; 0 for channel), data, len, notice}. */
             char *data = NULL;
             int dataLen = 0;
             if (!ctcp_dequote(body, &data, &dataLen))
@@ -770,6 +1114,8 @@ void handle_line(CChatSocket *self, SocketImpl *impl, const std::string &text)
                 impl_of(channel)->queue.post(new_message(
                     CWMSG_CHANNEL_CTCP, reinterpret_cast<unsigned long>(payload), 0, 0));
             } else {
+                payload[2] = reinterpret_cast<unsigned long>(
+                    make_strarray(split_commas(target)));
                 payload[1] = reinterpret_cast<unsigned long>(dup_or_null(sender));
                 impl->queue.post(new_message(
                     CWMSG_DIRECT_CTCP, reinterpret_cast<unsigned long>(payload), 0, 0));
@@ -786,9 +1132,11 @@ void handle_line(CChatSocket *self, SocketImpl *impl, const std::string &text)
                 reinterpret_cast<unsigned long>(dup_or_null(body)),
                 member ? 0 : reinterpret_cast<unsigned long>(dup_or_null(sender))));
         } else {
-            /* HandleDirectMessage: +4 unresolved (0 here), +8 sender, +0xc text. */
+            /* HandleDirectMessage: +4 = NULL-terminated recipient string
+             * array (comma-split targets), +8 sender, +0xc text. */
             impl->queue.post(new_message(
-                static_cast<unsigned short>(CWMSG_DIRECT_MESSAGE + notice), 0,
+                static_cast<unsigned short>(CWMSG_DIRECT_MESSAGE + notice),
+                reinterpret_cast<unsigned long>(make_strarray(split_commas(target))),
                 reinterpret_cast<unsigned long>(dup_or_null(sender)),
                 reinterpret_cast<unsigned long>(dup_or_null(body))));
         }
@@ -928,8 +1276,43 @@ void __cdecl CChatSocket::FreeMessage(tagCWMSG *message)
         break;
     case CWMSG_DIRECT_MESSAGE:
     case CWMSG_DIRECT_MESSAGE + 2:
+        free_strarray(reinterpret_cast<unsigned long *>(message->dwParam1));
         free(reinterpret_cast<void *>(message->dwParam2));
         free(reinterpret_cast<void *>(message->dwParam3));
+        break;
+    case CWMSG_SERVER_MESSAGE:
+    case CWMSG_LIST_ITEM:
+        free(reinterpret_cast<void *>(message->dwParam1));
+        free(reinterpret_cast<void *>(message->dwParam3));
+        break;
+    case CWMSG_WHOIS_USER:
+        free(reinterpret_cast<void *>(message->dwParam1));
+        free(reinterpret_cast<void *>(message->dwParam2));
+        free(reinterpret_cast<void *>(message->dwParam3));
+        break;
+    case CWMSG_WHOIS_CHANNELS:
+        free(reinterpret_cast<void *>(message->dwParam1));
+        free(reinterpret_cast<void *>(message->dwParam2));
+        break;
+    case CWMSG_WHO_ITEM: {
+        unsigned long *record =
+            reinterpret_cast<unsigned long *>(message->dwParam1);
+        if (record) {
+            for (int i = 0; i < 4; i++)
+                free(reinterpret_cast<void *>(record[i]));
+            free(record);
+        }
+        break;
+    }
+    case CWMSG_NAMES_END_UNKNOWN:
+    case CWMSG_WHO_END:
+    case CWMSG_TOPIC_CHANGED:
+    case CWMSG_MOTD_START:
+    case CWMSG_MOTD_LINE:
+    case CWMSG_WHOIS_OPERATOR:
+    case CWMSG_WHOIS_IDLE:
+    case CWMSG_WHOIS_END:
+        free(reinterpret_cast<void *>(message->dwParam1));
         break;
     case CWMSG_DIRECT_CTCP:
     case CWMSG_CHANNEL_CTCP: {
@@ -938,6 +1321,7 @@ void __cdecl CChatSocket::FreeMessage(tagCWMSG *message)
             if (payload[0])
                 reinterpret_cast<CChatMember *>(payload[0])->Release();
             free(reinterpret_cast<void *>(payload[1]));
+            free_strarray(reinterpret_cast<unsigned long *>(payload[2]));
             free(reinterpret_cast<void *>(payload[3]));
             free(payload);
         }
@@ -1505,13 +1889,13 @@ CString CChatMember::GetNickName(void)
     return CString(impl ? impl->nick.c_str() : "");
 }
 
-CString CChatMember::GetRealName(void) { return CString(); }
+CString CChatMember::GetRealName(void) { return CString(impl_of(this)->realName.c_str()); }
 ChatStatus CChatMember::GetStatus(void)
 {
     return static_cast<ChatStatus>(impl_of(this)->status);
 }
 unsigned long CChatMember::GetUserData(void) { return m_userData; }
-CString CChatMember::GetUserNameA(void) { return CString(); }
+CString CChatMember::GetUserNameA(void) { return CString(impl_of(this)->userName.c_str()); }
 long CChatMember::Kick(const char *reason)
 {
     MemberImpl *impl = impl_of(this);

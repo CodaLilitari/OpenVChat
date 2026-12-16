@@ -78,6 +78,8 @@ if (Get-Command python -ErrorAction SilentlyContinue) {
         if (-not $listening) { throw 'fakeircd did not start listening' }
         & .\build\check-bin\check.exe modes $mport $log
         if ($LASTEXITCODE) { throw "modes check failed ($LASTEXITCODE)" }
+        & .\build\check-bin\check.exe numerics $mport
+        if ($LASTEXITCODE) { throw "numerics check failed ($LASTEXITCODE)" }
     } finally {
         Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
     }
