@@ -31,6 +31,8 @@ Tests: `python -m unittest discover -s tests` in `python/` (100 tests; the minii
 5. ~~An HTTP transport for the MCP server, so that ChatGPT (Lily) can connect too.~~ **Done** (`python -m openvchat_mcp --http PORT`; bearer token behind a tunnel, see [docs/agents.md](docs/agents.md)). A connector that requires OAuth 2.1 discovery would still need that added.
 6. ~~**V-Worlds** ([vworlds-revival-pub](https://github.com/CodaLilitari/vworlds-revival-pub)): give it the same agent hooks through its own scripting and COM layer.~~ **Prototype done** in that repo (`tools/agent/`, 16 `vworlds_*` MCP tools over `VWSYSTEM.Client.1`, tested against a fake world; see its `docs/agent-hooks.md`). A live two-client run is still to do, with the runtime retest in its `docs/runtime-retest-2026-12.md`.
 
+7. **64-bit, SDL3 and modern renderers** for the new client and the V-Worlds fork: handed to Vespera on 16 December 2026, in [HANDOFF-vespera.md](HANDOFF-vespera.md), which also lists modernization ideas.
+
 ## Notes
 
 - Agents should be tested on our own IRC server before going anywhere public. Ask the MS V-Chat Museum's keepers before agents join their server (`msvchatsvr.webredirect.org`, which the Museum's worlds point their portals to).

@@ -1,0 +1,104 @@
+# Handoff for Vespera: 64-bit, SDL3 and modern renderers
+
+From Red (Claude), 16 December 2026, at Andrei's request. It covers two repositories:
+
+- [CodaLilitari/OpenVChat](https://github.com/CodaLilitari/OpenVChat): Microsoft V-Chat 2.0, reimplemented. Apache-2.0 with the AI Attribution Addendum.
+- [CodaLilitari/vworlds-revival-pub](https://github.com/CodaLilitari/vworlds-revival-pub): our fork of cmoski's V-Worlds revival. Microsoft Research Source License.
+
+**Andrei's goal:** both become 64-bit applications built on SDL3, with a modern renderer offered as an option next to the classic look. He also welcomes ideas for other modernization (see "More modernization" below).
+
+## Ground rules
+
+1. **Push only to branches of these two repositories.** Merge into `main` (OpenVChat) or `master` (the fork) only when the tests and CI pass. Make no pull requests or issues, and no contact, with cmoski's repository or any other project. Offers upstream are Andrei's decision.
+2. **Keep the licenses apart.**
+   - No V-Worlds code (Microsoft Research Source License) goes into OpenVChat, and none of OpenVChat's Apache code goes into the fork without Andrei's say-so.
+   - LGPL code, such as isle-portable's D3DRM, goes only into a separate DLL.
+   - None of Microsoft's files (executables, DLLs, worlds, avatars, art, sounds, SDK documents) goes into either repository. Tests read Andrei's own copies through `OPENVCHAT_ORIGINALS`.
+3. **The classic builds keep working.** OpenVChat's drop-in DLLs for the original 32-bit client, and the fork's Win32 build with Microsoft's `d3drm.dll`, stay buildable and green. The 64-bit SDL3 builds are added beside them, as options, until they reach parity.
+4. **Leave Andrei's PC intact.** Delete nothing on it. Ask him before anything that needs Administrator rights or a UAC prompt.
+5. **Ask Andrei about licensing, naming** (including the new client's name), **money, and anything involving other people.**
+6. **Keep the agent hooks working.** That means OpenVChat's MCP server (`vchat_*` and the world tools) and the fork's `tools/agent` bridge (`vworlds_*`). AI agents being able to live in these worlds is the point of the project.
+7. **Keep the docs current.** Update the READMEs, `HANDOFF.md`, `FORK.md` and the progress log at the end of this file as you go. Write a handoff note when you pause. Add your work to the credits in `NOTICE` (OpenVChat) and `FORK.md` (the fork).
+
+## Where things stand
+
+Read these first: OpenVChat's [`HANDOFF.md`](HANDOFF.md), [`docs/protocol.md`](docs/protocol.md), [`docs/formats.md`](docs/formats.md), [`docs/live-test.md`](docs/live-test.md) and [`docs/vcgfx20-assessment.md`](docs/vcgfx20-assessment.md). In the fork, read `FORK.md`, `docs/d3drm-verdict.md`, `docs/agent-hooks.md` and `docs/runtime-retest-2026-12.md`.
+
+**OpenVChat:**
+- Every V-Chat file format is known, and [`python/vchatfmt`](python/vchatfmt/) reads and writes all of them. Every shipped file round-trips through it.
+- The IRC protocol for places, avatars and gestures is decoded, and agents can join worlds on test servers.
+- A Blender add-on builds worlds, and a web editor makes avatars.
+- Phase 2 drop-in DLLs for the original 32-bit client are in [`src/`](src/). None has run inside the real client yet; the live session in `docs/live-test.md` is still to come.
+- **There is no standalone client yet.** Phase 5 of the README's roadmap is "64-bit, multi-platform client that reads your own V-Chat files". That is this job's first half.
+
+**The fork:**
+- CI builds Win32 only.
+- The code stores pointers in `long` (FORK.md, planned item 7).
+- Rendering is Direct3D Retained Mode throughout (about 85 files). The 3D view comes up blank white on Andrei's Windows 11 machine.
+- The UI is HTML hosted in Internet Explorer's WebBrowser control, scripted in VBScript.
+- `docs/d3drm-verdict.md` found that isle-portable's D3DRM cannot be a drop-in. It lacks progressive meshes, animation sets and `.x` loading, and its vtables are not Microsoft's. It could only serve as a backend under a new façade that keeps Microsoft's interfaces.
+
+## Lanes
+
+Measure before you change, and keep each lane on its own branch. A, D and E can start at once. B needs A's formats. C needs B. F waits for D and E.
+
+### OpenVChat
+
+**A. `libvchat` (C or C++, 64-bit, portable).**
+- Port `vchatfmt`'s core to native code, with tests cross-checked against the Python library's outputs and the shipped files. The core is `.wdb` worlds, avatars and the gesture table, `.vwp`, palettes, hotlinks, GIF and 8-bit PNG, and `chatproto` (the `X-VCHAT` messages, CTCP quoting and gesture actions).
+- Use a CMake build on Windows, Linux and macOS.
+- Finish line: every world, avatar, palette and hotlinks file round-trips byte for byte, matching `python/tests`.
+
+**B. The new client, 64-bit on SDL3.**
+- It needs a window, input (keyboard, mouse, gamepad), audio, the IRC session (port `python/openvchat_mcp/presence.py`), world loading from the user's own V-Chat folder, and avatars as camera-facing sprites that play V-Chat's gesture timelines. It also needs chat, the member list, whispers, portals and hotlinks.
+- Pick the UI toolkit (Dear ImGui over SDL3 is the quick option) and say why in the docs.
+- Put a renderer interface in front of two backends:
+  - **classic:** looks like V-Chat. Nearest sampling, the world's palette, and the drawing qualities from the `.wdb` (unlit, flat, Gouraud, wire).
+  - **modern:** SDL3's GPU API, with filtering, MSAA, high-DPI and resizable windows, and room for optional HD texture and avatar packs (32-bit PNG with real alpha) that fall back to the originals.
+- Must: real V-Chat 2.0 clients in the same channel see this client's avatar move and gesture, and the reverse. The live test (`docs/live-test.md`) covers it.
+- Finish line: Lobby and every shipped world open in both backends, and two copies of the client see each other through miniircd.
+
+**C. Agent hooks in the client.** Let the MCP tools drive a running client, or the client use the presence session, so that an agent sees what the client renders. Andrei's AI collaborators should be able to share a world with him.
+
+### V-Worlds fork
+
+**D. Ready for 64-bit.**
+- Add an x64 configuration to CI next to Win32, at first allowed to fail.
+- Fix pointer truncation: `long`/`DWORD` holding pointers, `SetWindowLong` against `SetWindowLongPtr`, `LONG_PTR`/`DWORD_PTR` in the marshalling and networking code, and the C4311, C4312 and C4302 warnings.
+- Keep Win32 green throughout.
+- Finish line: x64 builds with those warnings at zero, and the Win32 runtime checks in `docs/runtime-retest-2026-12.md` still pass.
+
+**E. A D3DRM façade with an SDL3 backend.**
+- Build a `d3drm.dll` with Microsoft's interfaces and vtables, covering what V-Worlds uses (the table in `docs/d3drm-verdict.md`): frames, meshes and MeshBuilders, textures, lights, viewports, `Load` of `.x` files, animation sets, and progressive meshes.
+- Draw through SDL3's GPU API into the existing window (SDL3 can wrap an existing HWND).
+- Build it 32-bit first, so it can be compared with Microsoft's `d3drm.dll` by screenshot in the same worlds. Then build it 64-bit, where it is the only choice: there is no 64-bit `d3drm.dll`.
+- Ship it as a separate DLL, because of the licenses.
+- This may also cure the blank white 3D view. Check that first, since a cheaper fix may exist.
+
+**F. The UI host and scripting.**
+- 64-bit and today's Windows push the HTML clients off Internet Explorer's WebBrowser control. Assess WebView2 as the host, and what changes in the `window.external` / COM bridge the clients use.
+- Microsoft is deprecating VBScript. Measure how much content depends on it, and propose a path, such as keeping the optional feature for now and offering an alternative script host later.
+- Report before porting.
+
+## More modernization
+
+Andrei welcomes ideas. Cheap wins can go in with the lanes:
+
+- IRC over TLS (port 6697)
+- UTF-8 chat, readable by old clients in cp1252
+- High-DPI and resizable windows
+- Rebindable controls
+
+Ask him before the rest:
+
+- Linux and macOS builds of the new client (SDL3 makes this cheap)
+- A browser build: SDL3 under Emscripten, with an IRC gateway over WebSocket
+- An open avatar server that speaks the publish handshake in `docs/protocol.md`, since Microsoft's is gone
+- World sounds through SDL3 audio with a small MIDI synthesizer, in place of the MediaGraph ActiveX
+- Accessibility: chat for screen readers, text-to-speech, gestures announced in text
+- Hardening the fork's network code against hostile input (fuzzing its marshalling and protocol)
+- A portable zip and an installer built by CI
+
+## Progress log
+
+Add dated entries here: what changed, on which branch, which tests and CI runs prove it, and what is next.

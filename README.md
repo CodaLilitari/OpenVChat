@@ -58,7 +58,7 @@ Two constraints are already known:
 | 2. Drop-ins | `vchcomp`, `vchpng` and `vchathlp` first, each matching the original byte for byte in tests. Then `chatwrap`, then `vcgfx20` | first three done; `chatwrap` complete but untried in the client; `vcgfx20` a skeleton ([`src/`](src/)) |
 | 3. Hook | Replace `vchat20.exe` functions in batches, with a replacement ledger | — |
 | 4. Modernize | TLS and today's IRC servers in `chatwrap`, renderer, sound | — |
-| 5. Standalone | 64-bit, multi-platform client that reads your own V-Chat files | — |
+| 5. Standalone | 64-bit, multi-platform client on SDL3 that reads your own V-Chat files, with a classic and a modern renderer | handed to Vespera ([HANDOFF-vespera.md](HANDOFF-vespera.md)) |
 
 Alongside the client phases, a second track covers content:
 
