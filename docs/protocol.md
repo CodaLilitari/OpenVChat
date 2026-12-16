@@ -53,6 +53,17 @@ The receiver loads the named file from the world's `Avatars` folder, `Shared\Ava
 
 **Private avatar** (type 2): the same fields, scrambled, plus two trailing bytes. The sender (`0x0041842b`) draws two key bytes (each 1 to 254), XORs everything after the four-byte header with a keystream seeded from the sender's nickname, the channel's name and those two bytes as a string (`0x0041838b`), appends the key bytes in the clear, and only then counts the checksum. The keystream (`0x00418bd8`, `0x00418c0a`) starts at `0x11`, adds each seed byte as a signed char, throws one step away, then steps `state = state * 0x343FD + 0x269EC3` using bits 16–23 of the state. `chatproto.encode_avatar`/`decode` implement this (they take the sender's nick and channel), with a round-trip test in `python/tests/test_presence.py`.
 
+## Custom avatars: publish and download
+
+Publishing an avatar ("avatar server" in the UI; recent servers kept in `MRUAvatarServers`) is an HTTP handshake around an FTP upload, all read from `vchat20.exe`:
+
+1. **Publish request** (`0x00427adf`, sent by the WinInet helper at `0x00426fc9`, `Accept: */*`): HTTP GET `<server>Publish?FileName=<name>&Replace=0|1`, plus `&PubName=<name>&Cookie=<decimal>&Pwd=<scrambled>&NewPub=1` when publishing under a publisher name. File names and publisher names go through the encoder at `0x00417d44`; `Pwd` is the password scrambled with the cookie's four bytes as the key (`0x004177a9`, the same scramble family as the private-avatar message) and then encoded the same way.
+2. **Server reply**: plain text parsed at `0x004285e3` after a `FILE SERVER RESPONSE` marker, as `key=value` lines: `Result`, `Cookie`, `ServerType`, `IsStaging`, `UploadTo` (an FTP URL), `UploadSignature`, `AvailableURL`. Upload only proceeds on a good `Result`.
+3. **FTP upload** (`0x004274ac`): the `UploadTo` URL is parsed with `AfxParseURL`, opened as an anonymous WinInet FTP connection, and the file is streamed binary in 4 KB chunks to the URL's path.
+4. **Completion notice**: HTTP GET `<server>?UploadComplete?` plus an `UploadSignature=<decimal>` stamp (computed by `0x00417781` from a per-publish byte through the LCG at `0x00417856`). Staging servers hold the avatar for human validation before anyone can download it (the strings beside `0x004872e6` say so).
+
+Downloading is the mirror image without the handshake: the client fetches an avatar file (or an avatar list, `avatars.lst`) by ordinary HTTP/FTP URL (the dialog at `0x0040ba55` gives `http://vchat.microsoft.com/avatars/avatars.lst` and `ftp://someplace.com/janedoe/avatars/JaneDoe$FirstAv.png` as its examples) into its cache, using a tick-named `VCH%04X.TMP` temporary *directory* under it (`0x00407517`). An agent never needs any of this to be seen: shipped avatar names resolve locally on receivers, as above.
+
 ## Quoting
 
 `chatwrap.dll` quotes the whole CTCP body twice before sending it (`0x100090e0`):
@@ -64,4 +75,4 @@ It then wraps the body in `0x01` bytes and sends it as a `PRIVMSG` (or a `NOTICE
 
 ## Still unknown
 
-- How custom avatars travel: the `VCH%04X.TMP` files, `MRUAvatarServers` and `UploadSignature` point to an avatar server.
+- The avatar-server side of publishing: what the `Result`/`ServerType` codes mean, the `avatars.lst` list format, and whether any server still answers. The client side above is complete enough to reimplement against; pinning the rest needs a live or archived server, not more client reading.
