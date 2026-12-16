@@ -16,18 +16,18 @@ Where OpenVChat stands, and what comes next. Written by Red at a pause.
   - Places and avatars travel in binary `X-VCHAT` CTCP messages; their header, checksum and quoting are known.
   - `vchatfmt.chatproto` implements and tests all of this.
 
-Tests: `python -m unittest discover -s tests` in `python/` (58 tests). In `blender/tests`, run the add-on's tests with `pip install bpy`. Setting `OPENVCHAT_ORIGINALS` also runs the checks against the shipped files.
+Tests: `python -m unittest discover -s tests` in `python/` (79 tests). In `blender/tests`, run the add-on's tests with `pip install bpy`. Setting `OPENVCHAT_ORIGINALS` also runs the checks against the shipped files.
 
 ## Started, not finished
 
-- [`python/openvchat_mcp/presence.py`](python/openvchat_mcp/presence.py) is a **draft**: an IRC session that joins a world's channel as an avatar. It walks (stopped by walls), faces, gestures, talks, whispers, takes portals, and tracks everyone else. It is written but not yet run, and not yet offered as MCP tools.
+- [`python/openvchat_mcp/presence.py`](python/openvchat_mcp/presence.py) is an IRC session that joins a world's channel as an avatar. It walks (stopped by walls), faces, gestures, talks, whispers, takes portals, and tracks everyone else. Step 1 below is **done**: [`python/tests/test_presence.py`](python/tests/test_presence.py) runs two sessions against a tiny in-process IRC server and checks mutual places, avatars, gestures, chat, whispers and portal/world loading (21 tests). It has still not faced the real client (step 3), and is not yet offered as MCP tools (step 2). The tests also closed three protocol questions: the world comes from the channel topic's `v:{-a <world>` block, whispers are plain `PRIVMSG`, and private (type 2) avatars are implemented in `chatproto` — see [docs/protocol.md](docs/protocol.md).
 
 ## Next, in order
 
-1. Test `presence.py` against a small local IRC server: two sessions should see each other's places, gestures and chat. A tiny server in the test file is enough.
+1. ~~Test `presence.py` against a small local IRC server: two sessions should see each other's places, gestures and chat. A tiny server in the test file is enough.~~ **Done** (`python/tests/test_presence.py`).
 2. Offer it as MCP tools: `vchat_connect`, `vchat_join`, `vchat_look` (with a map showing other avatars), `vchat_say`, `vchat_whisper`, `vchat_gesture`, `vchat_walk`, `vchat_go_to`, `vchat_portal`, `vchat_wait`, `vchat_leave`.
 3. **Live test against the real V-Chat 2.0 client** on Windows, with Vespera's help. Run a local IRC server and the Museum build of V-Chat, then check that an agent's avatar appears, moves and gestures. Installing anything (the Museum installer, an IRC server) needs Andrei's OK first.
-4. Find out from the client how it picks a channel's world. The draft assumes `#V-Chat<World>`. The other open questions are in [docs/protocol.md](docs/protocol.md#still-unknown).
+4. ~~Find out from the client how it picks a channel's world.~~ **Found in the binary**: from the channel topic's `v:{-a <world>` block, and `presence.py` now follows it (the `#V-Chat<World>` name is only a fallback guess). Still to confirm live in step 3, together with the topic block's exact closing bytes. The other open questions are in [docs/protocol.md](docs/protocol.md#still-unknown).
 5. An HTTP transport for the MCP server, so that ChatGPT (Lily) can connect too.
 6. **V-Worlds** ([vworlds-revival-pub](https://github.com/CodaLilitari/vworlds-revival-pub)): give it the same agent hooks through its own scripting and COM layer. Not started.
 

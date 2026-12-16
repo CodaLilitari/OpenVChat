@@ -1,7 +1,8 @@
 """Being in a V-Chat world: an IRC session that speaks V-Chat's avatar messages.
 
-STATUS: DRAFT. Written from the protocol in docs/protocol.md but not yet run against
-an IRC server or the real client, and not yet offered as MCP tools. See HANDOFF.md.
+STATUS: tested against the tiny IRC server in tests/test_presence.py (two Sessions
+seeing each other's places, gestures, chat, whispers and portal travel), but not yet
+run against the real client, and not yet offered as MCP tools. See HANDOFF.md.
 
 A Session joins a channel the way V-Chat 2.0 does: it announces an avatar and a
 place, answers newcomers directly, plays gestures as chat actions and walks by
@@ -55,6 +56,21 @@ class Member:
         if self.last_gesture:
             out["last_gesture"] = self.last_gesture
         return out
+
+
+def topic_world(topic):
+    """The world a channel topic names, or None: V-Chat reads it from a v:{-a <world> block
+    in the topic (vchat20.exe 0x00414cff, built by 0x004060ab), never from the channel's name."""
+    if not topic:
+        return None
+    mark = topic.find("v:{")
+    if mark < 0:
+        return None
+    tokens = topic[mark + 3:].split()
+    for i, token in enumerate(tokens[:-1]):
+        if token.lower() == "-a":
+            return tokens[i + 1].rstrip("}").strip() or None
+    return None
 
 
 def _crosses(a, b, c, d):
@@ -212,6 +228,17 @@ class Session:
     def _same(self, a, b):
         return a.lower() == b.lower()
 
+    def _same_server(self, server):
+        """Is a portal's server the one this session is on? localhost and 127.0.0.1 are one host,
+        and an empty server in a hotlink means this one."""
+        local = ("localhost", "127.0.0.1", "::1", "[::1]")
+        server = (server or "").strip().lower()
+        if not server:
+            return True
+        if server in local and self.server.lower() in local:
+            return True
+        return self._same(server, self.server)
+
     def _handle(self, line):
         nick, command, params = self._parse(line)
         text = lambda b: b.decode("cp1252", "replace")          # noqa: E731
@@ -229,12 +256,13 @@ class Session:
                 self.send(f"NICK {self.nick}")
         elif command == "ERROR":
             self.error = text(params[-1]) if params else "the server ended the session"
-        elif command == "JOIN":
+        elif command == "JOIN" and params:
             channel = text(params[0])
             if self._same(nick, self.nick):
                 with self.lock:
+                    if self.channel is not None and not self._same(self.channel, channel):
+                        self.members = {}          # a new channel; NAMES may already have filled this one
                     self.channel, self.joined = channel, True
-                    self.members = {}
                     self.changed.notify_all()
             else:
                 with self.lock:
@@ -247,7 +275,7 @@ class Session:
                     name = name.lstrip("@+%&~.")
                     if name and not self._same(name, self.nick):
                         self.members.setdefault(name.lower(), Member(name))
-        elif command in ("PART", "KICK"):
+        elif command in ("PART", "KICK") and params:
             who = text(params[1]) if command == "KICK" and len(params) > 1 else nick
             if self._same(who, self.nick):
                 with self.lock:
@@ -272,6 +300,9 @@ class Session:
                     m.nick = new
                     self.members[new.lower()] = m
             self._event("renamed", who=nick, now=new)
+        elif command in ("332", "TOPIC") and len(params) >= 2:
+            # 332 is "<nick> <channel> :<topic>", TOPIC "<channel> :<topic>": the topic is last either way.
+            self._topic(text(params[-1]))
         elif command in ("PRIVMSG", "NOTICE") and len(params) >= 2:
             self._message(nick, text(params[0]), params[1], command == "NOTICE")
         elif command in ("404", "473", "474", "475", "471", "403"):
@@ -287,9 +318,19 @@ class Session:
         if found:
             tag, data = found
             if tag == chatproto.CTCP_TAG:
-                note = chatproto.decode(data)
-                if note is None or member is None:
+                note = chatproto.decode(data, nick=nick,
+                                        channel=target if not to_me else self.channel)
+                if note is None:
                     return
+                if member is None:
+                    # Their first place can beat the NAMES list that would name them; a real
+                    # client's places must not be dropped for arriving early.
+                    if not nick or self._same(nick, self.nick):
+                        return
+                    member = Member(nick)
+                    with self.lock:
+                        self.members.setdefault(nick.lower(), member)
+                        member = self.members[nick.lower()]
                 with self.lock:
                     member.vchat = True
                     if isinstance(note, chatproto.Place):
@@ -334,22 +375,46 @@ class Session:
         if not target:
             return
         if self.avatar:
-            self._vchat(target, chatproto.encode_avatar(chatproto.AvatarNote(self.avatar)))
+            # A .vwp avatar travels scrambled, as the client sends it (0x004184cc).
+            note = chatproto.AvatarNote(self.avatar, private=self.avatar.lower().endswith(".vwp"))
+            self._vchat(target, chatproto.encode_avatar(note, nick=self.nick, channel=self.channel))
         self._vchat(target, chatproto.encode_place(self.me))
 
     # ---- what an agent can do ----------------------------------------------------------------------
 
-    def resolve_world(self, channel):
-        """The world folder a channel shows: V-Chat's channels are named #V-Chat and the world's name."""
+    def _folder_named(self, names):
         if not self.worlds_root:
             return None
-        name = channel.lstrip("#&%+")
-        candidates = [name, re.sub(r"(?i)^v-?chat", "", name)]
+        wanted = [n.lower() for n in names if n]
         for folder in worldfolder.find_worlds(self.worlds_root):
             base = folder.rstrip("\\/").replace("\\", "/").split("/")[-1].lower()
-            if base in [c.lower() for c in candidates if c]:
+            if base in wanted:
                 return folder
         return None
+
+    def resolve_world(self, channel):
+        """The world folder a channel shows, by the Museum's #V-Chat<World> naming. The real
+        client takes the world from the channel topic instead (see _topic); this stays as the
+        guess to use before the topic arrives, and for servers that set no V-Chat topic."""
+        name = channel.lstrip("#&%+")
+        return self._folder_named([name, re.sub(r"(?i)^v-?chat-?", "", name)])
+
+    def _topic(self, topic):
+        """A channel topic: when it carries V-Chat's v:{-a <world> block, that world is the one
+        the channel shows, so load it (the topic only arrives after the JOIN that guessed)."""
+        name = topic_world(topic)
+        if not name or (self.world and self._same(self.world.name, name)):
+            return
+        folder = self._folder_named([name])
+        if not folder:
+            return
+        try:
+            world = worldfolder.open_world(folder)
+        except Exception:
+            return
+        with self.lock:
+            self.world = world
+        self._event("world", world=world.name, text=f"the channel topic shows {world.name}")
 
     def join(self, channel, world=None, timeout=15.0):
         if not channel.startswith(("#", "&", "%", "+")):
@@ -389,17 +454,24 @@ class Session:
         if not self.joined:
             raise PresenceError("not in a channel; join one first")
 
+    @staticmethod
+    def _clean(words):
+        """One line of plain chat: no line breaks, and no \\x01, which would forge a CTCP message."""
+        return " ".join(str(words).replace("\x01", " ").splitlines())
+
     def say(self, words):
         self._need_channel()
-        words = " ".join(str(words).split("\n"))
+        words = self._clean(words)
         for i in range(0, len(words), 400):
             self.send(f"PRIVMSG {self.channel} :{words[i:i + 400]}")
         self._event("said", who=self.nick, text=words)
 
     def whisper(self, nick, words):
+        # V-Chat whispers with a plain PRIVMSG to the member (chatwrap.dll 0x10006be0);
+        # there is no IRCX WHISPER in either binary.
         if self.closed:
             raise PresenceError("not connected")
-        self.send(f"PRIVMSG {nick} :{' '.join(str(words).splitlines())[:400]}")
+        self.send(f"PRIVMSG {nick} :{self._clean(words)[:400]}")
         self._event("whispered", to=nick, text=words)
 
     def gesture(self, name):
@@ -413,7 +485,7 @@ class Session:
 
     def act(self, words):
         self._need_channel()
-        self.send(f"PRIVMSG {self.channel} :\x01ACTION {' '.join(str(words).splitlines())[:400]}\x01")
+        self.send(f"PRIVMSG {self.channel} :\x01ACTION {self._clean(words)[:400]}\x01")
         self._event("action", who=self.nick, text=words)
 
     def face(self, bearing):
@@ -441,7 +513,7 @@ class Session:
         dist = math.hypot(end[0] - start[0], end[1] - start[1])
         stopped = None
         t = self._blocked(start, end)
-        if t is not None:
+        if t is not None and dist > 1e-6:
             keep = max(0.0, t * dist - 0.3)
             end = (start[0] + (end[0] - start[0]) * keep / dist, start[1] + (end[1] - start[1]) * keep / dist)
             stopped = "a wall"
@@ -495,7 +567,7 @@ class Session:
         if not link.enabled:
             raise PresenceError(f"{name} is switched off")
         self.go_to(name)
-        if not self._same(link.server, self.server) and link.server not in ("", "localhost"):
+        if not self._same_server(link.server):
             self._event("portal", text=f"{name} leads to {link.channel} on another server, {link.server}")
             return {"portal": name, "leads_to": link.channel, "server": link.server,
                     "note": "That channel is on another server: connect there to follow it."}
@@ -510,7 +582,8 @@ class Session:
     def status(self):
         with self.lock:
             me = self.me
-            out = {"nick": self.nick, "server": f"{self.server}:{self.port}", "connected": not self.closed,
+            out = {"nick": self.nick, "server": f"{self.server}:{self.port}",
+                   "connected": self.registered and not self.closed,
                    "channel": self.channel if self.joined else None,
                    "world": self.world.name if self.world else None,
                    "me": {"at": [round(me.x, 2), round(me.y, 2), round(me.z, 2)],

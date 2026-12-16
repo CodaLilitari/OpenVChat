@@ -19,14 +19,22 @@ more away from its own.
   south); the client makes the direction (cos, 0, sin) from it (0x004336c8).
 - Type 1, a public avatar: a u32 (the sender's IPv4 address from gethostbyname, in
   network order; 0 is fine), the avatar's file name and a 0 byte, then a u16.
-- Type 2, a private avatar: the same, scrambled with a keystream seeded from the
-  sender's nickname and the channel. Not written here.
+- Type 2, a private avatar: the same fields, scrambled. The sender (0x0041842b)
+  draws two key bytes (each 1 to 254), XORs everything after the four-byte header
+  with a keystream seeded from the sender's nickname, the channel's name and those
+  two bytes as a string (0x0041838b), then appends the key bytes in the clear; the
+  checksum is counted over the scrambled bytes, trailer included. The keystream
+  (0x00418bd8, 0x00418c0a) starts at 0x11, adds each seed byte as a signed char,
+  throws one step away, then steps state = state * 0x343FD + 0x269EC3 and uses
+  bits 16 to 23 of the state. Encoding and decoding one needs the sender's nick
+  and channel, so encode_avatar and decode take them.
 
 Binary data is CTCP-quoted twice before it goes out (chatwrap.dll 0x10009170 and
 0x100091c0): first 0x01 becomes backslash a and backslash becomes two backslashes;
 then NUL, LF, CR and 0x10 become 0x10 followed by 0, n, r or 0x10.
 """
 import math
+import os
 import struct
 from dataclasses import dataclass
 from typing import Optional
@@ -84,18 +92,61 @@ def encode_place(place: Place) -> bytes:
                  + bytes((place.heading % 256,)))
 
 
-def encode_avatar(note: AvatarNote) -> bytes:
-    if note.private:
-        raise ValueError("private avatars are not supported here")
+def _keystream(nick, channel, key, count):
+    """The private-avatar keystream (0x00418bd8 seeding, 0x00418c0a stepping, 0x00417edf XOR)."""
+    seed = nick.encode("cp1252", "replace")
+    if channel:
+        seed += channel.encode("cp1252", "replace")
+    seed += bytes(key)
+    state = 0x11
+    for b in seed:
+        state = (state + (b - 256 if b >= 128 else b)) & 0xFFFFFFFF
+
+    def step():
+        nonlocal state
+        state = (state * 0x343FD + 0x269EC3) & 0xFFFFFFFF
+        return (state >> 16) & 0xFF
+
+    step()                                   # the first step is thrown away
+    return bytes(step() for _ in range(count))
+
+
+def encode_avatar(note: AvatarNote, nick=None, channel=None, key=None) -> bytes:
     name = note.file.encode("cp1252")
     if b"\0" in name:
         raise ValueError("an avatar file name cannot hold a NUL")
-    return _seal(bytes((PUBLIC_AVATAR, VERSION, ord("U"), 0)) + struct.pack("<I", note.address & 0xFFFFFFFF)
-                 + name + b"\0" + struct.pack("<H", note.extra & 0xFFFF))
+    body = struct.pack("<I", note.address & 0xFFFFFFFF) + name + b"\0" + struct.pack("<H", note.extra & 0xFFFF)
+    if not note.private:
+        return _seal(bytes((PUBLIC_AVATAR, VERSION, ord("U"), 0)) + body)
+    if not nick:
+        raise ValueError("a private avatar needs the sender's nick (and channel) for its keystream")
+    if key is None:
+        key = bytes(b % 254 + 1 for b in os.urandom(2))
+    if len(key) != 2 or not all(1 <= b <= 254 for b in key):
+        raise ValueError("a private avatar's key is two bytes, each 1 to 254")
+    stream = _keystream(nick, channel, key, len(body))
+    scrambled = bytes(b ^ s for b, s in zip(body, stream))
+    return _seal(bytes((PRIVATE_AVATAR, VERSION, ord("U"), 0)) + scrambled + bytes(key))
 
 
-def decode(data: bytes):
-    """A Place or an AvatarNote from an X-VCHAT message's data, or None if V-Chat would ignore it."""
+def _avatar_fields(body, private):
+    """The AvatarNote in an avatar message's (unscrambled) body, or None."""
+    if len(body) < 5:
+        return None
+    address, = struct.unpack_from("<I", body, 0)
+    end = body.find(b"\0", 4)
+    if end < 0:
+        return None
+    extra = struct.unpack_from("<H", body, end + 1)[0] if len(body) >= end + 3 else 0
+    return AvatarNote(body[4:end].decode("cp1252", "replace"), address, extra, private)
+
+
+def decode(data: bytes, nick=None, channel=None):
+    """A Place or an AvatarNote from an X-VCHAT message's data, or None if V-Chat would ignore it.
+
+    A private avatar (type 2) unscrambles only with the sender's nick (and the
+    channel it was sent in); without them it still decodes to an empty private note.
+    """
     if len(data) < 4 or data[2] != ord("U") or _checksum(data) != data[3]:
         return None
     if abs(data[1] - VERSION) >= 10:
@@ -108,17 +159,14 @@ def decode(data: bytes):
         if not all(math.isfinite(v) for v in (x, y, z)):
             return None
         return Place(x, y, z, data[16])
-    if kind in (PUBLIC_AVATAR, PRIVATE_AVATAR):
-        if kind == PRIVATE_AVATAR:
+    if kind == PUBLIC_AVATAR:
+        return _avatar_fields(data[4:], False)
+    if kind == PRIVATE_AVATAR:
+        if not nick or len(data) < 7:
             return AvatarNote("", private=True)
-        if len(data) < 9:
-            return None
-        address, = struct.unpack_from("<I", data, 4)
-        end = data.find(b"\0", 8)
-        if end < 0:
-            return None
-        extra = struct.unpack_from("<H", data, end + 1)[0] if len(data) >= end + 3 else 0
-        return AvatarNote(data[8:end].decode("cp1252", "replace"), address, extra)
+        body, key = data[4:-2], data[-2:]
+        stream = _keystream(nick, channel, key, len(body))
+        return _avatar_fields(bytes(b ^ s for b, s in zip(body, stream)), True) or AvatarNote("", private=True)
     return None
 
 

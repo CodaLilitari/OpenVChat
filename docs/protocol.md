@@ -4,9 +4,11 @@ How V-Chat 2.0.0.220 shows avatars, places and gestures to other users. It was r
 
 V-Chat runs over ordinary IRC (and Microsoft's IRCX when the server offers it). A world is a channel. Everything below travels in `PRIVMSG` lines, either to the channel or to one member.
 
+**Which world a channel shows** comes from the channel **topic**, never from the channel's name: on a topic change the client (`0x0040ed37` → `0x00417072`) looks for a `v:{` block whose `-a` token names the world (parser `0x00414cff`; the client's own topic builder `0x004060ab` writes `v:{-a <world> …`). With no such token the channel is chat-only. The Museum's `#V-Chat<World>` channel names are a server-side convention. `python/openvchat_mcp/presence.py` follows the topic the same way (`presence.topic_world`, tested in `python/tests/test_presence.py`), keeping the channel-name guess only until a topic arrives.
+
 ## Chat and gestures
 
-Chat is plain `PRIVMSG` text.
+Chat is plain `PRIVMSG` text. So is a **whisper**: one `PRIVMSG` per recipient (`chatwrap.dll` `0x10006be0`); neither binary contains an IRCX `WHISPER`.
 
 Gestures are CTCP `ACTION`s with fixed words. A V-Chat client that sees one of these words plays the matching gesture on the sender's avatar (`0x0040f064`, word table at `0x0046fe88`):
 
@@ -47,7 +49,7 @@ A client broadcasts its place to the channel. Each broadcast is rate-limited, an
 
 The receiver loads the named file from the world's `Avatars` folder, `Shared\Avatars` or its cache (`0x004331b6`). An agent that uses one of the shipped avatars needs no file transfer.
 
-**Private avatar** (type 2): the same fields plus two more bytes. They are scrambled with a keystream seeded from the sender's nickname and the channel's name (`0x0041838b`, `0x00417edf`). Not decoded yet.
+**Private avatar** (type 2): the same fields, scrambled, plus two trailing bytes. The sender (`0x0041842b`) draws two key bytes (each 1 to 254), XORs everything after the four-byte header with a keystream seeded from the sender's nickname, the channel's name and those two bytes as a string (`0x0041838b`), appends the key bytes in the clear, and only then counts the checksum. The keystream (`0x00418bd8`, `0x00418c0a`) starts at `0x11`, adds each seed byte as a signed char, throws one step away, then steps `state = state * 0x343FD + 0x269EC3` using bits 16–23 of the state. `chatproto.encode_avatar`/`decode` implement this (they take the sender's nick and channel), with a round-trip test in `python/tests/test_presence.py`.
 
 ## Quoting
 
@@ -60,8 +62,6 @@ It then wraps the body in `0x01` bytes and sends it as a `PRIVMSG` (or a `NOTICE
 
 ## Still unknown
 
-- **Which world a channel shows.** The Museum's portals lead to channels named `#V-Chat` plus the world's name (`#V-ChatLobby`, `#V-ChatRedDen`), and the presence draft assumes that. How the client itself decides has not been found. `world.adf` files, which come with downloaded worlds, may be involved.
+- The exact closing bytes of the topic's `v:{` block (at `0x0046f9c8` in the binary); the `-a <world>` grammar itself is settled above. One captured real topic, or a hex dump there, would pin them.
 - How often clients broadcast places (the interval at offset `0xd8` of the session object) and how smoothly receivers move avatars between places.
 - How custom avatars travel: the `VCH%04X.TMP` files, `MRUAvatarServers` and `UploadSignature` point to an avatar server.
-- The private-avatar keystream.
-- Whispers: whether V-Chat sends them as `PRIVMSG` to the member or uses IRCX `WHISPER`.
