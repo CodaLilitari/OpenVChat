@@ -261,6 +261,10 @@ class PresenceUnits(unittest.TestCase):
 
     def test_topic_world_name(self):
         self.assertEqual(presence.topic_world("Welcome! v:{-a Lobby }"), "Lobby")
+        # The binary's own strings (vchat20.exe 0x0046f9c8/0x0046f9cc): the block
+        # closes with "}" and may carry a " -c" token after the world name.
+        self.assertEqual(presence.topic_world("v:{-a Lobby}"), "Lobby")
+        self.assertEqual(presence.topic_world("v:{-a Lobby -c 1}"), "Lobby")
         self.assertIsNone(presence.topic_world("just chat"))
 
     def test_private_avatar_round_trip(self):

@@ -4,7 +4,7 @@ How V-Chat 2.0.0.220 shows avatars, places and gestures to other users. It was r
 
 V-Chat runs over ordinary IRC (and Microsoft's IRCX when the server offers it). A world is a channel. Everything below travels in `PRIVMSG` lines, either to the channel or to one member.
 
-**Which world a channel shows** comes from the channel **topic**, never from the channel's name: on a topic change the client (`0x0040ed37` → `0x00417072`) looks for a `v:{` block whose `-a` token names the world (parser `0x00414cff`; the client's own topic builder `0x004060ab` writes `v:{-a <world> …`). With no such token the channel is chat-only. The Museum's `#V-Chat<World>` channel names are a server-side convention. `python/openvchat_mcp/presence.py` follows the topic the same way (`presence.topic_world`, tested in `python/tests/test_presence.py`), keeping the channel-name guess only until a topic arrives.
+**Which world a channel shows** comes from the channel **topic**, never from the channel's name: on a topic change the client (`0x0040ed37` → `0x00417072`) looks for a `v:{` block whose `-a` token names the world (parser `0x00414cff`; the client's own topic builder `0x004060ab` writes `v:{-a <world> …`). The block closes with `}` (the string at `0x0046f9c8`), optionally followed by a ` -c` token (`0x0046f9cc`); both bytes read from `vchat20.exe` `.rdata`. With no such token the channel is chat-only. The Museum's `#V-Chat<World>` channel names are a server-side convention. `python/openvchat_mcp/presence.py` follows the topic the same way (`presence.topic_world`, tested in `python/tests/test_presence.py`), keeping the channel-name guess only until a topic arrives.
 
 ## Chat and gestures
 
@@ -62,6 +62,5 @@ It then wraps the body in `0x01` bytes and sends it as a `PRIVMSG` (or a `NOTICE
 
 ## Still unknown
 
-- The exact closing bytes of the topic's `v:{` block (at `0x0046f9c8` in the binary); the `-a <world>` grammar itself is settled above. One captured real topic, or a hex dump there, would pin them.
 - How often clients broadcast places (the interval at offset `0xd8` of the session object) and how smoothly receivers move avatars between places.
 - How custom avatars travel: the `VCH%04X.TMP` files, `MRUAvatarServers` and `UploadSignature` point to an avatar server.
