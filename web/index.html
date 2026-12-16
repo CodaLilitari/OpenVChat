@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenVChat tools</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 rx=%223%22 fill=%22%2300ff00%22/%3E%3Ccircle cx=%228%22 cy=%229%22 r=%225%22 fill=%22%23ffa62b%22 stroke=%22%232b1d14%22/%3E%3C/svg%3E">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#111216);--ink:light-dark(#141416,#ededf0);--soft:light-dark(#5d5d66,#a5a5b0);--panel:light-dark(#f3f3f6,#1a1b21);--accent:light-dark(#c2106d,#ff5aa8)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:48px max(16px,4vw)}
+h1{font-size:clamp(32px,6vw,48px);line-height:1.05;margin:0 0 12px}
+p{color:var(--soft);margin:0 0 28px}
+a.tool{display:flex;gap:18px;align-items:center;padding:18px;border-radius:16px;background:var(--panel);color:inherit;text-decoration:none}
+a.tool:focus-visible,a.tool:hover{outline:3px solid var(--accent)}
+a.tool b{display:block;font-size:22px}
+a.tool span{color:var(--soft)}
+.swatch{flex:none;width:72px;height:72px;border-radius:12px;background:#00ff00}
+footer{margin-top:40px;font-size:15px;color:var(--soft)}
+footer a{color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+  <h1>OpenVChat tools</h1>
+  <p>Open tools for Microsoft V-Chat 2.0's files. They run in your browser; your files stay on your device.</p>
+  <a class="tool" href="avatar-editor/">
+    <span class="swatch" aria-hidden="true"></span>
+    <span><b>Avatar editor</b><span>Build, edit and preview the twenty-frame avatars, and save public .png or private .vwp files. It replaces Avatar Wizard.</span></span>
+  </a>
+  <footer>Source, file formats and the reverse-engineering notes: <a href="https://github.com/CodaLilitari/OpenVChat">github.com/CodaLilitari/OpenVChat</a></footer>
+</main>
+</body>
+</html>
