@@ -1,11 +1,17 @@
-"""The tools OpenVChat offers agents: reading, mapping, checking and building worlds, and making avatars."""
+"""The tools OpenVChat offers agents: reading, mapping, checking and building worlds,
+making avatars, and being in a world as an avatar (the vchat_* tools)."""
 import base64
 import json
 import os
+import threading
+import time
+import uuid
 
 from vchatfmt import avatar, build, image, mapview, vwp, worldfolder
 from vchatfmt._binary import FormatError
 
+from . import presence
+from .presence import PresenceError
 from .server import ToolError
 
 WORLD = {"type": "string", "description": "A world folder, its Data folder, or its world.wdb file."}
@@ -200,18 +206,318 @@ def list_gestures():
                    "such as \"/me waves\".", {"gestures": out})
 
 
+# ---- being in a world ------------------------------------------------------------------------------
+#
+# The vchat_* tools wrap presence.Session. Sessions live in this process, keyed by
+# the id vchat_connect returns, so they survive between tool calls (and between
+# stateless HTTP requests). One agent per session: vchat_look and vchat_wait share
+# the session's event cursor, and a walk in progress refuses a second walk.
+
+MUSEUM_SERVER = "msvchatsvr.webredirect.org"     # a community space: never send agents there unasked
+
+
+class _PresenceManager:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._sessions = {}          # id -> {"session", "move" (Lock), "used"}
+
+    def add(self, session):
+        sid = uuid.uuid4().hex[:12]
+        with self._lock:
+            self._sessions[sid] = {"session": session, "move": threading.Lock(), "used": time.time()}
+        return sid
+
+    def _describe(self):
+        return ", ".join(f"{sid} ({e['session'].nick} on {e['session'].server})"
+                         for sid, e in self._sessions.items()) or "none"
+
+    def entry(self, session_id=None):
+        with self._lock:
+            if session_id is None:
+                if len(self._sessions) == 1:
+                    sid, found = next(iter(self._sessions.items()))
+                    found["used"] = time.time()
+                    return sid, found
+                if not self._sessions:
+                    raise ToolError("Not connected anywhere yet. Call vchat_connect first.")
+                raise ToolError(f"More than one session is open; say which with session. Open: {self._describe()}.")
+            found = self._sessions.get(session_id)
+            if found is None:
+                raise ToolError(f"There is no session {session_id}. Open sessions: {self._describe()}.")
+            found["used"] = time.time()
+            return session_id, found
+
+    def drop(self, sid):
+        with self._lock:
+            self._sessions.pop(sid, None)
+
+    def count(self):
+        with self._lock:
+            return len(self._sessions)
+
+    def close_all(self):
+        with self._lock:
+            entries = list(self._sessions.values())
+            self._sessions.clear()
+        for e in entries:
+            try:
+                e["session"].close()
+            except Exception:
+                pass
+
+
+MANAGER = _PresenceManager()
+
+
+def _live(session_id=None):
+    """(id, entry, Session) for a tool argument, refusing a disconnected session."""
+    sid, entry = MANAGER.entry(session_id)
+    session = entry["session"]
+    if session.closed:
+        why = session.error or "the server closed the connection"
+        raise ToolError(f"Session {sid} disconnected: {why}. Call vchat_connect again.")
+    return sid, entry, session
+
+
+class _Move:
+    """One walk, join or portal trip at a time on a session; a second is refused, not queued."""
+
+    def __init__(self, entry):
+        self._lock = entry["move"]
+
+    def __enter__(self):
+        if not self._lock.acquire(blocking=False):
+            raise ToolError("That session is already walking or changing channel. "
+                            "Wait for it to finish (vchat_look shows where it is).")
+        return self
+
+    def __exit__(self, *exc):
+        self._lock.release()
+        return False
+
+
+def _presence_call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except PresenceError as error:
+        raise ToolError(str(error))
+
+
+def _number(value, what):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        raise ToolError(f"{what} must be a number, not {value!r}.")
+
+
+def _event_lines(events):
+    lines = []
+    for e in events:
+        who, kind = e.get("who", ""), e.get("kind", "")
+        if kind == "said":
+            lines.append(f"{who} said: {e.get('text', '')}")
+        elif kind == "whisper":
+            lines.append(f"{who} whispered: {e.get('text', '')}")
+        elif kind == "gesture":
+            lines.append(f"{who} {e.get('gesture', '')}")
+        elif kind == "action":
+            lines.append(f"{who} {e.get('text', '')}")
+        elif kind in ("arrived", "appeared"):
+            lines.append(f"{who} arrived")
+        elif kind == "left":
+            lines.append(f"{who or 'you'} left")
+        elif kind == "renamed":
+            lines.append(f"{who} is now {e.get('now', '')}")
+        elif kind == "joined":
+            lines.append(f"joined {e.get('channel', '')}")
+        elif kind in ("notice", "refused", "error", "disconnected", "portal", "world"):
+            lines.append(e.get("text", kind))
+    return lines
+
+
+def vchat_connect(server, port=6667, nick=None, avatar=None, password=None, tls=False,
+                  worlds_root=None, timeout=20):
+    host = str(server).strip().lower().rstrip(".").split(":")[0]
+    if host == MUSEUM_SERVER:
+        raise ToolError("That is the MS V-Chat Museum's public server, a community space. "
+                        "Agents do not join it unasked; test on your own IRC server.")
+    port = int(_number(port, "port"))
+    if avatar:
+        avatar = os.path.basename(str(avatar).replace("\\", "/"))   # other clients get a file name
+    session = presence.Session(str(server), port=port, nick=nick or "agent", avatar=avatar or None,
+                               password=password, tls=bool(tls),
+                               worlds_root=os.path.expanduser(worlds_root) if worlds_root else None)
+    try:
+        session.connect(timeout=_number(timeout, "timeout"))
+    except PresenceError as error:
+        session.close()
+        raise ToolError(str(error))
+    except OSError as error:
+        session.close()
+        raise ToolError(f"Could not connect to {server}:{port}: {error}")
+    sid = MANAGER.add(session)
+    data = {"session": sid, **session.status()}
+    return _result(f"Connected to {server}:{port} as {data['nick']}. Session {sid}: pass it as "
+                   f"session to the vchat_* tools, or leave it out while it is the only session. "
+                   f"Next, vchat_join a channel.", data)
+
+
+def vchat_join(channel, session=None, world=None):
+    sid, entry, live = _live(session)
+    folder = os.path.expanduser(world) if world else None
+    with _Move(entry):
+        try:
+            data = live.join(str(channel), world=folder)
+        except PresenceError as error:
+            raise ToolError(str(error))
+        except (FormatError, OSError) as error:
+            raise ToolError(f"Could not open the world for {channel}: {error}")
+    data = {"session": sid, **data}
+    where = f" in {data['world']}" if data.get("world") else " (the channel's world is unknown here)"
+    at = data["me"]["at"]
+    return _result(f"Joined {data['channel']}{where}, at x {at[0]}, z {at[2]}, facing {data['me']['facing']}.",
+                   data)
+
+
+def vchat_say(text, session=None):
+    sid, entry, live = _live(session)
+    _presence_call(live.say, str(text))
+    return _result(f"You said: {text}", {"session": sid, "channel": live.channel, "said": str(text)})
+
+
+def vchat_whisper(nick, text, session=None):
+    sid, entry, live = _live(session)
+    _presence_call(live.whisper, str(nick), str(text))
+    return _result(f"You whispered to {nick}: {text}",
+                   {"session": sid, "to": str(nick), "whispered": str(text)})
+
+
+def vchat_gesture(gesture, session=None):
+    sid, entry, live = _live(session)
+    action = _presence_call(live.gesture, str(gesture))
+    return _result(f"You {action}. Everyone with a V-Chat client sees the gesture.",
+                   {"session": sid, "gesture": str(gesture), "action": action})
+
+
+def vchat_walk(x, z, session=None):
+    sid, entry, live = _live(session)
+    with _Move(entry):
+        data = _presence_call(live.walk_to, _number(x, "x"), _number(z, "z"))
+    data = {"session": sid, **data}
+    at = data["me"]["at"]
+    text = f"Walked to x {at[0]}, z {at[2]}, facing {data['me']['facing']}"
+    text += f" (stopped by {data['stopped_by']})." if data.get("stopped_by") else "."
+    return _result(text, data)
+
+
+def vchat_go_to(name, session=None):
+    sid, entry, live = _live(session)
+    with _Move(entry):
+        data = _presence_call(live.go_to, str(name))
+    data = {"session": sid, **data}
+    at = data["me"]["at"]
+    return _result(f"You are by {name}, at x {at[0]}, z {at[2]}, facing {data['me']['facing']}.", data)
+
+
+def vchat_portal(name, session=None):
+    sid, entry, live = _live(session)
+    with _Move(entry):
+        data = _presence_call(live.use_portal, str(name))
+    data = {"session": sid, **data}
+    if "note" in data:
+        text = f"{name} leads to {data['leads_to']} on {data['server']}. {data['note']}"
+    else:
+        text = f"Through {name}: now in {data.get('channel')}" + \
+               (f" ({data['world']})" if data.get("world") else "") + "."
+    return _result(text, data)
+
+
+def vchat_wait(session=None, seconds=10):
+    sid, entry, live = _live(session)
+    seconds = max(0.0, min(30.0, _number(seconds, "seconds")))
+    events = live.wait(seconds)
+    lines = _event_lines(events)
+    text = "\n".join(lines) if lines else f"Nothing happened in {seconds:g} seconds."
+    return _result(text, {"session": sid, "events": events})
+
+
+def vchat_look(session=None, radius=20, map=True, map_size=768):
+    sid, entry, live = _live(session)
+    data = _presence_call(live.look, _number(radius, "radius"))
+    data = {"session": sid, **data}
+    images = []
+    if map:
+        if live.world is not None:
+            people = [{"at": p["at"], "nick": p["nick"]} for p in data.get("people", []) if "at" in p]
+            people.append({"at": data["me"]["at"], "nick": data["nick"], "me": True,
+                           "bearing": live.me.bearing})
+            size = max(128, min(2048, int(_number(map_size, "map_size"))))
+            picture, key = mapview.draw(live.world, size, people=people)
+            images.append(image.to_png(picture, alpha=False))
+            by_nick = {p["nick"]: p for p in data.get("people", [])}
+            data["markers"] = [{**m, **{k: by_nick[m["nick"]][k]
+                                         for k in ("distance", "direction")
+                                         if m.get("nick") in by_nick and k in by_nick[m["nick"]]}}
+                               for m in key["people"]]
+            data["map"] = key
+        else:
+            data["map"] = None
+            data["map_note"] = ("No map: this channel's world is not known here. Connect with "
+                                "worlds_root (or join with world) so its folder can be found.")
+    at = data["me"]["at"]
+    lines = [f"You are {data['nick']}" + (f" in {data['world']}" if data.get("world") else "") +
+             f" ({data.get('channel') or 'not in a channel'}), at x {at[0]}, z {at[2]}, "
+             f"facing {data['me']['facing']}."]
+    for p in data.get("people", []):
+        if "at" in p:
+            lines.append(f"{p['nick']} is {p['distance']} units {p['direction']}, facing {p['facing']}" +
+                         (f", avatar {p['avatar']}" if p.get("avatar") else "") + ".")
+        else:
+            lines.append(f"{p['nick']} is in the channel" +
+                         ("" if p.get("uses_vchat") else " (plain IRC, no avatar place)") + ".")
+    for item in data.get("nearby", [])[:10]:
+        lines.append(f"{item['name']}: {item['distance']} units {item['direction']}" +
+                     (f", a portal to {item['portal']}" if item.get("portal") else "") + ".")
+    lines += _event_lines(data.get("events", []))
+    if data.get("map_note"):
+        lines.append(data["map_note"])
+    if images:
+        lines.append("On the map you are the white mark; other avatars are the coloured numbers (see markers).")
+    return _result("\n".join(lines), data, images)
+
+
+def vchat_leave(session=None, disconnect=True):
+    sid, entry = MANAGER.entry(session)
+    live = entry["session"]
+    channel = live.channel if live.joined else None
+    try:
+        live.leave()
+    except Exception:
+        pass                                    # leaving a dead session still tidies it away
+    if disconnect:
+        live.close()
+        MANAGER.drop(sid)
+        return _result(f"Left {channel or 'the channel'} and disconnected. Session {sid} is closed.",
+                       {"session": sid, "left": channel, "disconnected": True})
+    data = {"session": sid, "left": channel, "disconnected": False, **live.status()}
+    return _result(f"Left {channel or 'the channel'}; still connected as {live.nick}.", data)
+
+
 # ---- the tool table --------------------------------------------------------------------------------
 
-def _tool(name, title, description, properties, required, run, read_only=True, destructive=False):
+def _tool(name, title, description, properties, required, run, read_only=True, destructive=False,
+          open_world=False, idempotent=True):
     return {"name": name, "title": title, "description": description,
             "inputSchema": {"type": "object", "properties": properties, "required": required,
                             "additionalProperties": False},
             "annotations": {"title": title, "readOnlyHint": read_only, "destructiveHint": destructive,
-                            "idempotentHint": True, "openWorldHint": False},
+                            "idempotentHint": idempotent, "openWorldHint": open_world},
             "run": run}
 
 
 OVERWRITE = {"type": "boolean", "description": "Replace the file or folder if it is already there.", "default": False}
+SESSION = {"type": "string", "description": "Which connection, as vchat_connect returned it. "
+                                            "May be left out while there is only one."}
 
 TOOLS = [
     _tool("find_worlds", "Find V-Chat worlds",
@@ -272,4 +578,73 @@ TOOLS = [
     _tool("list_gestures", "List gestures",
           "Lists V-Chat's gestures: their frames, how long they last, and the chat action that plays each one.",
           {}, [], list_gestures),
+    _tool("vchat_connect", "Connect to a V-Chat server",
+          "Connects to an IRC server as a V-Chat avatar and returns a session id for the other vchat_* "
+          "tools. The avatar is announced by file name (for example Cat.png, or a .vwp for a private one); "
+          "other clients show that file from their own install. Give worlds_root (the folder holding the "
+          "world folders, such as a V-Chat Worlds folder) so channels' worlds, walls and portals are known. "
+          "The Museum's public server is refused: test on your own server.",
+          {"server": {"type": "string", "description": "The IRC server's host name or address."},
+           "port": {"type": "integer", "description": "Its port (6667).", "default": 6667},
+           "nick": {"type": "string", "description": "Your name in the world (agent)."},
+           "avatar": {"type": "string", "description": "Avatar file to announce, such as Duggan.png."},
+           "password": {"type": "string", "description": "The server password, if it has one."},
+           "tls": {"type": "boolean", "description": "Wrap the connection in TLS.", "default": False},
+           "worlds_root": {"type": "string", "description": "Folder holding the world folders."},
+           "timeout": {"type": "number", "description": "Seconds to wait for the welcome (20).", "default": 20}},
+          ["server"], vchat_connect, read_only=False, open_world=True, idempotent=False),
+    _tool("vchat_join", "Join a world channel",
+          "Joins a channel and appears in its world at the entry point, announcing your avatar and place. "
+          "The world is read from the channel topic's v:{-a <world> block, as V-Chat does, falling back "
+          "to the #V-Chat<World> name; world names its folder outright.",
+          {"session": SESSION, "channel": {"type": "string", "description": "Such as #V-ChatLobby."},
+           "world": {"type": "string", "description": "The world folder to use for this channel."}},
+          ["channel"], vchat_join, read_only=False, open_world=True, idempotent=False),
+    _tool("vchat_look", "Look around",
+          "Who and what is around you: everyone in the channel (with avatar places, distances and "
+          "directions when they use V-Chat), the world's things and portals nearby, anything said or "
+          "done since you last looked, and a map with you in white and the other avatars numbered. "
+          "Places use V-Chat's axes: x east, z north.",
+          {"session": SESSION, "radius": {"type": "number", "description": "How far to list things (20).", "default": 20},
+           "map": {"type": "boolean", "description": "Include the map picture.", "default": True},
+           "map_size": {"type": "integer", "description": "Longest side in pixels (768).", "default": 768}},
+          [], vchat_look, read_only=True, open_world=True, idempotent=False),
+    _tool("vchat_say", "Say something",
+          "Says something to everyone in the channel.",
+          {"session": SESSION, "text": {"type": "string"}}, ["text"], vchat_say,
+          read_only=False, open_world=True, idempotent=False),
+    _tool("vchat_whisper", "Whisper to someone",
+          "Sends a private message to one member, as V-Chat's whisper does.",
+          {"session": SESSION, "nick": {"type": "string"}, "text": {"type": "string"}},
+          ["nick", "text"], vchat_whisper, read_only=False, open_world=True, idempotent=False),
+    _tool("vchat_gesture", "Make a gesture",
+          "Plays one of V-Chat's gestures on your avatar.",
+          {"session": SESSION,
+           "gesture": {"type": "string", "enum": ["wave", "smile", "happy", "flirt", "shrug", "sad",
+                                                  "angry", "silly", "waves", "smiles", "flirts",
+                                                  "shrugs", "looks sad", "is angry", "does something silly"]}},
+          ["gesture"], vchat_gesture, read_only=False, open_world=True, idempotent=False),
+    _tool("vchat_walk", "Walk somewhere",
+          "Walks in a straight line to x, z in the world (x east, z north), stopped by its walls. "
+          "Takes about a third of a second a unit, as places go out once a second.",
+          {"session": SESSION, "x": {"type": "number"}, "z": {"type": "number"}},
+          ["x", "z"], vchat_walk, read_only=False, open_world=True, idempotent=False),
+    _tool("vchat_go_to", "Go to a thing",
+          "Walks up to a named thing in the world and faces it.",
+          {"session": SESSION, "name": {"type": "string", "description": "A thing's name, as describe_world or vchat_look lists it."}},
+          ["name"], vchat_go_to, read_only=False, open_world=True, idempotent=False),
+    _tool("vchat_portal", "Take a portal",
+          "Walks to a portal and follows it to its channel and world. A portal to another server is "
+          "reported, not followed: vchat_connect there to continue.",
+          {"session": SESSION, "name": {"type": "string", "description": "The portal object's name."}},
+          ["name"], vchat_portal, read_only=False, open_world=True, idempotent=False),
+    _tool("vchat_wait", "Wait and listen",
+          "Waits up to seconds (at most 30) for something to happen — speech, whispers, gestures, "
+          "arrivals — and returns what happened. An empty result just means it was quiet.",
+          {"session": SESSION, "seconds": {"type": "number", "default": 10}},
+          [], vchat_wait, read_only=True, open_world=True, idempotent=False),
+    _tool("vchat_leave", "Leave",
+          "Leaves the channel and, unless disconnect is false, disconnects and closes the session.",
+          {"session": SESSION, "disconnect": {"type": "boolean", "default": True}},
+          [], vchat_leave, read_only=False, open_world=True, idempotent=True),
 ]

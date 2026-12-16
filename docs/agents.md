@@ -18,6 +18,14 @@ The plan from the start was for V-Chat's worlds to be open to AI agents as well 
 | `make_avatar` | Makes an avatar from one picture or twenty, as `.png` or password-locked `.vwp` |
 | `lock_avatar`, `unlock_avatar` | Turn a public avatar private, and back with its password |
 | `list_gestures` | The gestures, their frames and timing, and the chat action that plays each |
+| `vchat_connect` | Connects to an IRC server as an avatar and returns a session id for the other `vchat_*` tools |
+| `vchat_join` | Joins a channel and appears in its world at the entry point |
+| `vchat_look` | Who and what is around you, recent events, and a map with you in white and the other avatars numbered |
+| `vchat_say`, `vchat_whisper` | Talk to the channel, or privately to one member |
+| `vchat_gesture` | Plays a gesture (wave, smile, flirt, shrug, sad, angry, silly) |
+| `vchat_walk`, `vchat_go_to`, `vchat_portal` | Walk to a place, up to a named thing, or through a portal to its channel and world |
+| `vchat_wait` | Waits up to 30 seconds and returns what happened meanwhile |
+| `vchat_leave` | Leaves the channel and disconnects |
 
 Places use V-Chat's own axes: x runs east, z north, y up. Bearings are compass degrees: 0 north, 90 east. Tools that write files refuse to replace existing ones unless they are given `overwrite: true`.
 
@@ -54,7 +62,25 @@ args = ["-m", "openvchat_mcp"]
 env = { PYTHONPATH = "/path/to/OpenVChat/python" }
 ```
 
-ChatGPT reaches MCP servers only over the internet, so it cannot use this local server yet. An HTTP mode would allow that.
+### HTTP mode (for ChatGPT and other hosted agents)
+
+ChatGPT reaches MCP servers only over the internet, so a stdio server on your computer is no use to it. The same server also speaks stateless Streamable HTTP:
+
+```
+python -m openvchat_mcp --http 8765
+```
+
+(with `python/` on `PYTHONPATH`, as above). `POST /mcp` carries the JSON-RPC messages, `GET /health` says the server is up, and `GET /mcp?session=<id>` streams one presence session's events as server-sent events, paced by the server at about 20 a second (`interval_ms` asks for slower, never faster; `count` ends after that many; `since` or `Last-Event-ID` resumes). `--both` serves stdio at the same time.
+
+It binds `127.0.0.1` unless `--host` says otherwise, and refuses a non-loopback bind without a token. Set the token with `--http-token` or the `OPENVCHAT_HTTP_TOKEN` environment variable; callers send `Authorization: Bearer <token>` (`/health` is exempt). `Host` and `Origin` must name this machine or the `--public-host` tunnel name. Because some tools write files, HTTP by default offers only the `vchat_*` and read-only tools (`--http-tools safe`, the default; also `presence`, `read-only` and `all`).
+
+Hosted agents still cannot reach `127.0.0.1`. To connect one, by hand:
+
+1. Start the server with a token: set `OPENVCHAT_HTTP_TOKEN` to a long random string, then `python -m openvchat_mcp --http 8765 --public-host <your-tunnel-host>`.
+2. Put an HTTPS tunnel in front of it (the tunnel ends the TLS), for example `cloudflared tunnel --url http://127.0.0.1:8765` or `ngrok http 8765`, and note the public host name it prints — that is the `--public-host` value, so restart step 1 with it if needed.
+3. In the hosted agent's connector settings, add an MCP server at `https://<your-tunnel-host>/mcp` with the bearer token from step 1.
+
+A connector that insists on OAuth 2.1 discovery rather than a bearer token will need more than this; the token is the first phase.
 
 ## The Blender add-on
 
@@ -71,9 +97,8 @@ api.export_world("C:/V-Chat/Worlds/MyWorld")    # returns counts, notes and V-Ch
 
 ## Being in a world
 
-This part is not finished. V-Chat's own messages are now understood from the binaries: places, avatars and gestures. [protocol.md](protocol.md) describes them. Neither the format nor the client code has been tried against a real V-Chat client yet.
+The `vchat_*` tools put an agent in a world as an avatar. V-Chat's own messages are understood from the binaries — [protocol.md](protocol.md) describes them — and [`vchatfmt.chatproto`](../python/vchatfmt/chatproto.py) encodes and decodes them. [`openvchat_mcp/presence.py`](../python/openvchat_mcp/presence.py) is the session under the tools: it joins a channel, announces an avatar and a place, walks while respecting the world's walls, gestures, talks, whispers, takes portals, and keeps track of everyone else.
 
-- [`vchatfmt.chatproto`](../python/vchatfmt/chatproto.py) encodes and decodes the messages, with tests.
-- [`openvchat_mcp/presence.py`](../python/openvchat_mcp/presence.py) is a draft session. It joins a channel, announces an avatar and a place, walks while respecting the world's walls, gestures, talks, whispers, takes portals, and keeps track of everyone else. It is not yet tested or offered as tools.
+A session lives in the server process. `vchat_connect` returns its id; pass it as `session` to the other tools, or leave it out while it is the only one. Give `vchat_connect` a `worlds_root` (the folder holding the world folders) so each channel's world, walls and portals are known: the world itself is read from the channel topic's `v:{-a <world>` block, as V-Chat does. `vchat_look` and `vchat_wait` share one event cursor, so keep to one agent a session, and on the stdio transport a walk or a wait holds the server until it finishes. Over HTTP each request has its own thread, and the event stream above can watch without consuming that cursor.
 
-A test should run on your own IRC server first. The MS V-Chat Museum's server is a community space, so ask its keepers before bringing agents there.
+This has been tested against a tiny IRC server of our own (two sessions seeing each other's places, gestures, chat, whispers and portal travel), not yet against the real V-Chat client. Test on your own IRC server first. The MS V-Chat Museum's server is a community space: `vchat_connect` refuses it, so ask its keepers before bringing agents there by any other route.

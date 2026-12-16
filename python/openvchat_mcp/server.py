@@ -24,8 +24,13 @@ class Server:
 
     # ---- one message ---------------------------------------------------------------------------------
 
-    def handle(self, message):
-        """The reply to one parsed message, or None for a notification."""
+    def handle(self, message, protocol=None):
+        """The reply to one parsed message, or None for a notification.
+
+        protocol is the version this one request speaks (the HTTP transport
+        passes its MCP-Protocol-Version header); without it, the version the
+        last initialize negotiated. Keeping it per request means one Server
+        can answer concurrent HTTP requests without the versions mixing."""
         if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
             return _error(message.get("id") if isinstance(message, dict) else None, -32600, "not a JSON-RPC 2.0 message")
         method, ident = message.get("method"), message.get("id")
@@ -47,10 +52,11 @@ class Server:
             if method == "ping":
                 return _result(ident, {})
             if method == "tools/list":
+                speaking = protocol if protocol in PROTOCOL_VERSIONS else self.protocol
                 listed = []
                 for t in self.tools.values():
                     item = {k: t[k] for k in ("name", "title", "description", "inputSchema", "annotations") if k in t}
-                    if self.protocol == "2024-11-05":
+                    if speaking == "2024-11-05":
                         item.pop("title", None)
                     listed.append(item)
                 return _result(ident, {"tools": listed})

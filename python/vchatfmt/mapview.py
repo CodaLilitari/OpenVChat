@@ -25,6 +25,9 @@ WALL = (230, 40, 40)
 ENTRY = (255, 220, 0)
 PORTAL = (255, 60, 220)
 LINK = (40, 220, 255)
+ME = (255, 255, 255)
+PEOPLE = ((80, 255, 120), (255, 160, 60), (170, 130, 255), (255, 120, 170),
+          (140, 230, 255), (220, 255, 90), (255, 210, 120), (150, 255, 210))
 BACKGROUND = (24, 24, 30)
 GRID = (44, 44, 54)
 
@@ -129,8 +132,13 @@ def _area_of_interest(world, d):
     return min(xs) - pad, max(xs) + pad, min(zs) - pad, max(zs) + pad
 
 
-def draw(world, size=768, cut=None):
-    """(picture, key): the map as an image.Image, and what its numbers mean."""
+def draw(world, size=768, cut=None, people=()):
+    """(picture, key): the map as an image.Image, and what its numbers mean.
+
+    people, when given, are avatars to mark on top: dicts with "at" ([x, y, z]),
+    an optional compass "bearing", an optional "nick", and "me" true for the
+    viewer (drawn white, with a facing tick). The others are coloured and
+    numbered after the portals and links; key["people"] says who is who."""
     d = world.describe(max_objects=0)
     west, east, south, north = _area_of_interest(world, d)
     span = max(east - west, north - south)
@@ -210,13 +218,33 @@ def draw(world, size=768, cut=None):
         for side in (-2.5, 2.5):
             canvas.line(tip[0], tip[1], tip[0] - 9 * math.sin(b + side / 3), tip[1] + 9 * math.cos(b + side / 3), ENTRY, 3)
         canvas.dot(int(x), int(y), ENTRY, 4)
+    people_key = []
+    for i, person in enumerate(people):
+        at = person.get("at")
+        if not at:
+            continue
+        x, y = to_px(at[0], at[2])
+        if person.get("me"):
+            canvas.dot(int(x), int(y), ME, 4)
+            if person.get("bearing") is not None:
+                b = math.radians(person["bearing"])
+                canvas.line(x, y, x + 14 * math.sin(b), y - 14 * math.cos(b), ME, 3)
+            people_key.append({"nick": person.get("nick"), "at": list(at), "me": True})
+        else:
+            colour = PEOPLE[i % len(PEOPLE)]
+            n = len(key) + len(people_key) + 1 - sum(1 for p in people_key if p.get("me"))
+            canvas.dot(int(x), int(y), colour, 4)
+            canvas.number(int(x), int(y) - 14, n, colour)
+            people_key.append({"number": n, "nick": person.get("nick"), "at": list(at)})
     return canvas.to_image(), {
         "north": "up", "east": "right", "units_per_pixel": round(1 / scale, 4),
         "area": {"west": round(west, 2), "east": round(east, 2), "south": round(south, 2), "north": round(north, 2)},
         "grid_every": step, "left_out_above_height": None if top == math.inf else round(top, 3),
         "colours": {"walls": "red", "entry point and facing": "yellow arrow", "portals": "magenta, numbered",
-                    "web links": "cyan, numbered"},
+                    "web links": "cyan, numbered", "you": "white, with a facing tick",
+                    "other avatars": "coloured, numbered (see people)"},
         "numbers": key,
+        "people": people_key,
     }
 
 

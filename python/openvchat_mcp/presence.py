@@ -1,8 +1,9 @@
 """Being in a V-Chat world: an IRC session that speaks V-Chat's avatar messages.
 
 STATUS: tested against the tiny IRC server in tests/test_presence.py (two Sessions
-seeing each other's places, gestures, chat, whispers and portal travel), but not yet
-run against the real client, and not yet offered as MCP tools. See HANDOFF.md.
+seeing each other's places, gestures, chat, whispers and portal travel), and offered
+as MCP tools in tools.py (tested in tests/test_mcp_tools.py and tests/test_http.py).
+Still not run against the real client. See HANDOFF.md.
 
 A Session joins a channel the way V-Chat 2.0 does: it announces an avatar and a
 place, answers newcomers directly, plays gestures as chat actions and walks by
@@ -172,6 +173,17 @@ class Session:
             if out:
                 self.read_upto = out[-1]["n"]
             return out
+
+    def events_since(self, n):
+        """Events after number n, without moving the look/wait cursor: for readers
+        (such as an HTTP event stream) that must not steal events from each other."""
+        with self.lock:
+            return [e for e in self.events if e["n"] > n]
+
+    def event_number(self):
+        """The newest event's number (0 before any), a cursor for events_since."""
+        with self.lock:
+            return self.seq
 
     def wait(self, seconds):
         """New events, waiting up to seconds for the first one."""
