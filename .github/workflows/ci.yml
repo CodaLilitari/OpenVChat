@@ -66,6 +66,26 @@ jobs:
           fi
           python client/tests/test_two_clients_miniircd.py "$CLIENT_EXE"
 
+      - name: Package portable zip (and Windows NSIS installer)
+        shell: bash
+        run: |
+          mkdir -p dist
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            python tools/package_release.py --platform windows-x64 --binary build/client/Release/openvchat-client.exe --out dist/openvchat-client-windows-x64.zip
+            makensis -V2 tools/installer/openvchat.nsi
+            ls -lh dist/
+          elif [ "${{ runner.os }}" = "macOS" ]; then
+            python tools/package_release.py --platform macos-arm64 --binary build/client/openvchat-client --out dist/openvchat-client-macos-arm64.zip
+          else
+            python tools/package_release.py --platform linux-x64 --binary build/client/openvchat-client --out dist/openvchat-client-linux-x64.zip
+          fi
+
+      - name: Upload portable package artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: openvchat-portable-${{ matrix.os }}
+          path: dist/*
+
   python-tests:
     name: Python vchatfmt & MCP tests
     runs-on: ubuntu-latest
@@ -79,3 +99,37 @@ jobs:
       - name: Run Python unit tests
         working-directory: python
         run: python -m unittest discover -s tests -v
+
+  emscripten-web:
+    name: WebAssembly client (Emscripten)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: "4.0.6"
+      - name: Configure Emscripten CMake (libvchat + SDL3 web client)
+        run: >
+          emcmake cmake -B build-web -DCMAKE_BUILD_TYPE=Release
+          -DOPENVCHAT_BUILD_LIBVCHAT=ON
+          -DOPENVCHAT_BUILD_CLIENT=ON
+          -DOPENVCHAT_BUILD_TESTS=OFF
+      - name: Build WebAssembly bundle
+        run: cmake --build build-web --parallel
+      - name: Package & verify WebAssembly portable zip
+        run: |
+          test -s build-web/client/index.html
+          test -s build-web/client/index.js
+          test -s build-web/client/index.wasm
+          mkdir -p dist
+          python3 tools/package_release.py --platform web-wasm --web-dir build-web/client --out dist/openvchat-client-web-wasm.zip
+          ls -lh build-web/client/index.* dist/
+      - name: Upload WebAssembly bundle artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: openvchat-client-web
+          path: |
+            build-web/client/index.html
+            build-web/client/index.js
+            build-web/client/index.wasm
+            dist/openvchat-client-web-wasm.zip

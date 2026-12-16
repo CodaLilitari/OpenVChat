@@ -12,6 +12,13 @@ option(OPENVCHAT_BUILD_TESTS "Build C++ tests" ON)
 include(CTest)
 include(FetchContent)
 
+if(EMSCRIPTEN)
+    add_library(ZLIB::ZLIB INTERFACE IMPORTED)
+    set_target_properties(ZLIB::ZLIB PROPERTIES
+        INTERFACE_COMPILE_OPTIONS "-sUSE_ZLIB=1"
+        INTERFACE_LINK_OPTIONS "-sUSE_ZLIB=1"
+    )
+else()
 find_package(ZLIB QUIET)
 if(NOT ZLIB_FOUND)
     message(STATUS "ZLIB not found via find_package; fetching zlib v1.3.1 via FetchContent")
@@ -31,6 +38,7 @@ if(NOT ZLIB_FOUND)
             "${zlib_BINARY_DIR}"
         )
     endif()
+endif()
 endif()
 
 if(OPENVCHAT_BUILD_LIBVCHAT)

@@ -92,6 +92,16 @@ ClientConfig ClientConfig::from_args(int argc, char** argv) {
             cfg.screenshot_path = next_arg(i);
         } else if (arg == "--frames") {
             cfg.max_frames = std::atoi(next_arg(i).c_str());
+        } else if (arg == "--tts") {
+            cfg.accessibility.tts_enabled = true;
+        } else if (arg == "--no-announce-gestures") {
+            cfg.accessibility.announce_gestures = false;
+        } else if (arg == "--high-contrast") {
+            cfg.accessibility.high_contrast = true;
+        } else if (arg == "--ui-scale") {
+            cfg.accessibility.ui_scale = std::strtof(next_arg(i).c_str(), nullptr);
+        } else if (arg == "--sr-transcript") {
+            cfg.accessibility.transcript_path = next_arg(i);
         } else if (arg == "--config") {
             (void)cfg.load_ini(next_arg(i));
         }
@@ -132,6 +142,11 @@ bool ClientConfig::load_ini(const std::string& path) {
         else if (k == "key_move_down") keys.move_down = parse_scancode(v, keys.move_down);
         else if (k == "key_toggle_camera") keys.toggle_camera = parse_scancode(v, keys.toggle_camera);
         else if (k == "key_toggle_renderer") keys.toggle_renderer = parse_scancode(v, keys.toggle_renderer);
+        else if (k == "a11y_tts") accessibility.tts_enabled = (v == "1" || v == "true");
+        else if (k == "a11y_announce_gestures") accessibility.announce_gestures = (v != "0" && v != "false");
+        else if (k == "a11y_announce_arrivals") accessibility.announce_arrivals = (v != "0" && v != "false");
+        else if (k == "a11y_high_contrast") accessibility.high_contrast = (v == "1" || v == "true");
+        else if (k == "a11y_ui_scale") accessibility.ui_scale = std::strtof(v.c_str(), nullptr);
     }
     return true;
 }
@@ -162,7 +177,12 @@ bool ClientConfig::save_ini(const std::string& path) const {
         << "key_move_up=" << scancode_name(keys.move_up) << "\n"
         << "key_move_down=" << scancode_name(keys.move_down) << "\n"
         << "key_toggle_camera=" << scancode_name(keys.toggle_camera) << "\n"
-        << "key_toggle_renderer=" << scancode_name(keys.toggle_renderer) << "\n";
+        << "key_toggle_renderer=" << scancode_name(keys.toggle_renderer) << "\n"
+        << "a11y_tts=" << (accessibility.tts_enabled ? 1 : 0) << "\n"
+        << "a11y_announce_gestures=" << (accessibility.announce_gestures ? 1 : 0) << "\n"
+        << "a11y_announce_arrivals=" << (accessibility.announce_arrivals ? 1 : 0) << "\n"
+        << "a11y_high_contrast=" << (accessibility.high_contrast ? 1 : 0) << "\n"
+        << "a11y_ui_scale=" << accessibility.ui_scale << "\n";
     return true;
 }
 

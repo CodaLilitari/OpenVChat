@@ -55,12 +55,26 @@ The receiver loads the named file from the world's `Avatars` folder, `Shared\Ava
 
 ## Custom avatars: publish and download
 
-Publishing an avatar ("avatar server" in the UI; recent servers kept in `MRUAvatarServers`) is an HTTP handshake around an FTP upload, all read from `vchat20.exe`:
+Publishing an avatar ("avatar server" in the UI; recent servers kept in `MRUAvatarServers`) is an HTTP handshake around an FTP upload, all read from `vchat20.exe` and implemented as an open server in [`python/openvchat_avatar_server`](../python/openvchat_avatar_server/):
 
-1. **Publish request** (`0x00427adf`, sent by the WinInet helper at `0x00426fc9`, `Accept: */*`): HTTP GET `<server>Publish?FileName=<name>&Replace=0|1`, plus `&PubName=<name>&Cookie=<decimal>&Pwd=<scrambled>&NewPub=1` when publishing under a publisher name. File names and publisher names go through the encoder at `0x00417d44`; `Pwd` is the password scrambled with the cookie's four bytes as the key (`0x004177a9`, the same scramble family as the private-avatar message) and then encoded the same way.
-2. **Server reply**: plain text parsed at `0x004285e3` after a `FILE SERVER RESPONSE` marker, as `key=value` lines: `Result`, `Cookie`, `ServerType`, `IsStaging`, `UploadTo` (an FTP URL), `UploadSignature`, `AvailableURL`. Upload only proceeds on a good `Result`.
+0. **Session initialization** (`?InitializeUpload`): HTTP GET `<server>?InitializeUpload` returns `FILE SERVER RESPONSE` with `Result=6`, `Cookie=<int32>`, `ServerType=<int>`, `IsStaging=<0|1>`, a banner line count, and banner text lines.
+1. **Publish request** (`0x00427adf`, sent by the WinInet helper at `0x00426fc9`, `Accept: */*`): HTTP GET `<server>?Publish?FileName=<name>&Replace=0|1`, plus `&PubName=<name>&Cookie=<decimal>&Pwd=<scrambled>&NewPub=1` when publishing under a publisher name. File names and publisher names go through the `E`-hex encoder at `0x00417d44` (60 safe ASCII bytes at `0x00470230`: `0-9`, `A-D`, `F-Y`, `` ` ``, `a-y`; all other bytes including `E`, `Z`, `z` become `E<hh>` lowercase hex). `Pwd` is XOR-scrambled with `0x004178a1` using the 4-byte little-endian cookie seeded via `0x0041786c` (`state = 0x45A353BA`, per signed byte `state = ROL32(state + sb, 7)`, then ANSI LCG `state = state * 0x41C64E6D + 0x3039` at `0x00417856`) and then `E`-hex encoded (`0x004177a9`).
+2. **Server reply** (`0x004285e3`): plain text after a `FILE SERVER RESPONSE` line, starting with `Result=<code>` (13-entry jump table at `0x00428a70`):
+   - `0` bad/expired cookie (followed by `Cookie=<new>`)
+   - `1` upload approved (`UploadSignature=<int32>`, `UploadTo=<ftp url>`)
+   - `2` invalid filename
+   - `3` publisher already exists (`Cookie=<new>`)
+   - `4` bad password (`Cookie=<new>`)
+   - `5` server error message (single message line)
+   - `6` `InitializeUpload` OK (`Cookie`, `ServerType`, `IsStaging`, banner count + lines)
+   - `7` upload complete without public URL (e.g. held in staging)
+   - `8` file exists (`Replace=0`)
+   - `9` upload published (`AvailableURL=<url>`)
+   - `10` already published (optional `AvailableURL=<url>`)
+   - `11` server full / quota exceeded
+   - `12` extended response
 3. **FTP upload** (`0x004274ac`): the `UploadTo` URL is parsed with `AfxParseURL`, opened as an anonymous WinInet FTP connection, and the file is streamed binary in 4 KB chunks to the URL's path.
-4. **Completion notice**: HTTP GET `<server>?UploadComplete?` plus an `UploadSignature=<decimal>` stamp (computed by `0x00417781` from a per-publish byte through the LCG at `0x00417856`). Staging servers hold the avatar for human validation before anyone can download it (the strings beside `0x004872e6` say so).
+4. **Completion notice**: HTTP GET `<server>?UploadComplete?UploadSignature=<decimal>`, where the signature is computed from the server's 32-bit `UploadSignature` challenge by `0x00417781` (seed `0x0041786c` on its 4 little-endian bytes, then four more calls to `0x00417856`). Staging servers hold the avatar for human validation before anyone can download it (the strings beside `0x004872e6` say so).
 
 Downloading is the mirror image without the handshake: the client fetches an avatar file (or an avatar list, `avatars.lst`) by ordinary HTTP/FTP URL (the dialog at `0x0040ba55` gives `http://vchat.microsoft.com/avatars/avatars.lst` and `ftp://someplace.com/janedoe/avatars/JaneDoe$FirstAv.png` as its examples) into its cache, using a tick-named `VCH%04X.TMP` temporary *directory* under it (`0x00407517`). An agent never needs any of this to be seen: shipped avatar names resolve locally on receivers, as above.
 
@@ -75,4 +89,5 @@ It then wraps the body in `0x01` bytes and sends it as a `PRIVMSG` (or a `NOTICE
 
 ## Still unknown
 
-- The avatar-server side of publishing: what the `Result`/`ServerType` codes mean, the `avatars.lst` list format, and whether any server still answers. The client side above is complete enough to reimplement against; pinning the rest needs a live or archived server, not more client reading.
+- Whether any historical Microsoft `avatars.lst` format had extra metadata columns beyond one filename/URL per line (`openvchat_avatar_server` serves one filename per CRLF line, which matches the simple list dialog).
+- Live confirmation of all wire messages against a running 1998 `vchat20.exe` client (covered by [live-test.md](live-test.md)).

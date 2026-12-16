@@ -2,6 +2,7 @@
 // Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
 #pragma once
 
+#include "accessibility.hpp"
 #include "agent_bridge.hpp"
 #include "audio.hpp"
 #include "config.hpp"
@@ -47,6 +48,7 @@ public:
     AudioEngine& audio() { return audio_; }
     IRenderer* renderer() { return renderer_.get(); }
     AgentBridge& agent_bridge() { return agent_bridge_; }
+    AccessibilityManager& accessibility() { return a11y_; }
     RenderCamera camera() const { return active_camera(); }
 
     bool save_screenshot(const std::string& png_path);
@@ -76,6 +78,7 @@ private:
     AudioEngine audio_;
     ClientUi ui_;
     AgentBridge agent_bridge_;
+    AccessibilityManager a11y_;
 
     RenderCamera avatar_cam_;
     RenderCamera overview_cam_;

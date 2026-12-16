@@ -222,6 +222,10 @@ def main():
             assert c2_png[:8] == b"\x89PNG\r\n\x1a\n"
             st1 = get_json(url1 + "/state")
             st2 = get_json(url2 + "/state")
+            # Verify accessibility narration recorded gesture & chat announcements in text!
+            a11y2 = [a.get("text", "") for a in st2.get("accessibility", [])]
+            assert any("Vespera1 waves." in t for t in a11y2), f"missing gesture announcement in {a11y2}"
+            assert any("hello from SDL3 client 1" in t for t in a11y2), f"missing chat announcement in {a11y2}"
             print(f"PASS two-client miniircd + MCP Lane C test! "
                   f"client1=({st1['renderer']}, {len(raw_png)}B PNG), "
                   f"client2=({st2['renderer']}, {len(c2_png)}B PNG)")
