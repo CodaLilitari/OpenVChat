@@ -1,0 +1,73 @@
+// OpenVChat SDL3 Client — Configuration and rebindable input bindings.
+// Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
+#pragma once
+
+#include <SDL3/SDL_scancode.h>
+#include <SDL3/SDL_gamepad.h>
+
+#include <string>
+
+namespace openvchat {
+
+enum class RendererMode {
+    Classic,
+    Modern
+};
+
+struct KeyBindings {
+    SDL_Scancode move_forward = SDL_SCANCODE_W;
+    SDL_Scancode move_backward = SDL_SCANCODE_S;
+    SDL_Scancode turn_left = SDL_SCANCODE_A;
+    SDL_Scancode turn_right = SDL_SCANCODE_D;
+    SDL_Scancode strafe_left = SDL_SCANCODE_Q;
+    SDL_Scancode strafe_right = SDL_SCANCODE_E;
+    SDL_Scancode move_up = SDL_SCANCODE_PAGEUP;
+    SDL_Scancode move_down = SDL_SCANCODE_PAGEDOWN;
+    SDL_Scancode toggle_camera = SDL_SCANCODE_TAB;
+    SDL_Scancode toggle_renderer = SDL_SCANCODE_F2;
+    SDL_Scancode focus_chat = SDL_SCANCODE_RETURN;
+    SDL_Scancode gesture_wave = SDL_SCANCODE_1;
+    SDL_Scancode gesture_happy = SDL_SCANCODE_2;
+    SDL_Scancode gesture_flirt = SDL_SCANCODE_3;
+    SDL_Scancode gesture_shrug = SDL_SCANCODE_4;
+    SDL_Scancode gesture_sad = SDL_SCANCODE_5;
+    SDL_Scancode gesture_angry = SDL_SCANCODE_6;
+    SDL_Scancode gesture_silly = SDL_SCANCODE_7;
+};
+
+struct ClientConfig {
+    std::string vchat_root;           // Path to user's V-Chat install (Worlds/, NewWorlds/, Shared/)
+    std::string initial_world;        // Optional world name or folder path
+    std::string hd_pack_dir;          // Optional HD 32-bit PNG textures/avatars override folder
+    std::string server;               // IRC server host
+    int port = 6667;
+    bool tls = false;                 // IRC over TLS (typically port 6697)
+    std::string server_password;
+    std::string nick = "Vespera";
+    std::string channel = "#V-ChatLobby";
+    std::string avatar = "Default.png";
+    std::string avatar_password;      // For .vwp private avatars
+    bool utf8_chat = true;            // Send UTF-8 when safe, else CP1252 compat
+
+    RendererMode renderer = RendererMode::Modern;
+    bool classic_palette = true;      // Apply world.pal quantization in Classic backend
+    int msaa_samples = 4;             // 1, 2, or 4 in Modern SDL3 GPU backend
+    int width = 1280;
+    int height = 720;
+    float master_volume = 0.75f;
+    bool muted = false;
+
+    int agent_port = 0;               // Loopback HTTP agent bridge port (0 = disabled)
+    std::string agent_token;          // Optional bearer token for agent bridge
+    bool headless = false;            // Offscreen mode (for automated tests / headless agents)
+    std::string screenshot_path;      // If set in headless mode, render one frame & save PNG
+    int max_frames = 0;               // Stop after N frames if > 0
+
+    KeyBindings keys;
+
+    static ClientConfig from_args(int argc, char** argv);
+    bool load_ini(const std::string& path);
+    bool save_ini(const std::string& path) const;
+};
+
+} // namespace openvchat

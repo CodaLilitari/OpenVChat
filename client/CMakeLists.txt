@@ -1,0 +1,122 @@
+include(FetchContent)
+
+# 1. SDL3: prefer system installation (pkg-config / CMake package), else FetchContent release-3.4.2
+find_package(SDL3 QUIET)
+if(NOT SDL3_FOUND)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(SDL3_PKG QUIET IMPORTED_TARGET sdl3)
+    endif()
+    if(TARGET PkgConfig::SDL3_PKG)
+        add_library(SDL3::SDL3 ALIAS PkgConfig::SDL3_PKG)
+        set(SDL3_FOUND TRUE)
+    endif()
+endif()
+if(NOT SDL3_FOUND)
+    message(STATUS "SDL3 not found locally; fetching SDL3 release-3.4.2 via FetchContent")
+    set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+    set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+    set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+    set(SDL_STATIC ON CACHE BOOL "" FORCE)
+    FetchContent_Declare(
+        SDL3
+        GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
+        GIT_TAG release-3.4.2
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(SDL3)
+    if(TARGET SDL3::SDL3-static AND NOT TARGET SDL3::SDL3)
+        add_library(SDL3::SDL3 ALIAS SDL3::SDL3-static)
+    endif()
+endif()
+
+# 2. Dear ImGui (MIT license): quick, portable immediate-mode UI over SDL3 (both SDLRenderer3 & SDLGPU3)
+option(OPENVCHAT_CLIENT_IMGUI "Build Dear ImGui UI overlay over SDL3" ON)
+if(OPENVCHAT_CLIENT_IMGUI)
+    FetchContent_Declare(
+        imgui
+        GIT_REPOSITORY https://github.com/ocornut/imgui.git
+        GIT_TAG v1.92.9b
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(imgui)
+    add_library(openvchat_imgui STATIC
+        ${imgui_SOURCE_DIR}/imgui.cpp
+        ${imgui_SOURCE_DIR}/imgui_draw.cpp
+        ${imgui_SOURCE_DIR}/imgui_tables.cpp
+        ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer3.cpp
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlgpu3.cpp
+    )
+    target_include_directories(openvchat_imgui PUBLIC
+        ${imgui_SOURCE_DIR}
+        ${imgui_SOURCE_DIR}/backends
+    )
+    target_link_libraries(openvchat_imgui PUBLIC SDL3::SDL3)
+endif()
+
+# 3. Optional OpenSSL for IRC over TLS (port 6697)
+find_package(OpenSSL QUIET)
+
+add_library(openvchat_client_core STATIC
+    src/config.cpp
+    src/audio.cpp
+    src/irc_session.cpp
+    src/scene.cpp
+    src/renderer_classic.cpp
+    src/renderer_modern.cpp
+    src/agent_bridge.cpp
+    src/ui_imgui.cpp
+    src/client_app.cpp
+)
+
+target_include_directories(openvchat_client_core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+target_link_libraries(openvchat_client_core PUBLIC
+    OpenVChat::vchat
+    SDL3::SDL3
+    ZLIB::ZLIB
+)
+
+if(OPENVCHAT_CLIENT_IMGUI)
+    target_link_libraries(openvchat_client_core PUBLIC openvchat_imgui)
+    target_compile_definitions(openvchat_client_core PUBLIC OPENVCHAT_HAS_IMGUI=1)
+endif()
+
+if(OpenSSL_FOUND)
+    target_link_libraries(openvchat_client_core PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+    target_compile_definitions(openvchat_client_core PUBLIC OPENVCHAT_HAS_OPENSSL=1)
+    message(STATUS "OpenVChat client: IRC over TLS enabled (OpenSSL)")
+else()
+    message(STATUS "OpenVChat client: OpenSSL not found; plain IRC enabled, TLS disabled")
+endif()
+
+if(WIN32)
+    target_link_libraries(openvchat_client_core PRIVATE ws2_32)
+    target_compile_definitions(openvchat_client_core PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+endif()
+
+if(MSVC)
+    target_compile_options(openvchat_client_core PRIVATE /W4 /permissive- /utf-8)
+else()
+    target_compile_options(openvchat_client_core PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+add_executable(openvchat-client src/main.cpp)
+target_link_libraries(openvchat-client PRIVATE openvchat_client_core)
+
+if(OPENVCHAT_BUILD_TESTS AND BUILD_TESTING)
+    add_executable(test_client_e2e tests/test_client_e2e.cpp)
+    target_link_libraries(test_client_e2e PRIVATE openvchat_client_core)
+    if(MSVC)
+        target_compile_options(test_client_e2e PRIVATE /W4 /permissive- /utf-8)
+        target_compile_definitions(test_client_e2e PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+    else()
+        target_compile_options(test_client_e2e PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME client_e2e COMMAND test_client_e2e)
+endif()

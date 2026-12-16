@@ -13,31 +13,61 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  libvchat:
-    name: libvchat (${{ matrix.os }})
+  libvchat-and-client:
+    name: libvchat + SDL3 client (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Configure CMake
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DOPENVCHAT_BUILD_LIBVCHAT=ON -DOPENVCHAT_BUILD_TESTS=ON
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install Linux SDL3 build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
+            libxfixes-dev libxss-dev libasound2-dev libpulse-dev \
+            libwayland-dev libxkbcommon-dev libdrm-dev libgbm-dev libssl-dev
+
+      - name: Install miniircd
+        run: pip install miniircd
+
+      - name: Configure CMake (libvchat + SDL3 client)
+        run: >
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          -DOPENVCHAT_BUILD_LIBVCHAT=ON
+          -DOPENVCHAT_BUILD_CLIENT=ON
+          -DOPENVCHAT_BUILD_TESTS=ON
 
       - name: Build
         run: cmake --build build --config Release --parallel
 
-      - name: Run CTest
+      - name: Run CTest (libvchat + client_e2e)
         run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Run two-client miniircd + MCP Lane C live integration test
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            CLIENT_EXE="build/client/Release/openvchat-client.exe"
+          else
+            CLIENT_EXE="build/client/openvchat-client"
+          fi
+          python client/tests/test_two_clients_miniircd.py "$CLIENT_EXE"
 
   python-tests:
     name: Python vchatfmt & MCP tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Install miniircd
