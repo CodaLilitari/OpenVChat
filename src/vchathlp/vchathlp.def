@@ -1,0 +1,8 @@
+LIBRARY vchathlp
+EXPORTS
+    VchExport1 @1 NONAME
+    VchExport2 @2 NONAME
+    VchExport3 @3 NONAME
+    VchExport4 @4 NONAME
+    VchExport5 @5 NONAME
+    VchExport6 @6 NONAME

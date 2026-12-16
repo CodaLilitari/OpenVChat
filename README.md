@@ -4,7 +4,7 @@ A reverse-engineering and reimplementation project for **Microsoft V-Chat 2.0** 
 
 ## Project status
 
-**Phase 1 (survey) started on 15 December 2026. No code has been replaced yet.**
+**Phase 1 (survey) started on 15 December 2026. Phase 2 has begun: the first drop-in, `vchathlp.dll`, is in [`src/vchathlp`](src/vchathlp/) and matches the original byte for byte in its checks; the client itself is not replaced yet.**
 
 - **Target build:** V-Chat **2.0.0.220** (24 March 1998). The MS V-Chat Museum installer and archive.org item `2.0.0.220-vchat-2-l` both ship it.
 - **Reference builds:** 2.0.0.217 (3 February 1998), 2.0.0.172 beta (11 December 1997) and 1.1.0243 (6 March 1997). They are used to tell code from data and to follow functions across versions.
@@ -55,7 +55,7 @@ Two constraints are already known:
 | Phase | Goal | Status |
 | --- | --- | --- |
 | 1. Survey | Build inventory, module map, symbol maps, interface headers | in progress |
-| 2. Drop-ins | `vchcomp`, `vchpng` and `vchathlp` first, each matching the original byte for byte in tests. Then `chatwrap`, then `vcgfx20` | next |
+| 2. Drop-ins | `vchcomp`, `vchpng` and `vchathlp` first, each matching the original byte for byte in tests. Then `chatwrap`, then `vcgfx20` | `vchathlp` done ([`src/vchathlp`](src/vchathlp/)); `vchcomp`/`vchpng` next |
 | 3. Hook | Replace `vchat20.exe` functions in batches, with a replacement ledger | — |
 | 4. Modernize | TLS and today's IRC servers in `chatwrap`, renderer, sound | — |
 | 5. Standalone | 64-bit, multi-platform client that reads your own V-Chat files | — |
@@ -105,6 +105,7 @@ docs/protocol.md             V-Chat's IRC messages for places, avatars and gestu
 blender/vchat_worlds/        Blender add-on: import V-Chat worlds and export Blender scenes as worlds
 blender/tests/               its tests, including a round trip of every world you have
 tools/build_blender_addon.py builds the add-on's installable zip
+src/vchathlp/                Phase 2 drop-in for vchathlp.dll (plain C, six ordinal exports)
 ```
 
 ## Related: V-Worlds

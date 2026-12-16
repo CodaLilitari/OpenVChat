@@ -21,3 +21,7 @@ __pycache__/
 
 # Built add-on
 dist/
+
+# C builds (the .dll/.exe rules above already cover the products;
+# this keeps the .obj/.lib/.exp alongside them out too)
+src/*/build/
