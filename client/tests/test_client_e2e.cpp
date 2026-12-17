@@ -309,8 +309,13 @@ void test_agent_bridge() {
         "Content-Length: " + std::to_string(cam_body.size()) + "\r\n\r\n" + cam_body;
     const std::string cam_resp = http_request(port, cam_req);
     CHECK(cam_resp.find("200 OK") != std::string::npos);
-    const std::string st_cam = http_request(
-        port, "GET /state HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer tok123\r\n\r\n");
+    std::string st_cam;
+    for (int tries = 0; tries < 50; ++tries) {
+        st_cam = http_request(
+            port, "GET /state HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer tok123\r\n\r\n");
+        if (st_cam.find("\"camera_mode\":\"overview\"") != std::string::npos) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
     CHECK(st_cam.find("\"camera_mode\":\"overview\"") != std::string::npos);
 
     const std::string av_body = "{\"op\":\"set_camera\",\"mode\":\"avatar\"}";
@@ -318,6 +323,13 @@ void test_agent_bridge() {
         "POST /cmd HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer tok123\r\n"
         "Content-Length: " + std::to_string(av_body.size()) + "\r\n\r\n" + av_body;
     CHECK(http_request(port, av_req).find("200 OK") != std::string::npos);
+    for (int tries = 0; tries < 50; ++tries) {
+        st_cam = http_request(
+            port, "GET /state HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer tok123\r\n\r\n");
+        if (st_cam.find("\"camera_mode\":\"avatar\"") != std::string::npos) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK(st_cam.find("\"camera_mode\":\"avatar\"") != std::string::npos);
 
     // POST /cmd walk moves avatar and clamps against collision wall at z=5
     const std::string body = "{\"op\":\"walk\",\"x\":0,\"z\":10}";
