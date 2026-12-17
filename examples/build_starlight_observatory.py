@@ -25,7 +25,7 @@ PYTHON_DIR = REPO_ROOT / "python"
 if str(PYTHON_DIR) not in sys.path:
     sys.path.insert(0, str(PYTHON_DIR))
 
-from openvchat_mcp import tools as mcp_tools  # noqa: E402
+from openvchat_mcp import __version__, tools as mcp_tools  # noqa: E402
 from openvchat_mcp.server import Server  # noqa: E402
 from vchatfmt import originals  # noqa: E402
 
@@ -52,7 +52,7 @@ def build_observatory_and_avatar(out_root: str | Path, server_host: str = "local
     shared_avatars.mkdir(parents=True, exist_ok=True)
     world_avatars.mkdir(parents=True, exist_ok=True)
 
-    srv = Server("openvchat", "0.1.0", mcp_tools.TOOLS)
+    srv = Server("openvchat", __version__, mcp_tools.TOOLS)
 
     with tempfile.TemporaryDirectory(prefix="ovc_starlight_tex_") as tex_tmp:
         tex_dir = Path(tex_tmp)

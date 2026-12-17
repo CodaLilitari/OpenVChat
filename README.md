@@ -126,6 +126,7 @@ python/tests/                its tests, with optional checks against your own V-
 web/avatar-editor/           browser avatar editor: open, crop, key, preview gestures, save .png or .vwp
 python/openvchat_mcp/        MCP server that gives AI agents the worlds and avatars (docs/agents.md)
 python/openvchat_avatar_server/ Open avatar publish server speaking V-Chat 2.0's HTTP+FTP protocol + REST API
+examples/                    Agentic world/avatar authoring (build_starlight_observatory.py) & interactive tour guide (starlight_tour_agent.py)
 docs/agents.md               setting up the MCP server and the add-on's scripting interface
 docs/protocol.md             V-Chat's IRC messages for places, avatars, gestures, and avatar publishing
 docs/images/                 Live Windows 11 screenshots (Classic/Modern D3D12 & 1998 vchat20.exe interop)

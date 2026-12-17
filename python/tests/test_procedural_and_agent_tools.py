@@ -106,6 +106,26 @@ class ProceduralAndExtendedBuilderTests(unittest.TestCase):
             self.assertTrue(os.path.isfile(res["avatar_sheet_path"]))
             self.assertGreater(res["world_report"]["faces"], 400)
 
+    def test_starlight_tour_agent_demo(self):
+        import starlight_tour_agent
+
+        res = starlight_tour_agent.run_local_demo(verbose=False)
+        actions = res["guide_actions"]
+        self.assertTrue(any(a["action"] == "greet" and a["who"] == "Stargazer" for a in actions), actions)
+        self.assertTrue(any(a["action"] == "reply" and a.get("topic") == "astrolabe" for a in actions), actions)
+        tours = [a for a in actions if a["action"] == "tour"]
+        self.assertEqual(len(tours), 1, actions)
+        self.assertEqual(
+            tours[0]["stops"],
+            ["astrolabe_base", "east_window", "portal01", "observatory_plaque"],
+        )
+        self.assertTrue(any(a["action"] == "gesture" and a.get("topic") == "silly" for a in actions), actions)
+        said_texts = [e.get("text", "") for e in res["visitor_events"] if e.get("kind") == "said"]
+        self.assertTrue(any("Welcome to Starlight Observatory" in t for t in said_texts))
+        self.assertTrue(any("completes our tour" in t for t in said_texts))
+        gestures = [e.get("gesture", "") for e in res["visitor_events"] if e.get("kind") == "gesture"]
+        self.assertGreaterEqual(len(gestures), 4)
+
 
 if __name__ == "__main__":
     unittest.main()

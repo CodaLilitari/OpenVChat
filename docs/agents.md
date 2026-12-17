@@ -134,3 +134,15 @@ python examples/build_starlight_observatory.py ./starlight_demo
 | ![Starlight Observatory Modern render with Vespera avatar](images/starlight-observatory-modern.png) | ![Starlight Observatory Classic render with Vespera avatar](images/starlight-observatory-classic.png) |
 
 ![Vespera 20-frame V-Chat 2.0 avatar sheet](images/vespera-avatar-sheet.png)
+
+### Interactive tour-guide agent (`starlight_tour_agent.py`)
+
+[`examples/starlight_tour_agent.py`](../examples/starlight_tour_agent.py) runs **Vespera** as a live autonomous MCP tour-guide inside `#StarlightObservatory` (over direct IRC or attached to a running 64-bit SDL3 `openvchat-client --agent-port ...`). She waves and greets newcomers on arrival, answers visitor questions (`astrolabe`, `dome`, `aurora`, `portal`, `plaque`, `wave`, `dance`/`silly`, `help`), and leads a 4-stop guided walk around the rotunda using `vchat_go_to`, `vchat_walk`, `vchat_gesture`, and `vchat_say`:
+
+```bash
+# Self-contained two-agent local demo (builds StarlightObservatory if needed):
+python examples/starlight_tour_agent.py --demo
+
+# Host live on your local IRC server:
+python examples/starlight_tour_agent.py --server 127.0.0.1 --port 6667 --worlds-root ./starlight_demo/Worlds
+```
