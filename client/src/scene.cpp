@@ -431,6 +431,15 @@ bool WorldScene::load(const std::string& world_path,
 
             for (auto& kv : local_batches) {
                 if (!kv.second.indices.empty()) {
+                    // Direct3D Retained Mode defaults to texture wrap addressing for tiled UVs
+                    // outside [0, 1] even when WDB face wrap flags (seam interpolation) are 0.
+                    if (!kv.second.wrap_u || !kv.second.wrap_v) {
+                        for (const auto& v : kv.second.vertices) {
+                            if (v.u < -1e-4f || v.u > 1.0f + 1e-4f) kv.second.wrap_u = true;
+                            if (v.v < -1e-4f || v.v > 1.0f + 1e-4f) kv.second.wrap_v = true;
+                            if (kv.second.wrap_u && kv.second.wrap_v) break;
+                        }
+                    }
                     batches_.push_back(std::move(kv.second));
                 }
             }

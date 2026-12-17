@@ -174,6 +174,21 @@ class ClientSession:
         self._post_cmd({"op": "set_renderer", "mode": mode})
         return self.status()
 
+    def load_world(self, world):
+        self._post_cmd({"op": "load_world", "world": str(world)})
+        return self.status()
+
+    def set_camera(self, mode=None, pitch=None, y=None):
+        payload = {"op": "set_camera"}
+        if mode is not None:
+            payload["mode"] = str(mode)
+        if pitch is not None:
+            payload["pitch"] = float(pitch)
+        if y is not None:
+            payload["y"] = float(y)
+        self._post_cmd(payload)
+        return self.status()
+
     def look(self, radius=20.0):
         st = self.refresh()
         out = self.status()

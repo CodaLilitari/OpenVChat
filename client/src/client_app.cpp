@@ -742,6 +742,7 @@ std::string ClientApp::build_state_json() const {
         << ",\"channel\":\"" << AgentBridge::json_escape(irc_.channel()) << "\""
         << ",\"world\":\"" << AgentBridge::json_escape(scene_.name()) << "\""
         << ",\"renderer\":\"" << AgentBridge::json_escape(renderer_ ? renderer_->backend_name() : "none") << "\""
+        << ",\"camera_mode\":\"" << (overview_mode_ ? "overview" : "avatar") << "\""
         << ",\"me\":{\"at\":[" << format_num(avatar_cam_.x) << "," << format_num(avatar_cam_.y)
         << "," << format_num(avatar_cam_.z) << "]"
         << ",\"bearing\":" << format_num(norm_bearing)
@@ -901,6 +902,23 @@ void ClientApp::handle_agent_command(const std::string& body_json, int& status_c
             status_code = 500;
             resp_json = "{\"error\":\"" + AgentBridge::json_escape(err) + "\"}";
             return;
+        }
+        resp_json = build_state_json();
+        return;
+    }
+    if (op == "set_camera") {
+        const std::string m = vchat::ascii_lower(AgentBridge::json_get_string(body_json, "mode"));
+        if (m == "overview") overview_mode_ = true;
+        else if (m == "avatar") overview_mode_ = false;
+        double pitch_deg = 0.0;
+        if (AgentBridge::json_get_double(body_json, "pitch", pitch_deg)) {
+            const float rad = static_cast<float>(std::clamp(pitch_deg, -80.0, 80.0) * kPi / 180.0);
+            if (overview_mode_) overview_cam_.pitch = rad;
+            else avatar_cam_.pitch = rad;
+        }
+        double y_val = 0.0;
+        if (AgentBridge::json_get_double(body_json, "y", y_val) && !overview_mode_) {
+            avatar_cam_.y = static_cast<float>(scene_.loaded() ? scene_.folder()->clamp_y(y_val) : y_val);
         }
         resp_json = build_state_json();
         return;

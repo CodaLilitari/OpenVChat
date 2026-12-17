@@ -302,6 +302,23 @@ void test_agent_bridge() {
     CHECK(vchat::png8::has_signature(
         reinterpret_cast<const uint8_t*>(fr.data() + body_pos + 4), fr.size() - body_pos - 4));
 
+    // POST /cmd set_camera toggles overview and returns to avatar
+    const std::string cam_body = "{\"op\":\"set_camera\",\"mode\":\"overview\"}";
+    const std::string cam_req =
+        "POST /cmd HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer tok123\r\n"
+        "Content-Length: " + std::to_string(cam_body.size()) + "\r\n\r\n" + cam_body;
+    const std::string cam_resp = http_request(port, cam_req);
+    CHECK(cam_resp.find("200 OK") != std::string::npos);
+    const std::string st_cam = http_request(
+        port, "GET /state HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer tok123\r\n\r\n");
+    CHECK(st_cam.find("\"camera_mode\":\"overview\"") != std::string::npos);
+
+    const std::string av_body = "{\"op\":\"set_camera\",\"mode\":\"avatar\"}";
+    const std::string av_req =
+        "POST /cmd HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer tok123\r\n"
+        "Content-Length: " + std::to_string(av_body.size()) + "\r\n\r\n" + av_body;
+    CHECK(http_request(port, av_req).find("200 OK") != std::string::npos);
+
     // POST /cmd walk moves avatar and clamps against collision wall at z=5
     const std::string body = "{\"op\":\"walk\",\"x\":0,\"z\":10}";
     const std::string cmd_req =

@@ -7,7 +7,7 @@ import threading
 import time
 import uuid
 
-from vchatfmt import avatar, build, image, mapview, originals, vwp, worldfolder
+from vchatfmt import avatar, build, gif, image, mapview, originals, procedural, quantize, vwp, worldfolder
 from vchatfmt._binary import FormatError
 
 from . import client_bridge, presence
@@ -197,6 +197,53 @@ def describe_avatar(path, password=None, sheet=True):
     if sheet:
         text += " The picture shows its twenty frames, five to a row, in file order."
     return _result(text, info, [_sheet_png(av)] if sheet else [])
+
+
+def make_texture(pattern, out, width=128, height=128, colors=None, frames=1, seed=42, overwrite=False):
+    out = _writable(out, overwrite)
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    try:
+        pic = procedural.generate_texture(
+            pattern, width=int(width), height=int(height), colors=colors, frames=int(frames), seed=int(seed)
+        )
+    except (ValueError, TypeError) as error:
+        raise ToolError(f"Could not generate texture: {error}")
+    png_bytes = image.to_png(pic, alpha=False)
+    if out.lower().endswith(".gif"):
+        gif.save(quantize.to_indexed(pic), out)
+    else:
+        with open(out, "wb") as f:
+            f.write(png_bytes)
+    preview = pic.crop(0, 0, pic.width, pic.height // max(1, int(frames))) if int(frames) > 1 else pic
+    return _result(
+        f"Generated {pattern} texture ({pic.width}x{pic.height}, {int(frames)} frame(s)) at {out}.",
+        {"path": out, "pattern": pattern, "width": pic.width, "height": pic.height, "frames": int(frames)},
+        [image.to_png(preview, alpha=False)],
+    )
+
+
+def make_character_avatar(out, colors=None, accessory="lantern", password=None, overwrite=False):
+    out = _writable(out, overwrite)
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    try:
+        pics = procedural.render_character_frames(colors=colors, accessory=str(accessory or "lantern"))
+        av = avatar.from_pictures(pics)
+    except (FormatError, OSError, ValueError) as error:
+        raise ToolError(f"Could not generate character avatar: {error}")
+    if out.lower().endswith(".vwp"):
+        if not password:
+            raise ToolError("A private avatar (.vwp) needs a password.")
+        try:
+            avatar.save_vwp(av, out, password)
+        except (FormatError, OSError) as error:
+            raise ToolError(f"Could not lock the avatar: {error}")
+    else:
+        avatar.save_png(av, out)
+    problems = av.problems()
+    text = f"Generated 20-frame character avatar at {out} ({len(av.image.palette)} colours)."
+    if problems:
+        text += " Problems: " + "; ".join(problems)
+    return _result(text, {"path": out, "colours": len(av.image.palette), "problems": problems}, [_sheet_png(av)])
 
 
 def make_avatar(pictures, out, password=None, overwrite=False):
@@ -569,6 +616,45 @@ def vchat_look(session=None, radius=20, map=True, map_size=768):
     return _result("\n".join(lines), data, images)
 
 
+def vchat_set_renderer(mode, session=None):
+    sid, _, live = _live(session)
+    if not hasattr(live, "set_renderer"):
+        raise ToolError("vchat_set_renderer requires a session attached via vchat_attach_client.")
+    data = _presence_call(live.set_renderer, str(mode))
+    return _result(f"Switched renderer to {data.get('renderer', mode)}.", {"session": sid, **data})
+
+
+def vchat_load_world(world, session=None):
+    sid, _, live = _live(session)
+    if not hasattr(live, "load_world"):
+        raise ToolError("vchat_load_world requires a session attached via vchat_attach_client.")
+    data = _presence_call(live.load_world, str(world))
+    return _result(f"Loaded world {data.get('world', world)}.", {"session": sid, **data})
+
+
+def vchat_camera(mode=None, pitch=None, y=None, session=None):
+    sid, _, live = _live(session)
+    if not hasattr(live, "set_camera"):
+        raise ToolError("vchat_camera requires a session attached via vchat_attach_client.")
+    data = _presence_call(live.set_camera, mode=mode, pitch=pitch, y=y)
+    return _result(f"Camera updated (mode={mode or 'unchanged'}).", {"session": sid, **data})
+
+
+def vchat_screenshot(session=None):
+    sid, _, live = _live(session)
+    if not hasattr(live, "frame_png"):
+        raise ToolError("vchat_screenshot requires a session attached via vchat_attach_client.")
+    png = live.frame_png()
+    if not png:
+        raise ToolError("Client did not return a rendered frame.")
+    st = live.status()
+    return _result(
+        f"Captured live 3D frame ({len(png)} bytes, renderer={st.get('renderer', '?')}, world={st.get('world') or 'none'}).",
+        {"session": sid, "bytes": len(png), "renderer": st.get("renderer"), "world": st.get("world")},
+        [png],
+    )
+
+
 def vchat_leave(session=None, disconnect=True):
     sid, entry = MANAGER.entry(session)
     live = entry["session"]
@@ -646,6 +732,28 @@ TOOLS = [
           {"path": {"type": "string"}, "password": {"type": "string", "description": "For a private .vwp avatar."},
            "sheet": {"type": "boolean", "description": "Include the picture of its frames.", "default": True}},
           ["path"], describe_avatar),
+    _tool("make_texture", "Generate a procedural texture",
+          "Generates a seamlessly tileable procedural PNG or GIF texture (or stacked multi-frame ANIM strip) "
+          "for V-Chat worlds: starfield, marble, stone, brass, wood, stained_glass, aurora, portal, plaque.",
+          {"pattern": {"type": "string", "enum": list(procedural.TEXTURE_PATTERNS)},
+           "out": {"type": "string", "description": "Output .png or .gif path."},
+           "width": {"type": "integer", "default": 128},
+           "height": {"type": "integer", "default": 128},
+           "colors": {"type": "object", "description": "Optional {primary, secondary, accent} hex colours."},
+           "frames": {"type": "integer", "description": "Stack this many animation frames top-to-bottom (1-16).", "default": 1},
+           "seed": {"type": "integer", "default": 42},
+           "overwrite": OVERWRITE},
+          ["pattern", "out"], make_texture, read_only=False),
+    _tool("make_character_avatar", "Generate a 20-frame expressive avatar",
+          "Generates an original 20-frame 128x128 V-Chat 2.0 character avatar covering every V-Chat pose "
+          "(Front, Back, Idle, Happy, Wave, Sad, Angry, Shrug, Flirt, Silly 1-4) with clean green transparency. "
+          "Saves .png, or .vwp with a password.",
+          {"out": {"type": "string", "description": "Output .png or .vwp path."},
+           "colors": {"type": "object", "description": "Optional {cloak, tunic, trim, hair, skin, glow, eyes} hex colours."},
+           "accessory": {"type": "string", "enum": ["lantern", "orb", "none"], "default": "lantern"},
+           "password": {"type": "string", "description": "Required when saving a private .vwp avatar."},
+           "overwrite": OVERWRITE},
+          ["out"], make_character_avatar, read_only=False),
     _tool("make_avatar", "Make an avatar",
           "Makes a V-Chat avatar from ordinary PNG or GIF pictures: one picture for all twenty frames, or twenty "
           "pictures in V-Chat's frame order (see list_gestures and describe_avatar for the order). See-through "
@@ -740,6 +848,25 @@ TOOLS = [
            "worlds_root": {"type": "string", "description": "Optional V-Chat worlds folder for top-down map overlays."},
            "timeout": {"type": "number", "description": "Request timeout in seconds (15).", "default": 15}},
           ["client_url"], vchat_attach_client, read_only=False, open_world=True, idempotent=False),
+    _tool("vchat_set_renderer", "Switch SDL3 client renderer",
+          "Switches an attached SDL3 client live between 'classic' (world.pal nearest-neighbor) and 'modern' (SDL3 GPU).",
+          {"session": SESSION, "mode": {"type": "string", "enum": ["classic", "modern"]}},
+          ["mode"], vchat_set_renderer, read_only=False, open_world=True, idempotent=True),
+    _tool("vchat_load_world", "Load a world in the SDL3 client",
+          "Loads a world folder path or world name into an attached OpenVChat SDL3 client.",
+          {"session": SESSION, "world": {"type": "string", "description": "World folder path or name."}},
+          ["world"], vchat_load_world, read_only=False, open_world=True, idempotent=True),
+    _tool("vchat_camera", "Adjust SDL3 client camera",
+          "Switches an attached SDL3 client between 'avatar' and 'overview' camera, and optionally adjusts pitch/height.",
+          {"session": SESSION,
+           "mode": {"type": "string", "enum": ["avatar", "overview"]},
+           "pitch": {"type": "number", "description": "Camera pitch in degrees (-80 to 80)."},
+           "y": {"type": "number", "description": "Avatar eye height when in avatar mode."}},
+          [], vchat_camera, read_only=False, open_world=True, idempotent=True),
+    _tool("vchat_screenshot", "Capture live 3D viewport frame",
+          "Returns the attached SDL3 client's latest rendered 3D viewport as an inline PNG image.",
+          {"session": SESSION},
+          [], vchat_screenshot, read_only=True, open_world=True, idempotent=True),
     _tool("vchat_leave", "Leave",
           "Leaves the channel and, unless disconnect is false, disconnects and closes the session.",
           {"session": SESSION, "disconnect": {"type": "boolean", "default": True}},

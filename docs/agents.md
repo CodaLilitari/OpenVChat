@@ -8,18 +8,25 @@ The plan from the start was for V-Chat's worlds to be open to AI agents as well 
 
 | Tool | What it does |
 | --- | --- |
-| `find_worlds` | Lists the worlds under a folder, such as V-Chat's `Worlds` folder, with each world's portals |
+| `originals_status` | Reports the configured/auto-detected V-Chat 2.0 files folder (`openvchat.ini`), counts worlds/avatars, and verifies SHA-256 hashes of the 8 binaries |
+| `find_worlds` | Lists the worlds under a folder (defaults to the configured V-Chat folder), with each world's portals |
 | `describe_world` | Says what is in a world, in words and as data: its size, where you arrive and which way you face, portals and links with their places, what spins or animates, the largest things |
 | `map_world` | A top-down map, north up: walls red, entry point yellow, portals and links numbered |
 | `check_world` | What V-Chat would have trouble with in a world folder |
 | `world_example` | An example world description, and the guide to every field |
-| `build_world` | Builds a world folder from a description: rooms, boxes, floors, panels, columns, portals, textures from PNG or GIF files, links, spins, animated textures, walls, cameras |
+| `make_texture` | Generates a procedural tileable texture (`starfield`, `marble`, `stone`, `brass`, `wood`, `stained_glass`, `aurora`, `portal`, `plaque`), single-frame or stacked `ANIMffpp` strip |
+| `build_world` | Builds a world folder from a description: rooms, boxes, floors, panels, columns, domes, spheres, pyramids, rings, arches, lights, portals, textures from PNG/GIF files, links, spins, animated textures, procedural or WAV soundscapes (`sound.htm`), walls, cameras |
 | `describe_avatar` | Opens an avatar (`.png`, or `.vwp` with its password) and shows its twenty frames |
 | `make_avatar` | Makes an avatar from one picture or twenty, as `.png` or password-locked `.vwp` |
+| `make_character_avatar` | Generates a full 20-frame expressive pixel-art V-Chat 2.0 avatar (`.png` or `.vwp`) with customizable palette and accessory (`lantern`, `orb`, `none`) |
 | `lock_avatar`, `unlock_avatar` | Turn a public avatar private, and back with its password |
 | `list_gestures` | The gestures, their frames and timing, and the chat action that plays each |
 | `vchat_connect` | Connects to an IRC server as an avatar and returns a session id for the other `vchat_*` tools |
 | `vchat_attach_client` | Attaches to a running 64-bit SDL3 client (`--agent-port`) so `vchat_*` tools drive it and `vchat_look` returns what the client renders |
+| `vchat_set_renderer` | Switches an attached SDL3 client live between `classic` (nearest-neighbor + `world.pal`) and `modern` (SDL3 GPU) |
+| `vchat_load_world` | Loads a world folder or name live inside an attached SDL3 client |
+| `vchat_camera` | Switches an attached SDL3 client between `avatar` and `overview` cameras, and adjusts pitch or eye height |
+| `vchat_screenshot` | Returns an inline PNG of the attached SDL3 client's live 3D viewport (read-only; available in HTTP `safe` mode) |
 | `vchat_join` | Joins a channel and appears in its world at the entry point |
 | `vchat_look` | Who and what is around you, recent events, and either a top-down map (`vchat_connect`) or the client's live 3D rendered view (`vchat_attach_client`) |
 | `vchat_say`, `vchat_whisper` | Talk to the channel, or privately to one member |
@@ -112,4 +119,18 @@ Start the standalone client with a loopback agent bridge (an optional bearer tok
 openvchat-client --world /path/to/Worlds/Lobby --agent-port 8766 --agent-token secret
 ```
 
-Then call `vchat_attach_client(port=8766, token="secret")`. It returns a `session` id that works with every `vchat_*` tool (`vchat_join`, `vchat_look`, `vchat_say`, `vchat_whisper`, `vchat_gesture`, `vchat_walk`, `vchat_go_to`, `vchat_portal`, `vchat_wait`, `vchat_leave`). When attached to a client, `vchat_look` returns a PNG of the client's live 3D view (Classic or Modern SDL3 GPU renderer) alongside the member list, portals and recent events, so an agent sees the exact scene the client renders.
+Then call `vchat_attach_client(client_url="http://127.0.0.1:8766", token="secret")`. It returns a `session` id that works with every `vchat_*` tool (`vchat_join`, `vchat_look`, `vchat_screenshot`, `vchat_set_renderer`, `vchat_load_world`, `vchat_camera`, `vchat_say`, `vchat_whisper`, `vchat_gesture`, `vchat_walk`, `vchat_go_to`, `vchat_portal`, `vchat_wait`, `vchat_leave`). When attached to a client, `vchat_look` and `vchat_screenshot` return PNGs of the client's live 3D view (Classic or Modern SDL3 GPU renderer) alongside the member list, portals and recent events, so an agent sees the exact scene the client renders.
+
+## Agent-built world & avatar example (`StarlightObservatory`)
+
+[`examples/build_starlight_observatory.py`](../examples/build_starlight_observatory.py) builds an original, 100% Apache-2.0 V-Chat 2.0 world (**`StarlightObservatory`** — vaulted starry sky-dome, inlaid marble floor, stone colonnade and archways, three counter-rotating brass armillary rings around a celestial core, animated `ANIM0420` aurora friezes, a walk-in portal, hotlink plaque, and procedural WAV `sound.htm` soundscape) and a custom 20-frame expressive avatar (**`Vespera.png`**) strictly through the MCP server's own tools (`make_texture`, `build_world`, `check_world`, `map_world`, `make_character_avatar`, `describe_avatar`):
+
+```bash
+python examples/build_starlight_observatory.py ./starlight_demo
+```
+
+| Modern renderer — `StarlightObservatory` with `Vespera.png` waving live | Classic renderer (`world.pal` + nearest-neighbor) |
+| --- | --- |
+| ![Starlight Observatory Modern render with Vespera avatar](images/starlight-observatory-modern.png) | ![Starlight Observatory Classic render with Vespera avatar](images/starlight-observatory-classic.png) |
+
+![Vespera 20-frame V-Chat 2.0 avatar sheet](images/vespera-avatar-sheet.png)

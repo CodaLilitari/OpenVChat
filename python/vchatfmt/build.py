@@ -33,6 +33,14 @@ Kinds of thing:
   is the middle of its bottom edge; facing is the bearing its front looks toward.
   Both sides show unless "two_sided" is false.
 - column: an upright prism. radius, height and "sides" (12 if not given).
+- dome: a hemisphere or vaulted dome (seen from inside when "inward": true, great for
+  sky-domes and observatories). radius, height (default radius), rings (6), sides (16).
+- sphere: a UV-mapped globe or glowing orb. radius, rings (8), sides (16).
+- pyramid: a tapered spire or obelisk. radius, height, sides (4).
+- ring: a 3D torus/armillary ring. major_radius, minor_radius, segments (20),
+  tube_segments (8), tilt (degrees around X).
+- arch: a 3D architectural archway. width, height, depth, thickness, segments (8), facing.
+- light: a world light (point, directional, spot, parallel_point). color, at, direction.
 - portal: a panel (or a box, with a size of three numbers) that takes avatars to
   another channel: server, channel, description, walk_in. Walking in works only for
   names that are portal and a digit; the builder names it so if needed.
@@ -66,7 +74,9 @@ import math
 import os
 import re
 
-from . import gif, hotlinks, image, palette as vpalette, quantize, wdb
+import shutil
+
+from . import gif, hotlinks, image, palette as vpalette, procedural, quantize, wdb
 from ._binary import FormatError
 
 PORTAL = re.compile(r"^portal\d", re.IGNORECASE)
@@ -185,9 +195,10 @@ class Builder:
         width = max(_dot(_sub(p, centre), right) for p in corners) * 2 or 1.0
         height = max(_dot(_sub(p, centre), up) for p in corners) * 2 or 1.0
         su, sv = (width / tile, height / tile) if tile else (1.0, 1.0)
+        flags = (wdb.WRAP_U if su > 1.0 + 1e-6 else 0) | (wdb.WRAP_V if sv > 1.0 + 1e-6 else 0)
         n_index = len(mesh.normals)
         mesh.normals.append(_norm(outward))
-        face = wdb.Face(vertices=[], normals=[], surface=surface_index)
+        face = wdb.Face(vertices=[], normals=[], surface=surface_index, flags=flags)
         for p in corners:
             d = _sub(p, centre)
             u = (_dot(d, right) / width + 0.5) * su
@@ -255,7 +266,14 @@ class Builder:
                 while new.lower() in self.names:
                     self.portal_count += 1
                     new = "portal%02d" % self.portal_count
-                self.notes.append(f"{name} is named {new}, since walking in needs a name like that")
+                if anim:
+                    self.notes.append(
+                        f"{name} is named {new} (walk-in portals cannot also carry an ANIMffpp prefix; "
+                        f"use a separate animated panel beside it for multi-frame portal effects)"
+                    )
+                    frames = 1
+                else:
+                    self.notes.append(f"{name} is named {new}, since walking in needs a name like that")
                 name = new
         if name.lower() in self.names and (link or portal):
             self.notes.append(f"two things are named {name}; hotlinks reach only the first")
@@ -363,8 +381,232 @@ class Builder:
                     self.wall(pts[i], pts[(i + 1) % n])
             for p in ring:
                 self.grow(world((p[0], 0, p[1])))
+        elif kind == "dome":
+            r = self.numbers(thing, "radius", 1)
+            h = float(thing.get("height", r))
+            rings = max(2, min(16, int(thing.get("rings", 6))))
+            sides = max(4, min(32, int(thing.get("sides", 16))))
+            inward = bool(thing.get("inward", True))
+            s = slot(thing.get("surface", "#101838"), "surface")
+            sign = -1.0 if inward else 1.0
+            for ri in range(rings):
+                phi0 = (0.5 * math.pi) * (ri / float(rings))
+                phi1 = (0.5 * math.pi) * ((ri + 1) / float(rings))
+                r0, y0 = r * math.cos(phi0), h * math.sin(phi0)
+                r1, y1 = r * math.cos(phi1), h * math.sin(phi1)
+                for si in range(sides):
+                    t0 = 2.0 * math.pi * (si / float(sides))
+                    t1 = 2.0 * math.pi * ((si + 1) / float(sides))
+                    p00 = (r0 * math.sin(t0), y0, r0 * math.cos(t0))
+                    p10 = (r0 * math.sin(t1), y0, r0 * math.cos(t1))
+                    p11 = (r1 * math.sin(t1), y1, r1 * math.cos(t1))
+                    p01 = (r1 * math.sin(t0), y1, r1 * math.cos(t0))
+                    tm = 0.5 * (t0 + t1)
+                    pm = 0.5 * (phi0 + phi1)
+                    out = _norm((sign * math.cos(pm) * math.sin(tm), sign * math.sin(pm), sign * math.cos(pm) * math.cos(tm)))
+                    if ri == rings - 1:
+                        corners = [p00, p10, (0.0, h, 0.0)]
+                        if _dot(_cross(_sub(corners[1], corners[0]), _sub(corners[2], corners[0])), out) < 0:
+                            corners = corners[::-1]
+                        n_idx = len(mesh.normals)
+                        mesh.normals.append(out)
+                        cap_flags = (wdb.WRAP_U | wdb.WRAP_V) if (tile and tile > 1.0 + 1e-6) else 0
+                        face = wdb.Face(vertices=[], normals=[], surface=s, flags=cap_flags)
+                        for idx_c, cp in enumerate(corners):
+                            face.vertices.append(len(mesh.vertices))
+                            face.normals.append(n_idx)
+                            mesh.vertices.append(cp)
+                            u = ((si + (1 if idx_c == 1 else (0.5 if idx_c == 2 else 0))) / float(sides)) * (tile or 1.0)
+                            v = (1.0 if idx_c == 2 else ri / float(rings)) * (tile or 1.0)
+                            mesh.uvs.append((u, v))
+                            mesh.vertex_colours.append(0xFFFFFFFF)
+                        mesh.faces.append(face)
+                    else:
+                        self.quad(mesh, [p00, p10, p11, p01], out, (0, 1, 0), s, tile)
+            self.ceilings.append(at[1] + h)
+            for si in range(sides):
+                t0 = 2.0 * math.pi * (si / float(sides))
+                self.grow(world((r * math.sin(t0), 0.0, r * math.cos(t0))))
+        elif kind == "sphere":
+            r = self.numbers(thing, "radius", 1)
+            rings = max(3, min(16, int(thing.get("rings", 8))))
+            sides = max(6, min(32, int(thing.get("sides", 16))))
+            s = slot(thing.get("surface", "#88c8ff"), "surface")
+            for ri in range(rings):
+                phi0 = -0.5 * math.pi + math.pi * (ri / float(rings))
+                phi1 = -0.5 * math.pi + math.pi * ((ri + 1) / float(rings))
+                r0, y0 = r * math.cos(phi0), r * math.sin(phi0)
+                r1, y1 = r * math.cos(phi1), r * math.sin(phi1)
+                for si in range(sides):
+                    t0 = 2.0 * math.pi * (si / float(sides))
+                    t1 = 2.0 * math.pi * ((si + 1) / float(sides))
+                    p00 = (r0 * math.sin(t0), y0, r0 * math.cos(t0))
+                    p10 = (r0 * math.sin(t1), y0, r0 * math.cos(t1))
+                    p11 = (r1 * math.sin(t1), y1, r1 * math.cos(t1))
+                    p01 = (r1 * math.sin(t0), y1, r1 * math.cos(t0))
+                    tm = 0.5 * (t0 + t1)
+                    pm = 0.5 * (phi0 + phi1)
+                    out = _norm((math.cos(pm) * math.sin(tm), math.sin(pm), math.cos(pm) * math.cos(tm)))
+                    if ri == 0:
+                        corners = [(0.0, -r, 0.0), p11, p01]
+                    elif ri == rings - 1:
+                        corners = [p00, p10, (0.0, r, 0.0)]
+                    else:
+                        self.quad(mesh, [p00, p10, p11, p01], out, (0, 1, 0), s, tile)
+                        continue
+                    if _dot(_cross(_sub(corners[1], corners[0]), _sub(corners[2], corners[0])), out) < 0:
+                        corners = corners[::-1]
+                    n_idx = len(mesh.normals)
+                    mesh.normals.append(out)
+                    face = wdb.Face(vertices=[], normals=[], surface=s)
+                    for cp in corners:
+                        face.vertices.append(len(mesh.vertices))
+                        face.normals.append(n_idx)
+                        mesh.vertices.append(cp)
+                        mesh.uvs.append((0.5 + math.atan2(cp[0], cp[2]) / (2.0 * math.pi), 0.5 + cp[1] / max(2.0 * r, 1e-6)))
+                        mesh.vertex_colours.append(0xFFFFFFFF)
+                    mesh.faces.append(face)
+            self.grow(world((-r, 0.0, -r)))
+            self.grow(world((r, 0.0, r)))
+        elif kind == "pyramid":
+            r = self.numbers(thing, "radius", 1)
+            h = self.numbers(thing, "height", 1)
+            n = max(3, min(32, int(thing.get("sides", 4))))
+            s = slot(thing.get("surface", "#c8a858"), "surface")
+            ring = [(r * math.sin(2.0 * math.pi * i / n), r * math.cos(2.0 * math.pi * i / n)) for i in range(n)]
+            apex = (0.0, h, 0.0)
+            for i in range(n):
+                a, b = ring[i], ring[(i + 1) % n]
+                p0, p1 = (a[0], 0.0, a[1]), (b[0], 0.0, b[1])
+                mid = (0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]))
+                out = _norm((mid[0] * h, r * r, mid[1] * h))
+                corners = [p0, p1, apex]
+                if _dot(_cross(_sub(corners[1], corners[0]), _sub(corners[2], corners[0])), out) < 0:
+                    corners = corners[::-1]
+                n_idx = len(mesh.normals)
+                mesh.normals.append(out)
+                face = wdb.Face(vertices=[], normals=[], surface=s)
+                uvs_tri = [(0.0, 0.0), (1.0, 0.0), (0.5, 1.0)]
+                for cp, uv in zip(corners, uvs_tri):
+                    face.vertices.append(len(mesh.vertices))
+                    face.normals.append(n_idx)
+                    mesh.vertices.append(cp)
+                    mesh.uvs.append(uv)
+                    mesh.vertex_colours.append(0xFFFFFFFF)
+                mesh.faces.append(face)
+            self.polygon(mesh, [(p[0], 0.0, p[1]) for p in ring], (0, -1, 0), s)
+            if solid:
+                pts = [world((p[0], 0.0, p[1])) for p in ring]
+                for i in range(n):
+                    self.wall(pts[i], pts[(i + 1) % n])
+            for p in ring:
+                self.grow(world((p[0], 0.0, p[1])))
+        elif kind == "ring":
+            R = float(thing.get("major_radius", thing.get("radius", 1.5)))
+            r = float(thing.get("minor_radius", 0.12))
+            segs = max(6, min(36, int(thing.get("segments", 20))))
+            tsegs = max(4, min(16, int(thing.get("tube_segments", 8))))
+            tilt_rad = math.radians(float(thing.get("tilt", 0.0)))
+            ct, st = math.cos(tilt_rad), math.sin(tilt_rad)
+            s = slot(thing.get("surface", "#d8b458"), "surface")
+
+            def torus_pt(u_a, v_a):
+                cx = (R + r * math.cos(v_a)) * math.cos(u_a)
+                cy = r * math.sin(v_a)
+                cz = (R + r * math.cos(v_a)) * math.sin(u_a)
+                return (cx, cy * ct - cz * st, cy * st + cz * ct)
+
+            for i in range(segs):
+                u0 = 2.0 * math.pi * (i / float(segs))
+                u1 = 2.0 * math.pi * ((i + 1) / float(segs))
+                for j in range(tsegs):
+                    v0 = 2.0 * math.pi * (j / float(tsegs))
+                    v1 = 2.0 * math.pi * ((j + 1) / float(tsegs))
+                    p00 = torus_pt(u0, v0)
+                    p10 = torus_pt(u1, v0)
+                    p11 = torus_pt(u1, v1)
+                    p01 = torus_pt(u0, v1)
+                    um, vm = 0.5 * (u0 + u1), 0.5 * (v0 + v1)
+                    nx = math.cos(vm) * math.cos(um)
+                    ny = math.sin(vm)
+                    nz = math.cos(vm) * math.sin(um)
+                    out = _norm((nx, ny * ct - nz * st, ny * st + nz * ct))
+                    tx, tz = -math.sin(um), math.cos(um)
+                    ring_up = _norm((tx, -tz * st, tz * ct))
+                    self.quad(mesh, [p00, p10, p11, p01], out, ring_up, s, tile)
+            self.grow(world((-R - r, 0.0, -R - r)))
+            self.grow(world((R + r, 0.0, R + r)))
+        elif kind == "arch":
+            w = float(thing.get("width", 3.0))
+            h = float(thing.get("height", 3.6))
+            d = float(thing.get("depth", 0.6))
+            thick = float(thing.get("thickness", 0.45))
+            segs = max(4, min(16, int(thing.get("segments", 8))))
+            rows = _turn(float(thing.get("facing", thing.get("turn", 0.0))))
+            world = lambda p: _to_world(rows, at, p)          # noqa: E731
+            s = slot(thing.get("surface", "#667090"), "surface")
+            r_in = max(0.3, w * 0.5 - thick)
+            r_out = w * 0.5
+            spring_y = max(0.5, h - r_out)
+            hd = d * 0.5
+
+            def add_pillar(x0, x1):
+                for a, b, out in (((x0, -hd), (x1, -hd), (0, 0, -1)), ((x1, -hd), (x1, hd), (1, 0, 0)),
+                                  ((x1, hd), (x0, hd), (0, 0, 1)), ((x0, hd), (x0, -hd), (-1, 0, 0))):
+                    self.quad(mesh, [(a[0], 0, a[1]), (b[0], 0, b[1]), (b[0], spring_y, b[1]), (a[0], spring_y, a[1])],
+                              out, (0, 1, 0), s, tile)
+                if solid:
+                    cs = [world((x0, 0, -hd)), world((x1, 0, -hd)), world((x1, 0, hd)), world((x0, 0, hd))]
+                    for ci in range(4):
+                        self.wall(cs[ci], cs[(ci + 1) % 4])
+
+            add_pillar(-r_out, -r_in)
+            add_pillar(r_in, r_out)
+            for i in range(segs):
+                a0 = math.pi * (1.0 - i / float(segs))
+                a1 = math.pi * (1.0 - (i + 1) / float(segs))
+                ix0, iy0 = r_in * math.cos(a0), spring_y + r_in * math.sin(a0)
+                ix1, iy1 = r_in * math.cos(a1), spring_y + r_in * math.sin(a1)
+                ox0, oy0 = r_out * math.cos(a0), spring_y + r_out * math.sin(a0)
+                ox1, oy1 = r_out * math.cos(a1), spring_y + r_out * math.sin(a1)
+                am = 0.5 * (a0 + a1)
+                self.quad(mesh, [(ix0, iy0, hd), (ox0, oy0, hd), (ox1, oy1, hd), (ix1, iy1, hd)], (0, 0, 1), (0, 1, 0), s, tile)
+                self.quad(mesh, [(ix0, iy0, -hd), (ox0, oy0, -hd), (ox1, oy1, -hd), (ix1, iy1, -hd)], (0, 0, -1), (0, 1, 0), s, tile)
+                self.quad(mesh, [(ox0, oy0, -hd), (ox1, oy1, -hd), (ox1, oy1, hd), (ox0, oy0, hd)],
+                          (math.cos(am), math.sin(am), 0.0), (0, 0, 1), s, tile)
+                self.quad(mesh, [(ix0, iy0, -hd), (ix1, iy1, -hd), (ix1, iy1, hd), (ix0, iy0, hd)],
+                          (-math.cos(am), -math.sin(am), 0.0), (0, 0, 1), s, tile)
+            self.grow(world((-r_out, 0.0, -hd)))
+            self.grow(world((r_out, 0.0, hd)))
+        elif kind == "light":
+            ltype_map = {
+                "point": wdb.LIGHT_POINT,
+                "directional": wdb.LIGHT_DIRECTIONAL,
+                "spot": wdb.LIGHT_SPOT,
+                "parallel_point": wdb.LIGHT_PARALLEL_POINT,
+            }
+            lkind = str(thing.get("light_type", "point")).lower()
+            if lkind not in ltype_map:
+                raise FormatError(f"{name}: light_type must be point, directional, spot or parallel_point")
+            col = colour_of(thing.get("color", thing.get("colour", "#fff4d8")))
+            if col is None:
+                raise FormatError(f"{name}: light color should be like #fff4d8")
+            ldir = thing.get("direction")
+            if ldir is not None and len(ldir) == 3:
+                rows = look_rows(tuple(float(v) for v in ldir))
+            frame = wdb.Frame(name=name, transform=_place(rows, at))
+            frame.lights.append(wdb.Light(
+                type=ltype_map[lkind],
+                colour=0xFF000000 | (col[0] << 16) | (col[1] << 8) | col[2],
+                constant=float(thing.get("constant", 1.0)),
+                linear=float(thing.get("linear", 0.02)),
+                quadratic=float(thing.get("quadratic", 0.0)),
+                penumbra=float(thing.get("penumbra", 0.5)),
+                umbra=float(thing.get("umbra", 0.4)),
+            ))
+            return frame
         else:
-            raise FormatError(f"{name}: unknown kind {kind!r}; use room, box, floor, panel, column or portal")
+            raise FormatError(f"{name}: unknown kind {kind!r}; use room, box, floor, panel, column, dome, sphere, pyramid, ring, arch, light or portal")
         mesh.surfaces = surfaces
         frame = wdb.Frame(name=name, transform=_place(rows, at), meshes=[mesh] if mesh.faces else [])
         spin = thing.get("spin")
@@ -473,10 +715,48 @@ class Builder:
         if unused:
             self.notes.append("textures not used by anything: " + ", ".join(unused))
         vpalette.Palette(quantize.world_palette(counts)).save(os.path.join(data, "world.pal"))
-        return {"folder": os.path.abspath(folder), "things": len(world.root.children), "walls": len(world.walls),
-                "hotlinks": len(self.links), "textures": written,
+        written_sounds = self._write_sounds(folder)
+        return {"folder": os.path.abspath(folder), "things": len(world.root.children), "walls": len(self.walls),
+                "hotlinks": len(self.links), "textures": written, "sounds": written_sounds,
                 "faces": sum(len(m.faces) for f, _ in world.walk() for m in f.meshes),
                 "height_limits": {"bottom": world.bottom, "top": world.top}, "notes": self.notes}
+
+    def _write_sounds(self, folder):
+        sounds_spec = self.spec.get("sounds")
+        if not sounds_spec or not isinstance(sounds_spec, dict):
+            return []
+        event_map = {"enter": "ENTER", "background": "BACKGND", "backgnd": "BACKGND",
+                     "collide": "COLLIDE", "exit": "EXIT"}
+        snd_dir = os.path.join(folder, "Sounds")
+        os.makedirs(snd_dir, exist_ok=True)
+        written = []
+        lines = ["<HTML><HEAD><TITLE>Sounds</TITLE></HEAD><BODY>"]
+        for key, src in sounds_spec.items():
+            ev = event_map.get(str(key).lower())
+            if not ev or not src:
+                continue
+            src_str = str(src)
+            if src_str.lower().startswith("preset:"):
+                preset = src_str.split(":", 1)[1].strip()
+                fname = f"{preset}.wav"
+                dur = 4.0 if ev == "BACKGND" else (0.35 if ev == "COLLIDE" else 1.2)
+                wav_bytes = procedural.generate_wav(preset, duration_s=dur)
+                with open(os.path.join(snd_dir, fname), "wb") as f:
+                    f.write(wav_bytes)
+            else:
+                path = src_str if os.path.isabs(src_str) else os.path.join(self.base_dir, src_str)
+                if not os.path.isfile(path):
+                    raise FormatError(f"sound {key}: no file at {path}")
+                fname = os.path.basename(path)
+                shutil.copy2(path, os.path.join(snd_dir, fname))
+            written.append(fname)
+            loop_attr = ' LOOP="TRUE"' if ev == "BACKGND" else ' LOOP="FALSE"'
+            lines.append(f'<EMBED SRC="{fname}" EVENT="{ev}"{loop_attr}>')
+        lines.append("</BODY></HTML>")
+        if written:
+            with open(os.path.join(snd_dir, "sound.htm"), "w", encoding="ascii", errors="replace", newline="\r\n") as f:
+                f.write("\r\n".join(lines) + "\r\n")
+        return written
 
 
 def _power_of_two(n, limit):
