@@ -330,6 +330,10 @@ class PresenceLive(unittest.TestCase):
         return s
 
     def test_mutual_places_and_avatars(self):
+        wait_for(lambda: member(self.alpha, "beta") and member(self.alpha, "beta").avatar,
+                 what="alpha sees beta's avatar")
+        wait_for(lambda: member(self.beta, "alpha") and member(self.beta, "alpha").avatar,
+                 what="beta sees alpha's avatar")
         a, b = member(self.alpha, "beta"), member(self.beta, "alpha")
         self.assertEqual(a.avatar, "Cat.png")
         self.assertEqual(b.avatar, "Duggan.png")
