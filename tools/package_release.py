@@ -12,6 +12,8 @@ import argparse
 import os
 import shutil
 import struct
+import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -151,7 +153,29 @@ def add_file(zf: zipfile.ZipFile, src: Path, arcname: str, executable: bool = Fa
     zf.writestr(info, src.read_bytes())
 
 
-def package_desktop(platform_slug: str, binary: Path, out_zip: Path) -> None:
+def add_demo(zf: zipfile.ZipFile, root: str) -> None:
+    """Give new users a complete, editable offline world without any original assets."""
+    sys.path.insert(0, str(REPO_ROOT / "python"))
+    try:
+        from vchatfmt import studio
+    finally:
+        sys.path.pop(0)
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        (folder / "Worlds").mkdir()
+        plan = studio.make_plan("Moon Hall", "Midnight", True, studio.START)
+        studio.export_world(folder / "Worlds", plan)
+        avatars = folder / "Shared/Avatars"
+        avatars.mkdir(parents=True)
+        png, _ = studio.make_avatar(studio.CHARACTER_COLORS, "lantern")
+        studio.save_png(avatars / "Lumen.png", png)
+        for path in sorted(folder.rglob("*")):
+            if path.is_file():
+                add_file(zf, path, f"{root}/Demo/{path.relative_to(folder).as_posix()}")
+
+
+def package_desktop(platform_slug: str, binary: Path, out_zip: Path,
+                    studio: Path | None = None, assets: Path | None = None) -> None:
     root = f"openvchat-{platform_slug}"
     out_zip.parent.mkdir(parents=True, exist_ok=True)
     bundled_dlls: list[Path] = []
@@ -169,10 +193,15 @@ def package_desktop(platform_slug: str, binary: Path, out_zip: Path) -> None:
         add_file(zf, binary, f"{root}/{binary.name}", executable=True)
         for dll in bundled_dlls:
             add_file(zf, dll, f"{root}/{dll.name}", executable=True)
+        if any(d.name.lower().startswith(("libssl", "libcrypto")) for d in bundled_dlls):
+            add_file(zf, binary.parent / "OpenSSL-LICENSE.txt", f"{root}/OpenSSL-LICENSE.txt")
         for rel, dest in LEGAL_AND_DOCS:
             add_file(zf, REPO_ROOT / rel, f"{root}/{dest}")
         # Bundle companion setup GUI, vchatfmt, gateway, and open avatar server scripts
         add_file(zf, REPO_ROOT / "tools/vchat_setup_gui.py", f"{root}/tools/vchat_setup_gui.py", executable=True)
+        add_file(zf, REPO_ROOT / "tools/vchat_studio.pyw", f"{root}/tools/vchat_studio.pyw", executable=True)
+        add_file(zf, REPO_ROOT / "docs/studio.md", f"{root}/docs/studio.md")
+        add_file(zf, REPO_ROOT / "docs/classic-controls.md", f"{root}/docs/classic-controls.md")
         add_file(zf, REPO_ROOT / "tools/ws_irc_gateway.py", f"{root}/tools/ws_irc_gateway.py", executable=True)
         for p in sorted((REPO_ROOT / "python/vchatfmt").glob("*.py")):
             add_file(zf, p, f"{root}/python/vchatfmt/{p.name}")
@@ -185,6 +214,18 @@ def package_desktop(platform_slug: str, binary: Path, out_zip: Path) -> None:
                 "\"%~dp0openvchat-client.exe\" %*\r\n"
             ).encode("ascii")
             zf.writestr(f"{root}/OpenVChat.cmd", launcher)
+            add_demo(zf, root)
+            zf.writestr(f"{root}/Try Moon Hall.cmd",
+                        '@echo off\r\nstart "" "%~dp0openvchat-client.exe" --renderer classic '
+                        '--width 884 --height 681 --config "%LOCALAPPDATA%\\OpenVChat\\moon-hall.ini" '
+                        '--vchat-root "%~dp0Demo" --world "Moon Hall" --avatar Lumen.png --server ""\r\n')
+            zf.writestr(f"{root}/OpenVChat Classic.cmd",
+                        '@echo off\r\nstart "" "%~dp0openvchat-client.exe" --renderer classic --width 884 --height 681 %*\r\n')
+            if studio:
+                add_file(zf, studio, f"{root}/OpenVChat-Studio.exe", executable=True)
+            else:
+                zf.writestr(f"{root}/OpenVChat Studio.cmd",
+                            '@echo off\r\npy -3 "%~dp0tools\\vchat_studio.pyw" %*\r\nif errorlevel 1 pause\r\n')
             setup_launcher = (
                 "@echo off\r\n"
                 "setlocal\r\n"
@@ -193,6 +234,9 @@ def package_desktop(platform_slug: str, binary: Path, out_zip: Path) -> None:
                 "where py >nul 2>nul && (py -3 \"%~dp0tools\\vchat_setup_gui.py\" %* & exit /b %ERRORLEVEL%)\r\n"
                 "\"%~dp0openvchat-client.exe\" %*\r\n"
             ).encode("ascii")
+            if assets:
+                add_file(zf, assets, f"{root}/OpenVChat-Assets.exe", executable=True)
+                setup_launcher = b'@echo off\r\nstart "" "%~dp0OpenVChat-Assets.exe" %*\r\n'
             zf.writestr(f"{root}/OpenVChat-Setup-Assets.cmd", setup_launcher)
         else:
             setup_sh = (
@@ -204,6 +248,9 @@ def package_desktop(platform_slug: str, binary: Path, out_zip: Path) -> None:
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = (0o100000 | 0o755) << 16
             zf.writestr(info, setup_sh)
+            studio_launcher = zipfile.ZipInfo(f"{root}/openvchat-studio.sh")
+            studio_launcher.external_attr = (0o100000 | 0o755) << 16
+            zf.writestr(studio_launcher, setup_sh.replace(b"vchat_setup_gui.py", b"vchat_studio.pyw"))
 
 
 def package_web(web_dir: Path, out_zip: Path) -> None:
@@ -221,6 +268,9 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Build OpenVChat portable zip package")
     ap.add_argument("--platform", required=True, help="Slug: windows-x64, linux-x64, macos-arm64, web-wasm")
     ap.add_argument("--binary", type=Path, help="Path to openvchat-client binary (desktop)")
+    ap.add_argument("--studio", type=Path, help="Standalone Windows Studio executable")
+    ap.add_argument("--assets", type=Path, help="Standalone Windows Asset Setup executable")
+    ap.add_argument("--installer-stage", type=Path, help="Stage the exact packaged demo for NSIS")
     ap.add_argument("--web-dir", type=Path, help="Path to Emscripten output dir (web-wasm)")
     ap.add_argument("--out", required=True, type=Path, help="Output .zip path")
     args = ap.parse_args(argv)
@@ -232,7 +282,15 @@ def main(argv=None) -> int:
     else:
         if not args.binary:
             ap.error("--binary is required for desktop platforms")
-        package_desktop(args.platform, args.binary, args.out)
+        package_desktop(args.platform, args.binary, args.out, args.studio, args.assets)
+        if args.installer_stage:
+            prefix = f"openvchat-{args.platform}/"
+            with zipfile.ZipFile(args.out) as z:
+                for name in z.namelist():
+                    if name.startswith(prefix + "Demo/") or name == prefix + "Try Moon Hall.cmd":
+                        path = args.installer_stage / name[len(prefix):]
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_bytes(z.read(name))
 
     size_kb = os.path.getsize(args.out) / 1024.0
     print(f"Packaged {args.out} ({size_kb:.1f} KiB)")

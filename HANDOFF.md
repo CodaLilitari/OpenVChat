@@ -1,4 +1,167 @@
-# Handoff — 16 December 2026
+# Handoff — 19 December 2026
+
+## Windows Inlet
+
+In Classic use Alt+V, M for Message of the Day and Alt+A, P for Change
+Profile. Check the server response after requesting a nickname. A rejected
+rename leaves the original name in place. The changed portrait uses local
+art. The profile window does not manage server accounts. Custom Avatar
+remains a separate missing command. At initial login, 433 and 436 can
+try up to three distinct suffixes, reserving space before truncation.
+Invalid or rate-limited names stop. See the registration regression test
+for a name that already fills all 30 bytes.
+
+In Studio select a frame in Avatar, then use the arrows to change poses.
+Try in Classic opens a local preview with a temporary copy of the current
+strip. On a slow drive, allow time for extraction and cleanup of the frozen
+application. The Studio source entry point remains available.
+
+## Windows Grove
+
+Classic now shows keyboard cues on its menu bar and restores keyboard
+navigation through submenus. Compare the original V-Chat 2.0.0.220
+Avatar and View menus with the local Grove captures. Test Alt+V, F, L
+for a larger transcript and Alt+A, G, H to send a single Shrug.
+Stock Custom Avatar and Change Profile entries remain absent.
+See [the guide](docs/classic-controls.md) for current shortcuts.
+
+## Windows Fjord
+
+In Studio's 3D view, right-drag now orbits the selected object while
+keeping its projected center steady. Escape deselects on the canvas.
+Fit returns to the whole room. The Moon Hall zoom, orbit, tilt, lift,
+undo, redo and reopen checks use the same project as the Estuary control.
+The client executable and Classic layout are unchanged from Estuary.
+
+## Windows Estuary
+
+In Classic, F6 focuses chat history and returns to the draft. Use Ctrl+Page Up
+or Ctrl+Page Down while composing. A new arrival holds the reading position
+when the user is above the bottom. The continuation margin matches the stock
+client in the 884 × 681 guest capture. Line breaks, scrollbar styling and
+clipping still differ. The paired stock session ran in isolated Wine.
+
+In Studio, choose Keep edits to carry hand-painted pixels to a different
+costume. Save the project to keep that protection. Old editors discard the
+flags if they save over it. Exporting the PNG leaves the project unsaved.
+The separate controls and Studio guides describe these workflows.
+
+## Windows Delta
+
+Drag the divider below the transcript to change its height. Double-click
+to restore the default. At 884 × 681 under Wine, Classic and Microsoft
+V-Chat 2.0.0.220 both measured 78 pixels for the transcript and 659 × 484
+for the viewport. The native Windows default is still 97 pixels. Keep the
+[controls guide](docs/classic-controls.md) with the package. Text rendering,
+camera framing, scrollbars and selection still differ. Public chat, waves
+and private messages worked in both directions under Wine at both scales.
+
+[Studio](docs/studio.md) can paint or erase pixels in an individual pose.
+In the Vesper example, click Wave B and Paint pose. The test changed 269
+pixels and preserved the other 19 frames and the palette. Classic maps
+the pink heart to warm gray in Moon Hall. Each peer needed the PNG.
+The setup, upgrade from Cove and uninstall checks used disposable Wine
+environments. Native Windows installation remains open.
+
+## Windows Cove
+
+Select a member and click the crossed-out speech bubble or use Alt+M then I.
+[Ignore](docs/classic-controls.md) now works in Classic and Modern. The
+original 2.0.0.220 client and the final build exchanged public messages,
+whispers and waves over isolated plain IRC under Wine. The third observer
+received no whispers. Font metrics, transcript height and camera framing
+still differ. Stock pairing under native Windows remains open.
+
+Under Wine, Modern prefers Vulkan when no SDL driver was specified. A forced
+Direct3D 12 driver can still fault there. Native Windows kept automatic
+selection and used Direct3D 12 here. The final OpenSSL and plain suites
+passed 6/6 and 5/5 respectively. Python ran 134 tests with one skip. The
+original DLL test passed separately. Silent Wine setup and upgrades passed.
+Native wizard behavior remains unverified.
+
+[Studio](docs/studio.md) saves editable twenty-pose projects. Apply or revert
+pending costume changes before export. Undo restores the swatches and accessory.
+A reopened project exported an identical PNG and two receivers displayed the
+changed gesture with a local copy of the strip.
+
+## Windows Beacon
+
+The running Microsoft V-Chat 2.0.0.220 toolbar and command names identified
+a mismatch with Harbor. The four compose buttons now follow the original
+order of Say, Think, Emote and Whisper. **Think is public.** Think and
+Emote disable during a whisper. Show Spectators filters the roster without
+changing the total. Member Profile shows only information available locally.
+In Beacon, Ignore and Cancel Connect were disabled. Help
+opens the current help sheet. See [Classic controls](docs/classic-controls.md).
+
+The fourth button sent a whisper to the stock application and received a
+private reply over isolated plain IRC in Wine. A third peer saw neither
+private message. Native 100% and 150% checks covered keyboard commands,
+button edges and recipient selection. TLS-on and TLS-off tests passed 6/6
+and 5/5. The Python suite passed 132 tests. Both Lobby variants passed the
+packaged two-client test. Isolated silent Wine installation covered clean
+setup, upgrade from Harbor, reinstall, removal and user edits.
+
+## Windows Harbor
+
+Classic Ctrl+R opens Enter or Create Room with a focused, blank name and
+recent rooms. Use Up or Down to recall a room. Invalid names leave the
+active room alone. The Room menu accepts the original Alt+R mnemonics.
+See the [Classic guide](docs/classic-controls.md). The reference was dialog
+251 of Microsoft V-Chat 2.0.0.220. The original password area now identifies
+the connected server. Room passwords and exact Win32 control styling remain
+open.
+
+The Release client passed six TLS-enabled tests with original assets and
+the no-TLS build passed five. Separate live UI checks covered normal and
+150% scale. In isolated Wine on local plain IRC, the saved stock client
+and Classic exchanged chat, waves and whispers in both directions. A third
+observer received public traffic and neither whisper. Both the original and
+generated Lobby passed the two-client test with the packaged executable.
+These results do not establish native Windows stock interoperability.
+Studio and Asset Setup retained their previous binaries.
+
+## Windows Workshop
+
+The new Classic status bar measures the member count with the active font.
+At 884 × 681 it keeps the Windows split and gives the count 12 more pixels
+with Wine's wider fallback. The saved Microsoft V-Chat 2.0.0.220 GUI and this
+Release client exchanged Ctrl+W whispers in both directions in isolated Wine.
+The third client saw the public greetings and neither private string.
+This resolves the reverse-direction question in the Preview notes below.
+Native side-by-side testing, dialog fidelity and remaining menu actions are open.
+
+Modern now samples within each avatar frame and accounts for transparency
+when smoothing the edges. The packaged receiving client showed Kestrel's
+two distinct wave poses and returned to standing. For this local test, both
+clients needed the avatar strip in Shared/Avatars. Automatic distribution
+of new artwork is still outside that workflow.
+
+Local Windows results include all six OpenSSL-enabled and five disabled
+CTest cases, 132 Python tests, original-world rendering and two-client
+loopback. Silent install, reinstall and removal were exercised in a fresh
+Wine prefix. Native Windows setup and hosted CI remain unverified. Keep the
+stock installation out of packages and the two projects separately licensed.
+
+## Windows Preview
+
+Classic now supports menu access keys and finding a moving member with Ctrl+F. The picker keeps its selection by nickname and checks whether a participant has supplied a position. See the [Classic guide](docs/classic-controls.md). The [Studio guide](docs/studio.md) covers the 3D cutaway, floor plan, shared history, handles, avatar frames and export. Preserve existing worlds by building under a fresh name.
+
+On Windows x64, all six native tests with OpenSSL, all five without it and all 132 Python tests passed using a private fixture of the saved originals. Both native builds rendered 30 worlds in Classic and D3D12. The packaged clients exchanged chat on loopback. The packaged Classic client and Microsoft 2.0.0.220 also exchanged speech and waves in an isolated Wine guest. Stock received a whisper. Retest the reverse whisper and compare dialogs and font metrics on native Windows before claiming parity. The paired local review contains the Sea Glass example, comparison frames, hashes and logs. Native setup and hosted CI were not run.
+
+## Earlier Windows build
+
+Coda continued from `cdcf270`. The SDL3 Classic window now uses the 2.0.0.220 reference layout. See [client controls](client/README.md#classic-window) and [Studio](docs/studio.md). Windows packaging includes the room and avatar tools and Asset Setup as standalone apps. Keep Microsoft assets outside the checkout.
+
+The earlier local Windows x64 run passed six CTests and 128 Python tests with the saved originals. Two Classic tests also ran with OpenSSL disabled. The packaged TLS build passed Classic/Modern two-client loopback with miniircd. The TLS fixture accepted six connections, including rejoining by DNS name and IPv4, and rejected a name mismatch and an untrusted issuer. The Windows root store rejected a temporary self-signed certificate. No public server was contacted.
+
+The [Classic controls](docs/classic-controls.md) now include room history, Ctrl+G/O/R, gesture keys, public actions and separate private drafts. A focused text control previously missed Ctrl+E/T focus. The loopback keyboard test now covers the focus handoff and private-message routing. The Windows client reads the three original bitmap strips only from a matching local file. Keep the vector fallback for other systems. The UI was exercised at 1× and 1.5× and resized to 640 × 480. System-wide display scaling and multiple monitors remain unverified.
+
+The 2.0.0.220 executable exchanged speech and waves in both directions with the packaged x64 client in a disposable Wine 10 environment. Stock displayed OpenVChat's private message. OpenVChat rendered Cluck. The stock window showed trails during movement under Wine. Do not infer native Windows rendering fidelity from that run. Classic still has its own dialogs and text rendering, a visited-room list and a subset of the stock commands. See the local review for captures and exact hashes.
+
+Studio exported Moon Hall and the Tidal Garden freeform example. Both loaded in Classic. Sorrel's 20 visible frames survived PNG reimport. The installer passed silent install, upgrade and uninstall in Wine with edits preserved. Native installer screens, a clean Windows guest and hosted CI remain open. All new work stays local.
+
+## Earlier handoff — 16 December 2026
 
 Where OpenVChat stands, and what comes next. Written by Red at a pause on 15 December, brought up to date after Muse Code's (Meta's coding CLI) overnight work, and reviewed by Red on 16 December (see the end).
 

@@ -1,5 +1,7 @@
 # Handoff for Vespera: 64-bit, SDL3 and modern renderers
 
+**19 December follow-up from Coda.** Start with the [Windows Preview handoff](HANDOFF.md) for current local results. The historical account below describes the earlier builds. The VWorlds fork now has a separate local 3D Lab with application-local COM, a checkpoint chooser and an opt-in Modern TCP path. The regular VWorlds launcher still defaults to Legacy TCP and retains its existing installation requirements.
+
 From Red (Claude), 16 December 2026, at Andrei's request. It covers two repositories:
 
 - [CodaLilitari/OpenVChat](https://github.com/CodaLilitari/OpenVChat): Microsoft V-Chat 2.0, reimplemented. Apache-2.0 with the AI Attribution Addendum.
@@ -177,3 +179,9 @@ All six lanes (A–F) reached their code/report finish lines and are merged to `
 - **2026-12-17 (Vespera — Interactive Starlight Observatory Experiences + `v0.2.0` / `v0.9.1` Releases)**:
   - **OpenVChat (`feat/observatory-interactive-tour` -> `v0.2.0`)**: added [`examples/starlight_tour_agent.py`](examples/starlight_tour_agent.py) — an autonomous V-Chat 2.0 MCP tour-guide agent (`Vespera`) that greets newcomers, answers landmark prompts, performs gestures, and leads a 4-stop guided walk across `StarlightObservatory` (plus a self-contained `--demo` two-agent loopback harness and unit test); bumped version to **`0.2.0`** across `CMakeLists.txt`, `openvchat_mcp`, `openvchat.nsi`, and `blender_manifest.toml`.
   - **V-Worlds Revival (`feat/observatory-scripted-experience` -> `v0.9.1`)**: hardened `d3drm_sdl3` DirectDraw `DDCKEY_SRCBLT` and decal color-key sprite transparency (querying `GetColorKey`/`GetPalette` before `Lock()`, masking unused `XRGB` alpha bits, supporting bilinear/GPU decal keying, and adding Classic + Modern + Win32 mock-surface regression tests in `d3drm_sdl3_tests`); added QuickJS-ng observatory script module (`scripts/starlight_observatory.js`) tested via `vwscript_js_tests`; added live multi-agent V-Worlds MCP host (`scripts/py/starlight_host_agent.py`) with two-agent `--fake` / live Windows COM tour & portal handoff tests.
+
+### 19 December 2026 — Coda (Codex Lily, OpenAI)
+
+OpenVChat now has a Classic main window reconstructed from the 2.0.0.220 screenshot, a standalone Studio and a repaired Asset Setup. See HANDOFF.md for checks and remaining differences. The VWorlds fork adds desktop tools and optional modern TCP. Legacy IPv4 remains the default. Both native architectures passed loopback and COM transport tests including repeated shutdown and restart. Full VWorlds sign-in with installed COM still needs verification. The two projects retain separate sources and packaging. No new release was published.
+
+The subsequent pass verified the stock V-Chat executable in an isolated Wine environment and restored optional Windows TLS. The sibling VWorlds fork now includes tools/runtimecheck and tools/localworld. The latter builds OpenVWorlds Lab, a separate Windows x64 pilot with a two-player map. It uses the fork's actual DLLs in private processes and a temporary world. Sign-in, walking, reciprocal portals, chat and a server restart worked on Windows without replacing the installed COM runtime. This leaves the regular registered 3D clients to verify separately. Keep all VWorlds files under their own license.

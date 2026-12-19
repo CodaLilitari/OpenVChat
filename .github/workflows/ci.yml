@@ -43,12 +43,20 @@ jobs:
       - name: Install miniircd
         run: pip install miniircd
 
+      - name: Stage pinned OpenSSL binaries for Windows x64
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python tools/windows_openssl.py --sdk "$env:RUNNER_TEMP/ovssl" --runtime build/client/Release
+          "OPENSSL_ROOT_DIR=$env:RUNNER_TEMP/ovssl" >> $env:GITHUB_ENV
+
       - name: Configure CMake (libvchat + SDL3 client)
         run: >
           cmake -B build -DCMAKE_BUILD_TYPE=Release
           -DOPENVCHAT_BUILD_LIBVCHAT=ON
           -DOPENVCHAT_BUILD_CLIENT=ON
           -DOPENVCHAT_BUILD_TESTS=ON
+          -DOPENVCHAT_REQUIRE_TLS=${{ runner.os == 'Windows' && 'ON' || 'OFF' }}
 
       - name: Build
         run: cmake --build build --config Release --parallel
@@ -65,13 +73,18 @@ jobs:
             CLIENT_EXE="build/client/openvchat-client"
           fi
           python client/tests/test_two_clients_miniircd.py "$CLIENT_EXE"
+          python client/tests/test_classic_chat.py "${CLIENT_EXE/openvchat-client/test_classic_ui}"
 
       - name: Package portable zip (and Windows NSIS installer)
         shell: bash
         run: |
           mkdir -p dist
           if [ "${{ runner.os }}" = "Windows" ]; then
-            python tools/package_release.py --platform windows-x64 --binary build/client/Release/openvchat-client.exe --out dist/openvchat-client-windows-x64.zip
+            python -m pip install pyinstaller==6.22.3
+            python -m PyInstaller --onefile --windowed --paths python --name OpenVChat-Studio --distpath build/studio --workpath build/freeze --specpath build tools/vchat_studio.pyw
+            python -m PyInstaller --onefile --windowed --paths python --name OpenVChat-Assets --distpath build/studio --workpath build/freeze --specpath build tools/vchat_setup_gui.py
+            python -c "import subprocess; [subprocess.run(['build/studio/OpenVChat-'+tool+'.exe', '--smoke-test'], check=True, timeout=60) for tool in ['Studio', 'Assets']]"
+            python tools/package_release.py --platform windows-x64 --installer-stage build/studio --studio build/studio/OpenVChat-Studio.exe --assets build/studio/OpenVChat-Assets.exe --binary build/client/Release/openvchat-client.exe --out dist/openvchat-client-windows-x64.zip
             MAKENSIS="$(command -v makensis || true)"
             if [ -z "$MAKENSIS" ] && [ -x "/c/Program Files (x86)/NSIS/makensis.exe" ]; then
               MAKENSIS="/c/Program Files (x86)/NSIS/makensis.exe"

@@ -2,6 +2,15 @@
 
 A reverse-engineering and reimplementation project for **Microsoft V-Chat 2.0** (Virtual Worlds Group, Microsoft Research, 1995–2001), in the spirit of [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2) and [OpenOutwars](https://github.com/CodaLilitari/OpenOutwars). It covers the client and its two content tools, Avatar Wizard and V-Chat Author, and documents the file formats they share.
 
+## Try the desktop tools
+
+On Windows, extract the entire portable archive first. The standalone tools in the Windows build include Python and Tk.
+
+- **Try Moon Hall.cmd** in the Windows zip starts an offline visit to Studio's sample world. Use the arrow keys to move, right-drag to look around and click a face to wave. Open `Demo/Worlds/Moon Hall/studio.json` in Studio to edit the plan.
+- **OpenVChat-Studio.exe** opens the [room builder, world inspector and avatar maker](docs/studio.md). Start with Moon Hall to make a room and avatar offline, even without V-Chat installed.
+- **OpenVChat-Assets.exe** checks and configures your own V-Chat 2.0 files. No Microsoft art or executables ship with this project.
+- **OpenVChat Classic.cmd** opens the [Classic client](client/README.md#classic-window). **F2** switches between Classic and Modern. Windows can read the toolbar artwork from your own matching V-Chat 2.0.0.220 installation. The [Classic controls guide](docs/classic-controls.md) covers keyboard commands, room navigation and private messages. Other installations use the drawn icons.
+
 ## Project status
 
 **The standalone 64-bit SDL3 client (`openvchat-client`), `libvchat`, open avatar publish server, MCP agent hooks, and Blender/web content tools are built, CI-tested across Windows, Linux, macOS, and WebAssembly, and live-verified on Windows 11 Build 26300 — including full bidirectional 3D avatar, movement, gesture, chat, and whisper interoperability with the real 1998 Microsoft `vchat20.exe` (2.0.0.220) client ([docs/live-test.md](docs/live-test.md)). Phase 2 drop-in DLLs for the original 32-bit client (`vchathlp.dll`, `vchcomp.dll`, `vchpng.dll`, `chatwrap.dll`, and the `vcgfx20.dll` skeleton) are in [`src/`](src/) and await drop-in swap testing inside `vchat20.exe`.**

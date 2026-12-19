@@ -39,10 +39,20 @@ jobs:
             libwayland-dev libxkbcommon-dev wayland-protocols \
             libdrm-dev libgbm-dev libgl1-mesa-dev libvulkan-dev mesa-vulkan-drivers \
             libdbus-1-dev libudev-dev libibus-1.0-dev libssl-dev
+      - name: Stage pinned OpenSSL binaries for Windows x64
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python tools/windows_openssl.py --sdk "$env:RUNNER_TEMP/ovssl" --runtime build/client/Release
+          "OPENSSL_ROOT_DIR=$env:RUNNER_TEMP/ovssl" >> $env:GITHUB_ENV
+
       - name: Configure & Build
         shell: bash
         run: |
           EXTRA_CMAKE=""
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            EXTRA_CMAKE="-DOPENVCHAT_REQUIRE_TLS=ON"
+          fi
           if [ "${{ runner.os }}" = "macOS" ]; then
             EXTRA_CMAKE="-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0"
           fi
@@ -53,7 +63,11 @@ jobs:
         run: |
           mkdir -p dist
           if [ "${{ runner.os }}" = "Windows" ]; then
-            python tools/package_release.py --platform windows-x64 --binary build/client/Release/openvchat-client.exe --out dist/openvchat-client-windows-x64.zip
+            python -m pip install pyinstaller==6.22.3
+            python -m PyInstaller --onefile --windowed --paths python --name OpenVChat-Studio --distpath build/studio --workpath build/freeze --specpath build tools/vchat_studio.pyw
+            python -m PyInstaller --onefile --windowed --paths python --name OpenVChat-Assets --distpath build/studio --workpath build/freeze --specpath build tools/vchat_setup_gui.py
+            python -c "import subprocess; [subprocess.run(['build/studio/OpenVChat-'+tool+'.exe', '--smoke-test'], check=True, timeout=60) for tool in ['Studio', 'Assets']]"
+            python tools/package_release.py --platform windows-x64 --installer-stage build/studio --studio build/studio/OpenVChat-Studio.exe --assets build/studio/OpenVChat-Assets.exe --binary build/client/Release/openvchat-client.exe --out dist/openvchat-client-windows-x64.zip
             MAKENSIS="$(command -v makensis || true)"
             if [ -z "$MAKENSIS" ] && [ -x "/c/Program Files (x86)/NSIS/makensis.exe" ]; then
               MAKENSIS="/c/Program Files (x86)/NSIS/makensis.exe"
