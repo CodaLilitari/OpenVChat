@@ -1,6 +1,9 @@
 // OpenVChat SDL3 Client — End-to-end tests for Classic & Modern renderers, sound.htm, IRC, and Lane C bridge.
 // Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
 #include "client_app.hpp"
+#include "classic_layout.hpp"
+#include <cmath>
+#include "renderer_modern.hpp"
 
 #include "vchat/vchat.hpp"
 
@@ -204,6 +207,153 @@ std::string http_request(int port, const std::string& req_bytes) {
     return resp;
 }
 
+void test_modern_avatar_filter(openvchat::ClientApp& app, const fs::path& world) {
+    // A pure-red square on keyed green. A white row in each adjacent pose
+    // makes accidental sampling across the atlas boundaries visible.
+    fs::create_directories(world / "Avatars");
+    vchat::png8::IndexedImage sheet;
+    sheet.width = 128;
+    sheet.height = 128 * 20;
+    sheet.palette = {{0, 255, 0}, {255, 0, 0}, {255, 255, 255}};
+    sheet.pixels.resize(sheet.width * sheet.height);
+    for (int x = 0; x < 128; ++x) {
+        sheet.pixels[(5 * 128 - 1) * 128 + x] = 2;
+        sheet.pixels[(6 * 128) * 128 + x] = 2;
+        if (x >= 35 && x < 93) {
+            for (int y = 35; y < 93; ++y) sheet.pixels[(5 * 128 + y) * 128 + x] = 1;
+        }
+    }
+    vchat::png8::save(sheet, (world / "Avatars" / "Filter.png").string());
+    openvchat::RenderCamera camera;
+    openvchat::AvatarBillboard person;
+    person.avatar_file = "Filter.png";
+    person.frame_index = 5;
+    person.y = camera.y + .22f * person.height; // Center the sprite on screen.
+    person.z = 1.8f;
+    std::vector<uint8_t> empty, pose;
+    int w = 0, h = 0;
+    app.renderer()->render_frame(app.scene(), camera, {}, 0, nullptr);
+    CHECK(app.renderer()->readback_rgba(empty, w, h));
+    app.renderer()->render_frame(app.scene(), camera, {person}, 0, nullptr);
+    CHECK(app.renderer()->readback_rgba(pose, w, h));
+    CHECK(w == 320 && h == 240 && pose.size() == empty.size());
+    int solid = 0, blended = 0, green = 0, outside = 0;
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const auto i = static_cast<size_t>(y * w + x) * 4;
+            if (std::memcmp(&empty[i], &pose[i], 3) == 0) continue;
+            if (x < 100 || x >= 220 || y < 60 || y >= 180) ++outside;
+            if (pose[i + 1] > empty[i + 1] + 2) ++green;
+            if (pose[i] == 255 && pose[i + 1] == 0 && pose[i + 2] == 0) ++solid;
+            else if (pose[i] > empty[i] + 4 && pose[i] < 250) ++blended;
+        }
+    }
+    std::cout << "  Avatar sampling: solid=" << solid << " blended=" << blended
+              << " green fringe=" << green << " outside pose=" << outside << "\n";
+    CHECK(solid > 5000 && blended > 20);
+    CHECK(green == 0 && outside == 0);
+    ++g_passed;
+}
+
+#ifdef OPENVCHAT_HAS_IMGUI
+// A small off-axis portal with known screen coordinates. Drive both the
+// software renderer and the actual mouse event handler on the dummy display.
+void test_classic_projection(float scale) {
+    using namespace openvchat;
+    CHECK(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE));
+    CHECK(SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER, "dummy", SDL_HINT_OVERRIDE));
+    CHECK(SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, "software", SDL_HINT_OVERRIDE));
+    const auto tmp = fs::temp_directory_path() / ("openvchat-lens-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    CHECK(fs::create_directory(tmp));
+    struct Cleanup {
+        fs::path dir;
+        ~Cleanup() { std::error_code ec; fs::remove_all(dir, ec); }
+    } cleanup{tmp};
+    const auto data = tmp / "Worlds" / "Test" / "Data";
+    CHECK(fs::create_directories(data));
+    vchat::wdb::Mesh mesh;
+    mesh.vertices = {{1.8f, 1.8f, 8.f}, {2.2f, 1.8f, 8.f},
+                     {2.2f, 2.2f, 8.f}, {1.8f, 2.2f, 8.f}};
+    mesh.normals = {{0.f, 0.f, -1.f}};
+    mesh.faces = {vchat::wdb::Face{{0, 1, 2, 3}, {0, 0, 0, 0}, 0, 0}};
+    mesh.uvs.resize(mesh.vertices.size());
+    mesh.surfaces.resize(1);
+    mesh.surfaces.front().colour = 0xFFFFFFFFu;
+    mesh.vertex_colours.assign(4, 0xFFFFFFFFu);
+    vchat::wdb::Frame avatar, portal;
+    avatar.name = "avatar";
+    avatar.transform[13] = 1.5f;
+    portal.name = "portal01";
+    portal.meshes = {mesh};
+    vchat::wdb::World world;
+    world.background = 0xFF102030u;
+    world.top = 10.0;
+    world.root.children = {avatar, portal};
+    world.save((data / "world.wdb").string());
+    vchat::hotlinks::save({{"portal01", vchat::hotlinks::kPortal, "", "127.0.0.1",
+        "#V-ChatTest", "Go", false, false, true, 100.0,
+        std::array<double,6>{3.,1.5,0.,0.,0.,1.}}}, (data / "hotlinks.txt").string());
+
+    ClientConfig cfg;
+    cfg.width = 884;
+    cfg.height = 681;
+    cfg.renderer = RendererMode::Classic;
+    cfg.vchat_root = tmp.string();
+    cfg.config_path = (tmp / "test.ini").string();
+    cfg.initial_world = data.parent_path().string();
+    cfg.accessibility.ui_scale = scale;
+    cfg.muted = true;
+    ClientApp app;
+    std::string err;
+    CHECK(app.init(cfg, &err));
+    int count = 0;
+    auto** windows = SDL_GetWindows(&count);
+    CHECK(windows && count == 1);
+    auto* window = windows[0];
+    SDL_free(windows);
+    for (int width : {884, 1072, 760}) {
+        CHECK(SDL_SetWindowSize(window, width, cfg.height));
+        CHECK(app.load_world(cfg.initial_world, &err));
+        for (int i = 0; i < 4; ++i) CHECK(app.step_frame());
+        int w = 0, h = 0;
+        std::vector<uint8_t> pixels;
+        CHECK(app.renderer()->readback_rgba(pixels, w, h));
+        auto pane = ClassicLayout::measure(width, cfg.height, scale).world;
+        if (pane.h != h) pane = ClassicLayout::measure(width, cfg.height, scale, 0, true).world;
+        CHECK(pane.w == w && pane.h == h);
+        // f = pane width, X/Z = 1/4 and (Y-eye)/Z = 1/16.
+        const int x = 3*w/4, y = h/2 - w/16;
+        const auto rgb = [&](int px) {
+            const auto* p = &pixels[4 * (y*w + px)];
+            return (p[0] << 16) | (p[1] << 8) | p[2];
+        };
+        CHECK(rgb(x) != rgb(w/2));
+        CHECK(rgb(x - w/16) == rgb(w/2));
+        auto click = [&](int px) {
+            SDL_Event event{};
+            event.button.windowID = SDL_GetWindowID(window);
+            event.button.button = SDL_BUTTON_LEFT;
+            event.button.x = static_cast<float>(pane.x + px);
+            event.button.y = static_cast<float>(pane.y + y);
+            event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+            event.button.down = true;
+            if (!SDL_PushEvent(&event)) return false;
+            event.type = SDL_EVENT_MOUSE_BUTTON_UP;
+            event.button.down = false;
+            return SDL_PushEvent(&event) && app.step_frame();
+        };
+        CHECK(click(x - w/16));
+        CHECK(std::abs(app.camera().x) < .01f);
+        CHECK(click(x));
+        CHECK(std::abs(app.camera().x - 3.f) < .01f);
+        std::cout << "  Classic scale " << scale << " pane " << w << "x" << h
+                  << " off-axis portal pixel, miss and click passed\n";
+    }
+    ++g_passed;
+}
+#endif
+
 void test_sound_graph_and_renderers() {
     const fs::path tmp = fs::temp_directory_path() / "openvchat_client_test_world";
     const std::string world_dir = make_synthetic_world(tmp);
@@ -219,6 +369,7 @@ void test_sound_graph_and_renderers() {
         openvchat::ClientApp app;
         std::string err;
         CHECK(app.init(cfg, &err));
+        CHECK(app.camera().fov_deg == 60.f); // preserve headless framing
         CHECK(app.audio().graph().events.count("BACKGND") == 1);
         CHECK(app.audio().graph().events.at("BACKGND").size() == 2);
         CHECK(app.audio().graph().events.at("BACKGND")[0].loop == true);
@@ -247,6 +398,7 @@ void test_sound_graph_and_renderers() {
         CHECK(app.save_screenshot(shot));
         const auto png = vchat::read_file_bytes(shot);
         CHECK(vchat::png8::has_signature(png.data(), png.size()));
+        test_modern_avatar_filter(app, tmp);
     }
 
     std::error_code ec;
@@ -396,6 +548,18 @@ void test_shipped_worlds_both_backends() {
     g_passed++;
 }
 
+void test_modern_gpu_default() {
+    using openvchat::detail::modern_gpu_default;
+    CHECK(modern_gpu_default(false, nullptr) == nullptr);
+    const char* wine_default = modern_gpu_default(true, nullptr);
+    CHECK(wine_default && std::strcmp(wine_default, "vulkan") == 0);
+    // Explicit hints, including unavailable drivers, stay under SDL's control.
+    CHECK(modern_gpu_default(true, "direct3d12") == nullptr);
+    CHECK(modern_gpu_default(true, "disabled") == nullptr);
+    CHECK(modern_gpu_default(false, "vulkan") == nullptr);
+    g_passed++;
+}
+
 void test_accessibility_and_gesture_narration() {
     const fs::path tmp = fs::temp_directory_path() / "openvchat_a11y_test";
     std::error_code ec;
@@ -470,12 +634,14 @@ void test_originals_setup_and_config() {
     openvchat::ClientConfig cfg;
     cfg.vchat_root = outcome.vchat_root;
     cfg.vchat_binaries_dir = outcome.binaries_dir;
+    cfg.classic_transcript_height = 137;
     CHECK(cfg.save_ini(ini_path.string()));
 
     openvchat::ClientConfig loaded;
     CHECK(loaded.load_ini(ini_path.string()));
     CHECK(loaded.vchat_root == outcome.vchat_root);
     CHECK(loaded.vchat_binaries_dir == outcome.binaries_dir);
+    CHECK(loaded.classic_transcript_height == 137);
 
     fs::remove_all(tmp, ec);
     g_passed++;
@@ -484,11 +650,16 @@ void test_originals_setup_and_config() {
 } // namespace
 
 int main() {
+    test_modern_gpu_default();
     test_sound_graph_and_renderers();
     test_agent_bridge();
     test_accessibility_and_gesture_narration();
     test_originals_setup_and_config();
     test_shipped_worlds_both_backends();
+#ifdef OPENVCHAT_HAS_IMGUI
+    test_classic_projection(1.f);
+    test_classic_projection(1.5f);
+#endif
 
     std::cout << "client_e2e tests: " << g_passed << " suites passed, " << g_failed << " failed\n";
     return g_failed == 0 ? 0 : 1;

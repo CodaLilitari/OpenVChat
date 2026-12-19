@@ -17,6 +17,9 @@
    constexpr SocketHandle kInvalidSocket = INVALID_SOCKET;
 #else
 #  include <arpa/inet.h>
+#  include <cerrno>
+#  include <poll.h>
+#  include <fcntl.h>
 #  include <netdb.h>
 #  include <netinet/in.h>
 #  include <sys/socket.h>
@@ -29,18 +32,75 @@
 #ifdef OPENVCHAT_HAS_OPENSSL
 #  include <openssl/err.h>
 #  include <openssl/ssl.h>
+#  include <openssl/x509v3.h>
 #endif
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 
 namespace openvchat {
 
 namespace {
+
+#ifndef __EMSCRIPTEN__
+// Leave blocking DNS to the login worker. While a connection is in progress,
+// only its owner touches the socket. Cancel wakes the worker without racing a
+// close against a descriptor that may have been recycled.
+bool dial(SocketHandle sock, const addrinfo& address, int timeout_ms,
+          const std::atomic<bool>& cancelled) {
+    if (cancelled.load()) return false;
+#ifdef _WIN32
+    u_long mode = 1;
+    if (ioctlsocket(sock, FIONBIO, &mode) != 0) return false;
+#else
+    const int flags = fcntl(sock, F_GETFL);
+    if (flags == -1 || fcntl(sock, F_SETFL, flags | O_NONBLOCK) != 0) return false;
+#endif
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    if (::connect(sock, address.ai_addr, static_cast<int>(address.ai_addrlen)) != 0) {
+#ifdef _WIN32
+        if (WSAGetLastError() != WSAEWOULDBLOCK) return false;
+#else
+        if (errno != EINPROGRESS) return false;
+#endif
+        for (;;) {
+            if (cancelled.load() || std::chrono::steady_clock::now() >= deadline) return false;
+#ifdef _WIN32
+            fd_set writable, failed;
+            FD_ZERO(&writable);
+            FD_ZERO(&failed);
+            FD_SET(sock, &writable);
+            FD_SET(sock, &failed);
+            timeval wait{0, 100000};
+            const int ready = select(0, nullptr, &writable, &failed, &wait);
+            if (ready < 0 || (ready && FD_ISSET(sock, &failed))) return false;
+            if (!ready) continue;
+#else
+            pollfd pfd{sock, POLLOUT, 0};
+            const int ready = poll(&pfd, 1, 100);
+            if (ready < 0 && errno != EINTR) return false;
+            if (ready <= 0) continue;
+            int error = 0;
+            socklen_t size = sizeof(error);
+            if (getsockopt(sock, SOL_SOCKET, SO_ERROR, &error, &size) != 0 || error) return false;
+#endif
+            break;
+        }
+    }
+    if (cancelled.load()) return false;
+#ifdef _WIN32
+    mode = 0;
+    return ioctlsocket(sock, FIONBIO, &mode) == 0;
+#else
+    return fcntl(sock, F_SETFL, flags) == 0;
+#endif
+}
+#endif
 
 std::string now_hms() {
     std::time_t t = std::time(nullptr);
@@ -69,11 +129,30 @@ std::string clean_chat_line(const std::string& s) {
 }
 
 std::string decode_incoming_text(const uint8_t* data, size_t len) {
+    if (!len) return {};
     std::string raw(reinterpret_cast<const char*>(data), len);
     if (vchat::chatproto::is_valid_utf8(raw)) {
         return raw;
     }
     return vchat::chatproto::cp1252_to_utf8(raw);
+}
+
+// Strip IRC styling, including the optional colour numbers. Preserve literal
+// text (including percent signs, tabs and empty lines) for the read-only view.
+std::string motd_text(const std::string& raw) {
+    std::string out;
+    for (size_t i = 0; i < raw.size();) {
+        const unsigned char ch = raw[i++];
+        if (ch == 3) {
+            const auto digit = [&](size_t j) { return j < raw.size() && raw[j] >= '0' && raw[j] <= '9'; };
+            for (int n = 0; n < 2 && digit(i); ++n) ++i;
+            if (i < raw.size() && raw[i] == ',' && digit(i + 1)) {
+                ++i;
+                for (int n = 0; n < 2 && digit(i); ++n) ++i;
+            }
+        } else if (ch == '\t' || (ch >= 32 && ch != 127)) out.push_back(static_cast<char>(ch));
+    }
+    return out;
 }
 
 std::string encode_outgoing_text(const std::string& utf8, bool allow_utf8) {
@@ -106,6 +185,49 @@ struct WinsockInit {
     }
 };
 
+#ifdef OPENVCHAT_HAS_OPENSSL
+using Clock = std::chrono::steady_clock;
+
+bool tls_nonblocking(SocketHandle s) {
+#ifdef _WIN32
+    u_long enable = 1;
+    return ioctlsocket(s, FIONBIO, &enable) == 0;
+#else
+    const int flags = fcntl(s, F_GETFL);
+    return flags != -1 && fcntl(s, F_SETFL, flags | O_NONBLOCK) != -1;
+#endif
+}
+
+// Wait outside the OpenSSL call. A peer can send partial records or request a
+// write during a read, so socket readability alone cannot justify a blocking read.
+bool tls_wait(SocketHandle s, int status, Clock::time_point deadline) {
+    if (status != SSL_ERROR_WANT_READ && status != SSL_ERROR_WANT_WRITE) return false;
+    const short events = status == SSL_ERROR_WANT_READ ? POLLIN : POLLOUT;
+    const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
+    if (remaining <= 0) return false;
+    const int timeout = static_cast<int>(std::min<int64_t>(remaining, 250));
+#ifdef _WIN32
+    WSAPOLLFD pfd{s, events, 0};
+    return WSAPoll(&pfd, 1, timeout) >= 0;
+#else
+    pollfd pfd{s, events, 0};
+    return poll(&pfd, 1, timeout) >= 0 || errno == EINTR;
+#endif
+}
+
+bool tls_trust(SSL_CTX* ctx) {
+    SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, nullptr);
+    if (const auto* file = std::getenv("SSL_CERT_FILE"); file && *file)
+        return SSL_CTX_load_verify_locations(ctx, file, nullptr) == 1;
+#if defined(_WIN32) && OPENSSL_VERSION_NUMBER >= 0x30200000L
+    // Portable Windows packages do not have an OpenSSL installation tree.
+    return SSL_CTX_load_verify_store(ctx, "org.openssl.winstore:") == 1;
+#else
+    return SSL_CTX_set_default_verify_paths(ctx) == 1;
+#endif
+}
+#endif
+
 } // namespace
 
 struct IrcSession::Impl {
@@ -113,6 +235,9 @@ struct IrcSession::Impl {
 #ifdef OPENVCHAT_HAS_OPENSSL
     SSL_CTX* ssl_ctx = nullptr;
     SSL* ssl = nullptr;
+    // A single SSL object must not be mutated concurrently. The reader waits
+    // without this lock so a quiet channel can still send NICK, PONG and chat.
+    std::mutex tls_mu;
 #endif
     bool use_tls = false;
     bool utf8_chat = true;
@@ -124,6 +249,8 @@ struct IrcSession::Impl {
     std::string server;
     int port = 6667;
     std::string nick = "Vespera";
+    std::string requested_nick;
+    unsigned nick_attempt = 0;
     std::string avatar = "Default.png";
     std::string pending_password;
     std::string pending_realname;
@@ -133,11 +260,14 @@ struct IrcSession::Impl {
     std::string world_folder;
     std::string channel;
     std::string topic_world;
+    MessageOfTheDay motd;
     std::string last_error;
 
     bool registered = false;
     bool joined = false;
     std::atomic<bool> closed{true};
+    std::atomic<bool> cancelled{false};
+    bool candidate = false;
 
     vchat::chatproto::Place me{0.0f, 0.0f, 0.0f, 64};
     std::unordered_map<std::string, RemoteMember> members;
@@ -166,7 +296,18 @@ struct IrcSession::Impl {
 #else
 #ifdef OPENVCHAT_HAS_OPENSSL
         if (ssl) {
-            return SSL_read(ssl, buf, static_cast<int>(len));
+            while (!closed.load()) {
+                int status;
+                {
+                    std::lock_guard<std::mutex> guard(tls_mu);
+                    ERR_clear_error();
+                    const int n = SSL_read(ssl, buf, static_cast<int>(len));
+                    if (n > 0) return n;
+                    status = SSL_get_error(ssl, n);
+                }
+                if (!tls_wait(sock, status, Clock::now() + std::chrono::seconds(1))) break;
+            }
+            return 0;
         }
 #endif
         return static_cast<int>(::recv(sock, reinterpret_cast<char*>(buf), static_cast<int>(len), 0));
@@ -185,7 +326,14 @@ struct IrcSession::Impl {
             int n = 0;
 #ifdef OPENVCHAT_HAS_OPENSSL
             if (ssl) {
-                n = SSL_write(ssl, data + sent, static_cast<int>(len - sent));
+                std::lock_guard<std::mutex> guard(tls_mu);
+                const auto deadline = Clock::now() + std::chrono::seconds(5);
+                do {
+                    ERR_clear_error();
+                    n = SSL_write(ssl, data + sent, static_cast<int>(len - sent));
+                    if (n > 0) break;
+                    if (!tls_wait(sock, SSL_get_error(ssl, n), deadline)) return false;
+                } while (true);
             } else
 #endif
             {
@@ -202,7 +350,6 @@ struct IrcSession::Impl {
     void cleanup_tls() {
 #ifdef OPENVCHAT_HAS_OPENSSL
         if (ssl) {
-            SSL_shutdown(ssl);
             SSL_free(ssl);
             ssl = nullptr;
         }
@@ -224,6 +371,21 @@ IrcSession::~IrcSession() {
 
 void IrcSession::push_event(ClientEvent ev) {
     std::lock_guard<std::mutex> lk(impl_->mu);
+    // Make filtering and gesture activation one decision before the event
+    // reaches history, accessibility announcements or the local agent feed.
+    if (ev.kind=="said" || ev.kind=="whisper" || ev.kind=="notice" ||
+        ev.kind=="action" || ev.kind=="gesture") {
+        const auto it = impl_->members.find(vchat::ascii_lower(ev.who));
+        if (it != impl_->members.end()) {
+            auto& member = it->second;
+            if (member.ignored) return;
+            if (ev.kind=="gesture") {
+                member.last_gesture = member.active_gesture_name = ev.gesture;
+                member.gesture_started = std::chrono::steady_clock::now();
+                member.gesture_active = true;
+            }
+        }
+    }
     ev.seq = ++impl_->next_seq;
     ev.time_str = now_hms();
     impl_->events.push_back(std::move(ev));
@@ -233,9 +395,28 @@ void IrcSession::push_event(ClientEvent ev) {
     impl_->cv.notify_all();
 }
 
+std::unique_ptr<IrcSession> IrcSession::login_candidate() const {
+    auto next = std::make_unique<IrcSession>();
+    std::lock_guard<std::mutex> lk(impl_->mu);
+    next->impl_->candidate = true;
+    next->impl_->events = impl_->events;
+    next->impl_->next_seq = impl_->next_seq;
+    next->impl_->me = impl_->me;
+    next->impl_->world_folder = impl_->world_folder;
+    next->on_topic_world = on_topic_world;
+    return next;
+}
+
+void IrcSession::cancel_login() {
+    std::lock_guard<std::mutex> lk(impl_->mu);
+    impl_->cancelled.store(true);
+    impl_->cv.notify_all();
+}
+
 bool IrcSession::connect(const ConnectParams& params, std::string* err_out) {
     disconnect();
 
+    const std::string requested_nick = params.nick.empty() ? "Vespera" : params.nick;
     if (params.server.empty()) {
         if (err_out) *err_out = "server host is empty";
         return false;
@@ -267,7 +448,8 @@ bool IrcSession::connect(const ConnectParams& params, std::string* err_out) {
         impl_->utf8_chat = params.utf8_chat;
         impl_->server = params.server;
         impl_->port = params.port;
-        impl_->nick = params.nick.empty() ? "Vespera" : params.nick;
+        impl_->nick = impl_->requested_nick = requested_nick;
+        impl_->nick_attempt = 0;
         impl_->avatar = params.avatar;
         impl_->worlds_root = params.worlds_root;
         impl_->pending_password = params.password;
@@ -314,6 +496,7 @@ bool IrcSession::connect(const ConnectParams& params, std::string* err_out) {
             auto* self = static_cast<IrcSession*>(ud);
             self->impl_->closed.store(true);
             self->impl_->registered = false;
+            self->impl_->motd = {};
             self->impl_->joined = false;
             return EM_TRUE;
         });
@@ -331,6 +514,7 @@ bool IrcSession::connect(const ConnectParams& params, std::string* err_out) {
     hints.ai_socktype = SOCK_STREAM;
     struct addrinfo* res = nullptr;
     const std::string port_str = std::to_string(params.port);
+    if (impl_->cancelled.load()) return false;
     const int gai = getaddrinfo(params.server.c_str(), port_str.c_str(), &hints, &res);
     if (gai != 0 || !res) {
         if (err_out) *err_out = "DNS lookup failed for " + params.server;
@@ -338,10 +522,11 @@ bool IrcSession::connect(const ConnectParams& params, std::string* err_out) {
     }
 
     SocketHandle s = kInvalidSocket;
-    for (struct addrinfo* rp = res; rp != nullptr; rp = rp->ai_next) {
+    for (struct addrinfo* rp = res; rp != nullptr && !impl_->cancelled.load(); rp = rp->ai_next) {
         s = ::socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
         if (s == kInvalidSocket) continue;
-        if (::connect(s, rp->ai_addr, static_cast<int>(rp->ai_addrlen)) == 0) {
+        if (impl_->candidate ? dial(s, *rp, params.timeout_ms, impl_->cancelled)
+                             : ::connect(s, rp->ai_addr, static_cast<int>(rp->ai_addrlen)) == 0) {
             break;
         }
         close_socket(s);
@@ -356,21 +541,39 @@ bool IrcSession::connect(const ConnectParams& params, std::string* err_out) {
 
 #ifdef OPENVCHAT_HAS_OPENSSL
     if (params.tls) {
-        impl_->ssl_ctx = SSL_CTX_new(TLS_client_method());
-        if (!impl_->ssl_ctx) {
-            close_socket(s);
-            if (err_out) *err_out = "SSL_CTX_new failed";
-            return false;
-        }
-        SSL_CTX_set_default_verify_paths(impl_->ssl_ctx);
-        impl_->ssl = SSL_new(impl_->ssl_ctx);
-        SSL_set_tlsext_host_name(impl_->ssl, params.server.c_str());
-        SSL_set_fd(impl_->ssl, static_cast<int>(s));
-        if (SSL_connect(impl_->ssl) != 1) {
+        auto fail = [&](const std::string& reason) {
             impl_->cleanup_tls();
             close_socket(s);
-            if (err_out) *err_out = "TLS handshake failed with " + params.server;
+            if (err_out) *err_out = reason + " (" + params.server + ")";
             return false;
+        };
+        impl_->ssl_ctx = SSL_CTX_new(TLS_client_method());
+        if (!impl_->ssl_ctx || !tls_trust(impl_->ssl_ctx))
+            return fail("Could not initialize TLS trust store");
+        impl_->ssl = SSL_new(impl_->ssl_ctx);
+        SSL* ssl = impl_->ssl;
+        if (!ssl || !tls_nonblocking(s) || SSL_set_fd(ssl, static_cast<int>(s)) != 1)
+            return fail("Could not configure TLS socket");
+        const char* host = params.server.c_str();
+        in6_addr address{};
+        if (inet_pton(AF_INET, host, &address) == 1 || inet_pton(AF_INET6, host, &address) == 1) {
+            if (X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(ssl), host) != 1)
+                return fail("Invalid TLS server address");
+        } else if (SSL_set1_host(ssl, host) != 1 || SSL_set_tlsext_host_name(ssl, host) != 1) {
+            return fail("Invalid TLS server name");
+        }
+        const auto deadline = Clock::now() + std::chrono::milliseconds(params.timeout_ms);
+        for (;;) {
+            ERR_clear_error();
+            if (impl_->cancelled.load()) return fail("Cancelled");
+            const int result = SSL_connect(ssl);
+            if (result == 1) break;
+            if (!tls_wait(s, SSL_get_error(ssl, result), deadline)) {
+                const long verify = SSL_get_verify_result(ssl);
+                if (verify != X509_V_OK)
+                    return fail(std::string("TLS certificate rejected: ") + X509_verify_cert_error_string(verify));
+                return fail(Clock::now() >= deadline ? "TLS handshake timed out" : "TLS handshake failed");
+            }
         }
     }
 #endif
@@ -382,7 +585,8 @@ bool IrcSession::connect(const ConnectParams& params, std::string* err_out) {
         impl_->utf8_chat = params.utf8_chat;
         impl_->server = params.server;
         impl_->port = params.port;
-        impl_->nick = params.nick.empty() ? "Vespera" : params.nick;
+        impl_->nick = impl_->requested_nick = requested_nick;
+        impl_->nick_attempt = 0;
         impl_->avatar = params.avatar;
         impl_->worlds_root = params.worlds_root;
         impl_->channel.clear();
@@ -398,6 +602,10 @@ bool IrcSession::connect(const ConnectParams& params, std::string* err_out) {
         impl_->closed.store(false);
     }
 
+    if (impl_->cancelled.load()) {
+        disconnect();
+        return false;
+    }
     impl_->reader_thread = std::thread([this]() { read_loop(); });
 
     if (!params.password.empty()) {
@@ -405,12 +613,13 @@ bool IrcSession::connect(const ConnectParams& params, std::string* err_out) {
         send_raw_line(std::vector<uint8_t>(line.begin(), line.end()), false);
     }
     {
-        std::string line = "NICK " + impl_->nick;
+        std::string line = "NICK " + requested_nick;
         send_raw_line(std::vector<uint8_t>(line.begin(), line.end()), false);
     }
     {
         std::string uname;
-        for (char c : impl_->nick) {
+        // A fast server can already have replied to NICK on the reader thread.
+        for (char c : requested_nick) {
             if (std::isalnum(static_cast<unsigned char>(c))) uname.push_back(c);
             if (uname.size() >= 9) break;
         }
@@ -422,8 +631,8 @@ bool IrcSession::connect(const ConnectParams& params, std::string* err_out) {
     std::unique_lock<std::mutex> lk(impl_->mu);
     const bool ok = impl_->cv.wait_for(
         lk, std::chrono::milliseconds(params.timeout_ms),
-        [&]() { return impl_->registered || impl_->closed.load(); });
-    if (!ok || !impl_->registered) {
+        [&]() { return impl_->cancelled.load() || impl_->registered || impl_->closed.load() || !impl_->last_error.empty(); });
+    if (impl_->cancelled.load() || !ok || !impl_->registered) {
         const std::string err = impl_->last_error.empty()
             ? (params.server + " did not welcome us within timeout")
             : impl_->last_error;
@@ -445,6 +654,12 @@ void IrcSession::disconnect(const std::string& quit_msg) {
             bytes.push_back('\n');
             std::lock_guard<std::mutex> slk(impl_->send_mu);
             (void)impl_->raw_send_all(bytes.data(), bytes.size());
+#ifdef OPENVCHAT_HAS_OPENSSL
+            if (impl_->ssl) {
+                std::lock_guard<std::mutex> guard(impl_->tls_mu);
+                SSL_shutdown(impl_->ssl);
+            }
+#endif
         }
     }
     if (impl_->sock != kInvalidSocket) {
@@ -455,17 +670,47 @@ void IrcSession::disconnect(const std::string& quit_msg) {
         ::shutdown(impl_->sock, SHUT_RDWR);
 #  endif
 #endif
-        close_socket(impl_->sock);
-        impl_->sock = kInvalidSocket;
     }
-    impl_->cleanup_tls();
     impl_->cv.notify_all();
     if (impl_->reader_thread.joinable()) {
         impl_->reader_thread.join();
     }
+    {
+        std::lock_guard<std::mutex> slk(impl_->send_mu);
+        impl_->cleanup_tls();
+        close_socket(impl_->sock);
+        impl_->sock = kInvalidSocket;
+        impl_->sent_times.clear();
+    }
     std::lock_guard<std::mutex> lk(impl_->mu);
     impl_->registered = false;
     impl_->joined = false;
+    impl_->members.clear();
+    impl_->motd = {};
+}
+
+bool IrcSession::request_motd() {
+    if (!is_connected()) return false;
+    // Keep the last notice visible until the server begins its new reply.
+    return send_raw_line({'M','O','T','D'});
+}
+
+bool IrcSession::valid_nickname(const std::string& nick) {
+    if (nick.empty() || nick.size() > 30) return false;
+    const auto initial = [](unsigned char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+               (c >= '[' && c <= '`') || (c >= '{' && c <= '}');
+    };
+    return initial(nick.front()) && std::all_of(nick.begin()+1, nick.end(), [&](unsigned char c) {
+        return initial(c) || (c >= '0' && c <= '9') || c == '-';
+    });
+}
+
+bool IrcSession::request_nickname(const std::string& nickname) {
+    if (!is_connected() || !valid_nickname(nickname)) return false;
+    // Only the server's NICK acknowledgement changes the local identity.
+    const std::string command = "NICK " + nickname;
+    return send_raw_line(std::vector<uint8_t>(command.begin(),command.end()));
 }
 
 bool IrcSession::send_raw_line(const std::vector<uint8_t>& line, bool pace) {
@@ -552,7 +797,7 @@ void IrcSession::announce(const std::string& target_in) {
 }
 
 bool IrcSession::join(const std::string& chan_in, int timeout_ms, std::string* err_out) {
-    if (impl_->closed.load()) {
+    if (impl_->cancelled.load() || impl_->closed.load()) {
         if (err_out) *err_out = "not connected";
         return false;
     }
@@ -568,7 +813,10 @@ bool IrcSession::join(const std::string& chan_in, int timeout_ms, std::string* e
     std::string old_chan;
     {
         std::lock_guard<std::mutex> lk(impl_->mu);
-        if (impl_->joined && vchat::ascii_lower(impl_->channel) != vchat::ascii_lower(chan)) {
+        if (impl_->joined) {
+            // Servers need not acknowledge another JOIN for a channel we
+            // already occupy. Do not lose our joined state waiting for it.
+            if (vchat::ascii_lower(impl_->channel) == vchat::ascii_lower(chan)) return true;
             old_chan = impl_->channel;
         }
         impl_->joined = false;
@@ -603,9 +851,9 @@ bool IrcSession::join(const std::string& chan_in, int timeout_ms, std::string* e
         lk, std::chrono::milliseconds(timeout_ms),
         [&]() {
             return (impl_->joined && vchat::ascii_lower(impl_->channel) == vchat::ascii_lower(chan))
-                   || impl_->closed.load();
+                   || impl_->cancelled.load() || impl_->closed.load();
         });
-    if (!ok || !impl_->joined) {
+    if (impl_->cancelled.load() || !ok || !impl_->joined) {
         if (err_out) *err_out = "could not join " + chan;
         return false;
     }
@@ -633,6 +881,16 @@ void IrcSession::leave_channel() {
         std::string line = "PART " + ch;
         send_raw_line(std::vector<uint8_t>(line.begin(), line.end()), false);
     }
+}
+
+bool IrcSession::set_ignored(const std::string& nick, bool ignored) {
+    std::lock_guard<std::mutex> lk(impl_->mu);
+    if (!impl_->joined || impl_->closed.load()) return false;
+    const auto it = impl_->members.find(vchat::ascii_lower(nick));
+    if (it == impl_->members.end()) return false;
+    it->second.ignored = ignored;
+    if (ignored) it->second.gesture_active = false;
+    return true;
 }
 
 bool IrcSession::say(const std::string& text) {
@@ -806,6 +1064,7 @@ void IrcSession::read_loop() {
         std::lock_guard<std::mutex> lk(impl_->mu);
         impl_->joined = false;
         impl_->registered = false;
+        impl_->motd = {};
     }
     impl_->cv.notify_all();
     if (!was_closed) {
@@ -888,18 +1147,73 @@ void IrcSession::handle_line(const std::vector<uint8_t>& line) {
 #else
         (void)auto_join;
 #endif
-    } else if (cmd == "433" || cmd == "432") {
-        std::string new_nick;
+    } else if (cmd == "375" || cmd == "372" || cmd == "376" || cmd == "422") {
+        using State = MessageOfTheDay::State;
+        const auto text = params.size() > 2 ? motd_text(param_str(params.size()-1)) : std::string{};
+        std::lock_guard<std::mutex> lk(impl_->mu);
+        auto& motd = impl_->motd;
+        if (cmd == "375" || cmd == "422" || motd.state != State::Receiving) motd = {};
+        motd.state = State::Receiving;
+        // Bound the snapshot even on servers with no end marker. Never split
+        // a UTF-8 code point, and keep the final status when lines overflow.
+        const bool fits = text.size() <= 4096;
+        if (cmd == "372") {
+            if (!motd.truncated && fits && motd.lines < 256 && motd.text.size()+text.size()+1 <= 65536) {
+                if (motd.lines++) motd.text += '\n';
+                motd.text += text;
+            } else motd.truncated = true;
+        } else {
+            if (fits) (cmd == "375" ? motd.heading : motd.footer) = text;
+            else motd.truncated = true;
+            if (cmd == "376") motd.state = State::Complete;
+            if (cmd == "422") motd.state = State::Missing;
+        }
+    } else if (cmd == "433" || cmd == "432" || cmd == "436" || cmd == "438") {
+        std::string new_nick, failure;
         {
             std::lock_guard<std::mutex> lk(impl_->mu);
             if (!impl_->registered) {
-                impl_->nick = (impl_->nick + "_").substr(0, 30);
-                new_nick = impl_->nick;
+                if (!impl_->last_error.empty()) return;
+                // Retry collisions only. Reserve the suffix *before* clipping
+                // the original name, and skip a suffix it already ends in.
+                const auto& original = impl_->requested_nick;
+                if ((cmd == "433" || cmd == "436") && valid_nickname(original)) {
+                    while (impl_->nick_attempt < 3) {
+                        ++impl_->nick_attempt;
+                        const auto suffix = impl_->nick_attempt == 1 && original.size() < 30
+                            ? std::string("_") : "_" + std::to_string(impl_->nick_attempt);
+                        auto candidate = original.substr(0, 30 - suffix.size()) + suffix;
+                        if (candidate == original) continue;
+                        impl_->nick = new_nick = std::move(candidate);
+                        break;
+                    }
+                }
+                if (new_nick.empty()) {
+                    failure = cmd == "438" ? "Nickname changes are limited. Please try again later."
+                        : "Nickname unavailable. Choose another nickname and reconnect.";
+                    impl_->last_error = failure;
+                    impl_->cv.notify_all();
+                }
             }
         }
         if (!new_nick.empty()) {
             std::string l = "NICK " + new_nick;
             send_raw_line(std::vector<uint8_t>(l.begin(), l.end()), false);
+        } else if (!failure.empty()) {
+#ifdef __EMSCRIPTEN__
+            // Native connect() returns the error to its caller. The browser
+            // handshake is asynchronous and must report the failure here.
+            ClientEvent ev;
+            ev.kind = "error";
+            ev.text = failure;
+            push_event(std::move(ev));
+            emscripten_websocket_close(impl_->sock, 1000, "Nickname unavailable");
+#endif
+        } else {
+            ClientEvent ev;
+            ev.kind = "error";
+            ev.text = "Nickname unchanged. " + (params.size() > 2 ? param_str(params.size()-1) : "Server declined the change.");
+            push_event(std::move(ev));
         }
     } else if (cmd == "ERROR") {
         std::lock_guard<std::mutex> lk(impl_->mu);
@@ -964,6 +1278,7 @@ void IrcSession::handle_line(const std::vector<uint8_t>& line) {
             is_me = (vchat::ascii_lower(who) == vchat::ascii_lower(impl_->nick));
             if (is_me) {
                 impl_->joined = false;
+                impl_->members.clear();
                 impl_->cv.notify_all();
             } else {
                 impl_->members.erase(vchat::ascii_lower(who));
@@ -1098,17 +1413,6 @@ void IrcSession::handle_privmsg(const std::string& sender, const std::string& ta
                 }
             }
             if (is_gesture) {
-                {
-                    std::lock_guard<std::mutex> lk(impl_->mu);
-                    const std::string key = vchat::ascii_lower(sender);
-                    auto it = impl_->members.find(key);
-                    if (it != impl_->members.end()) {
-                        it->second.last_gesture = words;
-                        it->second.active_gesture_name = words;
-                        it->second.gesture_started = std::chrono::steady_clock::now();
-                        it->second.gesture_active = true;
-                    }
-                }
                 ClientEvent ev;
                 ev.kind = "gesture";
                 ev.who = sender;
@@ -1166,6 +1470,11 @@ std::string IrcSession::nick() const {
     return impl_->nick;
 }
 
+MessageOfTheDay IrcSession::message_of_the_day() const {
+    std::lock_guard<std::mutex> lk(impl_->mu);
+    return impl_->motd;
+}
+
 std::string IrcSession::server() const {
     std::lock_guard<std::mutex> lk(impl_->mu);
     return impl_->server;
@@ -1178,7 +1487,7 @@ int IrcSession::port() const {
 
 std::string IrcSession::channel() const {
     std::lock_guard<std::mutex> lk(impl_->mu);
-    return impl_->channel;
+    return impl_->joined && !impl_->closed.load() ? impl_->channel : std::string{};
 }
 
 std::string IrcSession::topic_world_name() const {

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "renderer.hpp"
+#include "classic_layout.hpp"
 
 #include <SDL3/SDL_render.h>
 
@@ -21,6 +22,7 @@ public:
     void shutdown() override;
     void resize(int width, int height) override;
     void set_options(const RenderOptions& opts) override { opts_ = opts; }
+    void set_viewport(Pane pane) { viewport_ = pane; }
     void begin_imgui_frame() override;
 
     void render_frame(WorldScene& scene,
@@ -30,6 +32,10 @@ public:
                       ImDrawData* imgui_draw_data) override;
 
     bool readback_rgba(std::vector<uint8_t>& out_rgba, int& out_w, int& out_h) override;
+
+    // The classic sidebar uses the same sheet as the 3D view. SDL owns its GPU copy.
+    SDL_Texture* portrait(const AvatarSheet& sheet);
+    void reset_portrait();
 
 private:
     void render_software(WorldScene& scene,
@@ -42,9 +48,12 @@ private:
     SDL_Window* window_ = nullptr;
     SDL_Renderer* sdl_renderer_ = nullptr;
     SDL_Texture* fb_texture_ = nullptr;
+    SDL_Texture* portrait_ = nullptr;
+    std::string portrait_key_;
     bool imgui_inited_ = false;
     bool headless_ = false;
     RenderOptions opts_{};
+    Pane viewport_{};
 
     int width_ = 640;
     int height_ = 480;

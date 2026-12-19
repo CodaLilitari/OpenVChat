@@ -2,6 +2,28 @@
 
 Standalone 64-bit multi-platform V-Chat 2.0 client built on `libvchat` and SDL3 (Lanes B & C).
 
+## Classic window
+
+Start with `openvchat-client --renderer classic` or use the Windows Classic shortcut. The layout follows the [stock V-Chat 2.0 window](../docs/images/vchat20-interop-duggan-wave.png). The 3D view resizes independently of the transcript and right column. Windows reads toolbar bitmaps from your selected V-Chat folder only when the executable matches the known 2.0.0.220 SHA-256. The client reads data without running the executable. High contrast and unmatched installations use the vector icons. See [Classic controls](../docs/classic-controls.md) for room history, gestures and private messaging. Dialogs, text, some toolbar actions and window decorations differ from Microsoft's.
+
+## Optional TLS on Windows x64
+
+From the source root, run the following in a Visual Studio x64 developer shell with Ninja and Python installed. Keep the output outside the checkout. Use a fresh folder for each build.
+
+~~~powershell
+$out = Join-Path $env:TEMP "OpenVChat-TLS"
+python -B tools/windows_openssl.py --sdk "$out/sdk" --runtime "$out/client"
+cmake -G Ninja -S . -B $out -DCMAKE_BUILD_TYPE=Release -DOPENVCHAT_BUILD_CLIENT=ON -DOPENVCHAT_REQUIRE_TLS=ON "-DOPENSSL_ROOT_DIR=$out/sdk"
+cmake --build $out --parallel 3
+ctest --test-dir $out --output-on-failure
+~~~
+
+The helper verifies the pinned CPython binary dependency archive and stages the runtime DLLs and OpenSSL license beside the executable. Supply --archive for a previously downloaded copy. The TLS integration test also requires the OpenSSL command-line tool on PATH when configuring. TLS verifies the peer chain and the server name or IP address. The packaged Windows build uses the Windows root store. SSL_CERT_FILE selects an explicit PEM trust file for a process. A custom OpenSSL build needs its matching license at OpenSSL-LICENSE.txt beside the client when packaging dynamic libraries. Plain IRC remains available. Select TLS explicitly for a server that supports it.
+
+Choose **File → V-Chat files** to locate an installation and **Room → Open world** to visit a room offline. Click your picture to select an avatar and use the faces to preview gestures. **Room → Connect / join** opens the IRC settings. Enter starts a message and Enter again sends it. Click a name to whisper and use **X** to return to the room. Escape leaves the text box so movement and gesture keys work again. F2 changes renderer and interface together.
+
+The `classic_ui` CTest uses SDL's dummy driver to check the window without accessing a desktop. To capture a reference frame with your own assets, run `test_classic_ui result.png "<V-Chat folder>" Lobby Cluck.png`.
+
 ## Architecture
 
 - **Windowing, Input, Audio:** SDL3 (resizable High-DPI windows, keyboard, mouse look & object picking, gamepad support, and SDL3 multi-stream WAV mixing driven by each world's `Sounds/sound.htm` MediaGraph).

@@ -58,8 +58,13 @@ if(OPENVCHAT_CLIENT_IMGUI)
 endif()
 
 # 3. Optional OpenSSL for IRC over TLS (port 6697; browsers use wss:// via WebSocket)
+option(OPENVCHAT_REQUIRE_TLS "Require OpenSSL support in the native IRC client" OFF)
 if(NOT EMSCRIPTEN)
-    find_package(OpenSSL QUIET)
+    if(OPENVCHAT_REQUIRE_TLS)
+        find_package(OpenSSL 1.1.1 REQUIRED)
+    else()
+        find_package(OpenSSL 1.1.1 QUIET)
+    endif()
 endif()
 
 add_library(openvchat_client_core STATIC
@@ -73,6 +78,8 @@ add_library(openvchat_client_core STATIC
     src/renderer_modern.cpp
     src/agent_bridge.cpp
     src/ui_imgui.cpp
+    src/ui_classic.cpp
+    src/classic_art.cpp
     src/client_app.cpp
 )
 
@@ -100,7 +107,7 @@ else()
 endif()
 
 if(WIN32)
-    target_link_libraries(openvchat_client_core PRIVATE ws2_32 ole32 advapi32 shell32)
+    target_link_libraries(openvchat_client_core PRIVATE ws2_32 ole32 advapi32 shell32 crypt32 gdi32)
     target_compile_definitions(openvchat_client_core PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
 endif()
 
@@ -138,4 +145,25 @@ if(OPENVCHAT_BUILD_TESTS AND BUILD_TESTING AND NOT EMSCRIPTEN)
         target_compile_options(test_client_e2e PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     add_test(NAME client_e2e COMMAND test_client_e2e)
+    if(OpenSSL_FOUND)
+        find_package(Python3 COMPONENTS Interpreter QUIET)
+        find_program(OPENVCHAT_OPENSSL_CLI openssl)
+        if(Python3_Interpreter_FOUND AND OPENVCHAT_OPENSSL_CLI)
+            add_executable(test_irc_tls tests/test_irc_tls.cpp)
+            target_link_libraries(test_irc_tls PRIVATE openvchat_client_core)
+            add_test(NAME irc_tls COMMAND Python3::Interpreter
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_irc_tls.py"
+                $<TARGET_FILE:test_irc_tls> "${OPENVCHAT_OPENSSL_CLI}")
+            set_tests_properties(irc_tls PROPERTIES TIMEOUT 60)
+        endif()
+    endif()
+    if(OPENVCHAT_CLIENT_IMGUI)
+        add_executable(test_classic_ui tests/test_classic_ui.cpp)
+        target_link_libraries(test_classic_ui PRIVATE openvchat_client_core)
+        add_test(NAME classic_ui COMMAND test_classic_ui)
+        set_tests_properties(classic_ui PROPERTIES TIMEOUT 45)
+        add_test(NAME classic_ui_scaled COMMAND test_classic_ui)
+        set_tests_properties(classic_ui_scaled PROPERTIES TIMEOUT 45
+            ENVIRONMENT "OPENVCHAT_TEST_SCALE=1.5")
+    endif()
 endif()

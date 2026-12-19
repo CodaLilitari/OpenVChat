@@ -17,6 +17,9 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
+#ifndef __EMSCRIPTEN__
+#include <future>
+#endif
 #include <mutex>
 #include <string>
 #include <thread>
@@ -48,7 +51,7 @@ public:
     // Direct accessors for tests & inspection.
     const ClientConfig& config() const { return cfg_; }
     WorldScene& scene() { return scene_; }
-    IrcSession& irc() { return irc_; }
+    IrcSession& irc() { return *irc_; }
     AudioEngine& audio() { return audio_; }
     IRenderer* renderer() { return renderer_.get(); }
     AgentBridge& agent_bridge() { return agent_bridge_; }
@@ -71,9 +74,14 @@ private:
     void update_movement(float dt);
     void sync_irc_events();
     void handle_chat_command(const std::string& input);
+    void gesture(const std::string& name);
+    void report_error(const std::string& error);
     void activate_hotlink(int hotlink_idx);
     void open_gamepad_if_available();
     RenderCamera active_camera() const;
+    void go_to_entry();
+    void move_to_member(const RemoteMember& member);
+    void announce_position();
     std::vector<AvatarBillboard> build_billboards() const;
     std::string build_state_json() const;
     void handle_agent_command(const std::string& body_json, int& status_code, std::string& resp_json);
@@ -84,7 +92,15 @@ private:
     SDL_Gamepad* gamepad_ = nullptr;
     std::unique_ptr<IRenderer> renderer_;
     WorldScene scene_;
-    IrcSession irc_;
+    std::unique_ptr<IrcSession> irc_ = std::make_unique<IrcSession>();
+#ifndef __EMSCRIPTEN__
+    void begin_login(IrcSession::ConnectParams params, std::string channel);
+    void cancel_login();
+    void finish_login(bool wait);
+    std::unique_ptr<IrcSession> candidate_;
+    std::future<std::string> login_;
+    bool cancel_requested_ = false;
+#endif
     AudioEngine audio_;
     ClientUi ui_;
     AgentBridge agent_bridge_;

@@ -55,6 +55,7 @@ struct ClientConfig {
 
     RendererMode renderer = RendererMode::Modern;
     bool classic_palette = true;      // Apply world.pal quantization in Classic backend
+    int classic_transcript_height = 0; // Logical pixels, zero restores the original layout
     int msaa_samples = 4;             // 1, 2, or 4 in Modern SDL3 GPU backend
     int width = 1280;
     int height = 720;

@@ -32,6 +32,8 @@ struct RemoteMember {
     std::string active_gesture_name;
     std::chrono::steady_clock::time_point gesture_started{};
     bool gesture_active = false;
+    // Local to this membership. A NICK change preserves it, leaving clears it.
+    bool ignored = false;
 };
 
 struct ClientEvent {
@@ -46,6 +48,15 @@ struct ClientEvent {
     std::string gesture;
     double x = 0.0, y = 0.0, z = 0.0;
     bool has_pos = false;
+};
+
+// Belongs to the server connection, independent of the current room and chat history.
+struct MessageOfTheDay {
+    enum class State { Waiting, Receiving, Complete, Missing };
+    State state = State::Waiting;
+    std::string heading, text, footer;
+    unsigned lines = 0;
+    bool truncated = false;
 };
 
 class IrcSession {
@@ -69,11 +80,19 @@ public:
         int timeout_ms = 15000;
     };
 
+    // A private candidate keeps partial login state off the UI thread.
+    // Discard cancelled candidates. The active session is never interrupted.
+    std::unique_ptr<IrcSession> login_candidate() const;
+    void cancel_login();
     bool connect(const ConnectParams& params, std::string* err_out = nullptr);
     void disconnect(const std::string& quit_msg = "Leaving");
 
     bool join(const std::string& channel, int timeout_ms = 10000, std::string* err_out = nullptr);
     void leave_channel();
+    bool set_ignored(const std::string& nick, bool ignored);
+    bool request_motd();
+    static bool valid_nickname(const std::string& nick);
+    bool request_nickname(const std::string& nick);
 
     bool say(const std::string& text);
     bool whisper(const std::string& target_nick, const std::string& text);
@@ -96,6 +115,7 @@ public:
     int port() const;
     std::string channel() const;
     std::string topic_world_name() const;
+    MessageOfTheDay message_of_the_day() const;
     std::string avatar_file() const;
     vchat::chatproto::Place my_place() const;
     std::vector<RemoteMember> members() const;

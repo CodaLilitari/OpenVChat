@@ -124,9 +124,9 @@ ClientConfig ClientConfig::from_args(int argc, char** argv) {
         } else if (arg == "--sr-transcript") {
             cfg.accessibility.transcript_path = next_arg(i);
         } else if (arg == "--config") {
-            const std::string p = next_arg(i);
-            cfg.config_path = p;
-            (void)cfg.load_ini(p);
+            // Already loaded before parsing overrides. Do not restore a saved server
+            // or renderer over a deliberate command-line choice made earlier.
+            (void)next_arg(i);
         }
     }
 
@@ -160,6 +160,7 @@ bool ClientConfig::load_ini(const std::string& path) {
         else if (k == "avatar") avatar = v;
         else if (k == "renderer") renderer = (vchat::ascii_lower(v) == "classic") ? RendererMode::Classic : RendererMode::Modern;
         else if (k == "classic_palette") classic_palette = (v != "0" && v != "false");
+        else if (k == "classic_transcript_height") classic_transcript_height = std::atoi(v.c_str());
         else if (k == "msaa_samples") msaa_samples = std::atoi(v.c_str());
         else if (k == "master_volume") master_volume = std::strtof(v.c_str(), nullptr);
         else if (k == "muted") muted = (v == "1" || v == "true");
@@ -202,6 +203,7 @@ bool ClientConfig::save_ini(const std::string& path) const {
         << "avatar=" << avatar << "\n"
         << "renderer=" << (renderer == RendererMode::Classic ? "classic" : "modern") << "\n"
         << "classic_palette=" << (classic_palette ? 1 : 0) << "\n"
+        << "classic_transcript_height=" << classic_transcript_height << "\n"
         << "msaa_samples=" << msaa_samples << "\n"
         << "master_volume=" << master_volume << "\n"
         << "muted=" << (muted ? 1 : 0) << "\n"

@@ -1,6 +1,7 @@
 // OpenVChat SDL3 Client — World scene loader, texture/HD-pack loader, avatars, and picking.
 // Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
 #include "scene.hpp"
+#include "custom_avatars.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -274,6 +275,7 @@ bool WorldScene::load(const std::string& world_path,
     }
 
     world_name_ = world_folder_->name();
+    avatars_.clear(); // Different rooms can ship different images under the same filename.
     background_ = world_folder_->world().background;
     palette_ = world_folder_->world_palette();
     hotlinks_ = world_folder_->links();
@@ -630,6 +632,24 @@ std::optional<int> WorldScene::check_walk_in_portal(float x, float z) const {
     return std::nullopt;
 }
 
+void WorldScene::set_avatar_profile(const std::string& config_path) {
+    if (avatar_profile_ != config_path) {
+        avatar_profile_ = config_path;
+        avatars_.clear();
+        ++avatar_revision_;
+    }
+}
+
+bool WorldScene::has_builtin_avatar(const std::string& filename) const {
+    return find_hd_override("Avatars", filename).has_value() ||
+           vchat::worldfolder::find_avatar_file(vchat_root_, world_folder_ ? world_folder_->folder() : "", filename).has_value();
+}
+
+void WorldScene::refresh_avatar(const std::string& filename) {
+    avatars_.erase(vchat::ascii_lower(filename));
+    ++avatar_revision_;
+}
+
 const AvatarSheet* WorldScene::get_or_load_avatar(const std::string& filename,
                                                   const std::string& password) {
     const std::string req = filename.empty() ? "Default.png" : filename;
@@ -638,7 +658,28 @@ const AvatarSheet* WorldScene::get_or_load_avatar(const std::string& filename,
     if (it != avatars_.end()) return &it->second;
 
     AvatarSheet sheet;
-    sheet.key = key;
+    // A fallback portrait or a removed copy can share the new sheet's name.
+    sheet.key = key + ":" + std::to_string(avatar_revision_);
+    if (!read_avatar(sheet, req, password, true)) sheet.texture = make_fallback_avatar_texture();
+    auto [inserted, _] = avatars_.emplace(key, std::move(sheet));
+    return &inserted->second;
+}
+
+std::optional<AvatarSheet> WorldScene::preview_avatar(const std::string& filename) const {
+    AvatarSheet sheet;
+    try {
+        if (!read_avatar(sheet, filename, "", false)) return std::nullopt;
+    } catch (const std::filesystem::filesystem_error&) {
+        return std::nullopt;
+    }
+    const auto& t=sheet.texture;
+    if (t.width<=0 || t.height/20!=t.width || t.height%20 || t.rgba.size()!=size_t(t.width)*t.height*4)
+        return std::nullopt;
+    return std::optional<AvatarSheet>(std::move(sheet));
+}
+
+bool WorldScene::read_avatar(AvatarSheet& sheet, const std::string& req, const std::string& password,
+                             bool allow_fallback) const {
     bool ok = false;
 
     // 1. Optional HD 32-bit PNG avatar pack override.
@@ -676,16 +717,27 @@ const AvatarSheet* WorldScene::get_or_load_avatar(const std::string& filename,
             ok = try_load_file(*p);
         }
     }
-    if (!ok && key != "default.png") {
-        if (auto p = vchat::worldfolder::find_avatar_file(vchat_root_, wf_dir, "Default.png")) {
-            ok = try_load_file(*p);
+    // Profile copies never replace world, shared, cache or HD assets.
+    if (!ok && !avatar_profile_.empty() && custom::public_name(req)) {
+        try {
+            auto path = custom::find(custom::library(avatar_profile_), req);
+            if (!path.empty()) {
+                auto sheet_data = custom::read(path);
+                sheet.texture.width = int(sheet_data.image.width);
+                sheet.texture.height = int(sheet_data.image.height);
+                sheet.texture.rgba = sheet_data.image.to_rgba(std::nullopt, vchat::avatar::kTransparent);
+                sheet.texture.has_alpha = true;
+                ok = true;
+            }
+        } catch (const std::exception&) {
+            // A missing or damaged custom copy can still fall back to Default.
         }
     }
-    if (!ok) {
-        sheet.texture = make_fallback_avatar_texture();
+    if (!ok && allow_fallback && vchat::ascii_lower(req) != "default.png") {
+        if (auto p = vchat::worldfolder::find_avatar_file(vchat_root_, wf_dir, "Default.png"))
+            ok = try_load_file(*p);
     }
-    auto [inserted, _] = avatars_.emplace(key, std::move(sheet));
-    return &inserted->second;
+    return ok;
 }
 
 } // namespace openvchat

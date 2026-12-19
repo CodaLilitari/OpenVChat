@@ -51,9 +51,11 @@ def get_bytes(url):
         return r.read()
 
 
-def start_miniircd(state_dir, port):
+def start_miniircd(state_dir, port, motd=None):
     extra = ["--setuid", "root"] if hasattr(os, "geteuid") and os.geteuid() == 0 else []
     ircd_args = ["--listen", "127.0.0.1", "--ports", str(port), "--state-dir", state_dir] + extra
+    if motd is not None:
+        ircd_args.extend(["--motd", str(motd)])
     try:
         import miniircd  # noqa: F401
         # Avoid slow mDNS reverse-DNS stalls in socket.getfqdn("127.0.0.1") on macOS CI runners.

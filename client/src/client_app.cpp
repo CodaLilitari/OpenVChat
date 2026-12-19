@@ -1,6 +1,8 @@
 // OpenVChat SDL3 Client — Core application controller implementation.
 // Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
 #include "client_app.hpp"
+#include "classic_layout.hpp"
+#include "renderer_classic.hpp"
 
 #include "vchat/avatar.hpp"
 #include "vchat/chatproto.hpp"
@@ -82,6 +84,7 @@ bool ClientApp::create_window_for_mode(RendererMode mode, std::string* err_out) 
         if (err_out) *err_out = std::string("SDL_CreateWindow failed: ") + SDL_GetError();
         return false;
     }
+    SDL_SetWindowMinimumSize(window_, 540, 360);
     return true;
 }
 
@@ -247,6 +250,7 @@ void ClientApp::poll_pending_dialogs_and_imports() {
 
 bool ClientApp::init(const ClientConfig& cfg, std::string* err_out) {
     cfg_ = cfg;
+    scene_.set_avatar_profile(cfg_.config_path);
     quit_requested_ = false;
     elapsed_ = 0.0f;
 
@@ -273,7 +277,7 @@ bool ClientApp::init(const ClientConfig& cfg, std::string* err_out) {
         return false;
     }
 
-    ui_.init(cfg_.headless);
+    ui_.init(cfg_.headless, cfg_.config_path);
 
     if (!switch_renderer(cfg_.renderer, err_out)) {
         return false;
@@ -290,7 +294,7 @@ bool ClientApp::init(const ClientConfig& cfg, std::string* err_out) {
     }
 
     // Wire channel topic -> world load request (handled safely on main thread).
-    irc_.on_topic_world = [this](const std::string& wname) {
+    irc_->on_topic_world = [this](const std::string& wname) {
         std::lock_guard<std::mutex> lk(topic_mu_);
         pending_topic_world_ = wname;
     };
@@ -330,20 +334,79 @@ bool ClientApp::init(const ClientConfig& cfg, std::string* err_out) {
         cp.worlds_root = cfg_.vchat_root;
         cp.utf8_chat = cfg_.utf8_chat;
         std::string cerr;
-        if (irc_.connect(cp, &cerr) && !cfg_.channel.empty()) {
-            (void)irc_.join(cfg_.channel);
-        }
+        if (!irc_->connect(cp, &cerr) ||
+            (!cfg_.channel.empty() && !irc_->join(cfg_.channel, 10000, &cerr)))
+            report_error(cerr.empty() ? "Could not enter the room." : cerr);
     }
 
     return true;
 }
 
+#ifndef __EMSCRIPTEN__
+void ClientApp::begin_login(IrcSession::ConnectParams params, std::string channel) {
+    if (candidate_) return;
+    irc_->disconnect();
+    // Existing chat and the active object stay on this thread. Only publish
+    // the new session after the worker has finished registration and JOIN.
+    cancel_requested_ = false;
+    try {
+        candidate_ = irc_->login_candidate();
+        login_ = std::async(std::launch::async,
+            [next = candidate_.get(), cp = std::move(params), room = std::move(channel)] {
+                std::string error;
+                if (!next->connect(cp, &error) ||
+                    (!room.empty() && !next->join(room, 10000, &error))) {
+                    if (error.empty()) error = "Could not enter the room.";
+                }
+                return error;
+            });
+    } catch (const std::exception& e) {
+        candidate_.reset();
+        report_error(e.what());
+    }
+}
+
+void ClientApp::cancel_login() {
+    if (!candidate_) return;
+    cancel_requested_ = true;
+    candidate_->cancel_login();
+}
+
+void ClientApp::finish_login(bool wait) {
+    if (!candidate_) return;
+    if (!wait && login_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    std::string error;
+    bool failed = false;
+    try {
+        error = login_.get();
+    } catch (const std::exception& e) {
+        failed = true;
+        error = e.what();
+    }
+    if (cancel_requested_ || failed || !candidate_->is_connected()) {
+        // Join the reader before clearing a topic queued by a late reply.
+        candidate_.reset();
+        std::lock_guard<std::mutex> lk(topic_mu_);
+        pending_topic_world_.clear();
+    } else {
+        irc_ = std::move(candidate_);
+        if (irc_->avatar_file() != cfg_.avatar)
+            irc_->set_avatar(cfg_.avatar, scene_.folder() ? scene_.folder()->folder() : "");
+    }
+    if (!cancel_requested_ && !error.empty()) report_error(error);
+}
+#endif
+
 void ClientApp::shutdown() {
+#ifndef __EMSCRIPTEN__
+    cancel_login();
+    finish_login(true);
+#endif
     if (import_thread_.joinable()) {
         import_thread_.join();
     }
     agent_bridge_.stop();
-    irc_.disconnect();
+    irc_->disconnect();
     a11y_.shutdown();
     audio_.shutdown();
     if (renderer_) {
@@ -382,17 +445,62 @@ bool ClientApp::switch_renderer(RendererMode mode, std::string* err_out) {
     return renderer_->init(window_, w, h, cfg_.headless, ropts, err_out);
 }
 
-bool ClientApp::load_world(const std::string& world_path_or_name, std::string* err_out) {
-    if (!scene_.load(world_path_or_name, cfg_.vchat_root, cfg_.hd_pack_dir, err_out)) {
-        return false;
-    }
+void ClientApp::go_to_entry() {
+    if (!scene_.folder()) return;
+    overview_mode_ = false;
+    hovered_hotlink_ = -1;
+    hovered_status_.clear();
     const auto ep = scene_.folder()->entry_viewpoint();
     avatar_cam_.x = static_cast<float>(ep.x);
     avatar_cam_.y = static_cast<float>(ep.y);
     avatar_cam_.z = static_cast<float>(ep.z);
     avatar_cam_.yaw = static_cast<float>(ep.bearing * kPi / 180.0);
     avatar_cam_.pitch = 0.0f;
+    announce_position();
+}
 
+void ClientApp::move_to_member(const RemoteMember& member) {
+    if (!scene_.folder() || !member.place || !irc_->is_joined()) return;
+    const auto& place=*member.place;
+    const double dx=double(place.x)-avatar_cam_.x, dz=double(place.z)-avatar_cam_.z;
+    const double distance=std::hypot(dx,dz);
+    if (!std::isfinite(distance)) return;
+    overview_mode_=false;
+    // Stop at a comfortable viewing distance, respecting the world's walls.
+    if (distance>1.5) {
+        const auto dest=scene_.folder()->clip_move(avatar_cam_.x,avatar_cam_.z,
+            place.x-1.5*dx/distance,place.z-1.5*dz/distance);
+        avatar_cam_.x=static_cast<float>(dest.x);
+        avatar_cam_.z=static_cast<float>(dest.z);
+    }
+    if (distance>0.001) avatar_cam_.yaw=static_cast<float>(std::atan2(dx,dz));
+    avatar_cam_.pitch=0;
+    hovered_hotlink_=-1;
+    hovered_status_.clear();
+    announce_position();
+}
+
+void ClientApp::announce_position() {
+    vchat::chatproto::Place p;
+    p.x = avatar_cam_.x;
+    p.y = avatar_cam_.y;
+    p.z = avatar_cam_.z;
+    p.heading = vchat::chatproto::heading_from_bearing(avatar_cam_.yaw * 180.0 / kPi);
+    irc_->update_place(p, true);
+}
+
+bool ClientApp::load_world(const std::string& world_path_or_name, std::string* err_out) {
+    if (!scene_.load(world_path_or_name, cfg_.vchat_root, cfg_.hd_pack_dir, err_out)) {
+        return false;
+    }
+    if (renderer_ && renderer_->mode() == RendererMode::Classic)
+        static_cast<ClassicRenderer*>(renderer_.get())->reset_portrait();
+
+    if (scene_.folder()) {
+        audio_.load_world_sounds(*scene_.folder(), cfg_.vchat_root);
+        irc_->set_avatar(cfg_.avatar, scene_.folder()->folder());
+    }
+    go_to_entry();
     if (auto ov = scene_.folder()->viewpoint("camera1")) {
         overview_cam_.x = static_cast<float>(ov->x);
         overview_cam_.y = static_cast<float>(ov->y);
@@ -405,28 +513,25 @@ bool ClientApp::load_world(const std::string& world_path_or_name, std::string* e
         overview_cam_.pitch = -0.35f;
     }
 
-    if (scene_.folder()) {
-        audio_.load_world_sounds(*scene_.folder(), cfg_.vchat_root);
-        irc_.set_avatar(cfg_.avatar, scene_.folder()->folder());
-    }
     size_t portal_count = 0;
     for (const auto& l : scene_.hotlinks()) {
         if (l.kind == vchat::hotlinks::kPortal) ++portal_count;
     }
     a11y_.announce_world(scene_.name(), portal_count);
 
-    // Sync our entry place with IRC if already joined.
-    vchat::chatproto::Place p;
-    p.x = avatar_cam_.x;
-    p.y = avatar_cam_.y;
-    p.z = avatar_cam_.z;
-    p.heading = vchat::chatproto::heading_from_bearing(avatar_cam_.yaw * 180.0 / kPi);
-    irc_.update_place(p, true);
     return true;
 }
 
 RenderCamera ClientApp::active_camera() const {
-    return overview_mode_ ? overview_cam_ : avatar_cam_;
+    RenderCamera cam = overview_mode_ ? overview_cam_ : avatar_cam_;
+    // Stock 2.0.0.220 magnifies the scene with pane width. Increasing only
+    // the height reveals more above and below. Convert that horizontal
+    // field of view to the vertical angle used by both rendering and picking.
+    const Pane view = ui_.classic_viewport();
+    if (cfg_.renderer == RendererMode::Classic && !cfg_.headless && view.w > 0 && view.h > 0) {
+        cam.fov_deg = std::atan2(float(view.h), 2.f * view.w) * (360.f / kPi);
+    }
+    return cam;
 }
 
 void ClientApp::handle_chat_command(const std::string& input) {
@@ -434,30 +539,33 @@ void ClientApp::handle_chat_command(const std::string& input) {
     if (input.rfind("/me ", 0) == 0) {
         const std::string act = input.substr(4);
         if (vchat::chatproto::gesture_action(act).has_value()) {
-            irc_.send_gesture(act);
+            irc_->send_gesture(act);
         } else {
-            irc_.send_action(act);
+            irc_->send_action(act);
         }
     } else if (input.rfind("/w ", 0) == 0 || input.rfind("/msg ", 0) == 0) {
         const size_t sp1 = input.find(' ');
         const size_t sp2 = input.find(' ', sp1 + 1);
         if (sp2 != std::string::npos) {
-            irc_.whisper(input.substr(sp1 + 1, sp2 - sp1 - 1), input.substr(sp2 + 1));
+            irc_->whisper(input.substr(sp1 + 1, sp2 - sp1 - 1), input.substr(sp2 + 1));
         }
     } else if (input.rfind("/join ", 0) == 0) {
-        (void)irc_.join(input.substr(6));
+        std::string error;
+        if (!irc_->join(input.substr(6), 10000, &error)) report_error(error);
     } else if (input.rfind("/world ", 0) == 0) {
-        (void)load_world(input.substr(7));
+        std::string error;
+        if (!load_world(input.substr(7), &error)) report_error(error);
     } else if (input.rfind("/gesture ", 0) == 0) {
-        irc_.send_gesture(input.substr(9));
+        irc_->send_gesture(input.substr(9));
     } else {
-        irc_.say(input);
+        irc_->say(input);
     }
 }
 
 void ClientApp::activate_hotlink(int hotlink_idx) {
     if (hotlink_idx < 0 || static_cast<size_t>(hotlink_idx) >= scene_.hotlinks().size()) return;
-    const auto& link = scene_.hotlinks()[static_cast<size_t>(hotlink_idx)];
+    // A portal may replace the entire scene before we read its destination.
+    const auto link = scene_.hotlinks()[static_cast<size_t>(hotlink_idx)];
     if (link.kind == vchat::hotlinks::kWebLink) {
         if (!link.address.empty() && !cfg_.headless) {
             SDL_OpenURL(link.address.c_str());
@@ -473,8 +581,8 @@ void ClientApp::activate_hotlink(int hotlink_idx) {
             return;
         }
         audio_.trigger("PORTAL");
-        if (irc_.is_connected() && !link.channel.empty()) {
-            (void)irc_.join(link.channel);
+        if (irc_->is_connected() && !link.channel.empty()) {
+            (void)irc_->join(link.channel);
         }
         // Also try loading matching local world folder by channel name (`#V-ChatLobby` -> `Lobby`).
         if (!cfg_.vchat_root.empty() && !link.channel.empty()) {
@@ -501,6 +609,18 @@ void ClientApp::activate_hotlink(int hotlink_idx) {
 
 void ClientApp::handle_sdl_events(bool& running) {
     if (cfg_.headless) return;
+    auto pick = [this](float x, float y) -> std::optional<PickHit> {
+        if (!window_ || !scene_.loaded() || ui_.wants_mouse()) return std::nullopt;
+        int w = 0, h = 0;
+        SDL_GetWindowSize(window_, &w, &h);
+        Pane view{0, 0, w, h};
+#ifdef OPENVCHAT_HAS_IMGUI
+        if (cfg_.renderer == RendererMode::Classic)
+            view = ui_.classic_viewport();
+#endif
+        if (!view.contains(x, y)) return std::nullopt;
+        return scene_.pick_hotlink(active_camera(), view.w, view.h, x - view.x, y - view.y);
+    };
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
 #ifdef OPENVCHAT_HAS_IMGUI
@@ -509,6 +629,12 @@ void ClientApp::handle_sdl_events(bool& running) {
         }
 #endif
         switch (ev.type) {
+#if defined(OPENVCHAT_HAS_IMGUI) && !defined(__EMSCRIPTEN__)
+            case SDL_EVENT_DROP_FILE:
+                if (cfg_.renderer == RendererMode::Classic && ev.drop.data)
+                    ui_.offer_custom_avatar(ev.drop.data);
+                break;
+#endif
             case SDL_EVENT_QUIT:
                 running = false;
                 quit_requested_ = true;
@@ -532,29 +658,34 @@ void ClientApp::handle_sdl_events(bool& running) {
                 }
                 break;
             case SDL_EVENT_KEY_DOWN:
+                // Let Classic handle Ctrl accelerators and Alt menu access
+                // without also firing mapped gestures or movement.
+                if (cfg_.renderer == RendererMode::Classic && (ev.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT))) break;
                 if (!ui_.wants_keyboard() && !ev.key.repeat) {
                     const SDL_Scancode sc = ev.key.scancode;
-                    if (sc == cfg_.keys.toggle_camera) {
+                    if (sc == cfg_.keys.focus_chat) {
+                        ui_.focus_chat();
+                    } else if (sc == cfg_.keys.toggle_camera) {
                         overview_mode_ = !overview_mode_;
                     } else if (sc == cfg_.keys.toggle_renderer) {
                         const RendererMode next = (cfg_.renderer == RendererMode::Classic)
                             ? RendererMode::Modern : RendererMode::Classic;
                         (void)switch_renderer(next);
-                    } else if (sc == cfg_.keys.gesture_wave) irc_.send_gesture("wave");
-                    else if (sc == cfg_.keys.gesture_happy) irc_.send_gesture("happy");
-                    else if (sc == cfg_.keys.gesture_flirt) irc_.send_gesture("flirt");
-                    else if (sc == cfg_.keys.gesture_shrug) irc_.send_gesture("shrug");
-                    else if (sc == cfg_.keys.gesture_sad) irc_.send_gesture("sad");
-                    else if (sc == cfg_.keys.gesture_angry) irc_.send_gesture("angry");
-                    else if (sc == cfg_.keys.gesture_silly) irc_.send_gesture("silly");
+                    } else if (sc == cfg_.keys.gesture_wave) gesture("wave");
+                    else if (sc == cfg_.keys.gesture_happy) gesture("happy");
+                    else if (sc == cfg_.keys.gesture_flirt) gesture("flirt");
+                    else if (sc == cfg_.keys.gesture_shrug) gesture("shrug");
+                    else if (sc == cfg_.keys.gesture_sad) gesture("sad");
+                    else if (sc == cfg_.keys.gesture_angry) gesture("angry");
+                    else if (sc == cfg_.keys.gesture_silly) gesture("silly");
                 }
                 break;
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
                 if (!ui_.wants_mouse()) {
                     if (ev.button.button == SDL_BUTTON_RIGHT) {
                         mouse_looking_ = true;
-                    } else if (ev.button.button == SDL_BUTTON_LEFT && hovered_hotlink_ >= 0) {
-                        activate_hotlink(hovered_hotlink_);
+                    } else if (ev.button.button == SDL_BUTTON_LEFT) {
+                        if (auto hit = pick(ev.button.x, ev.button.y)) activate_hotlink(hit->hotlink_index);
                     }
                 }
                 break;
@@ -567,10 +698,8 @@ void ClientApp::handle_sdl_events(bool& running) {
                 if (mouse_looking_) {
                     avatar_cam_.yaw += ev.motion.xrel * 0.005f;
                     avatar_cam_.pitch = std::clamp(avatar_cam_.pitch - ev.motion.yrel * 0.004f, -1.2f, 1.2f);
-                } else if (!ui_.wants_mouse() && window_ && scene_.loaded()) {
-                    int ww = 0, wh = 0;
-                    SDL_GetWindowSize(window_, &ww, &wh);
-                    auto hit = scene_.pick_hotlink(active_camera(), ww, wh, ev.motion.x, ev.motion.y);
+                } else {
+                    auto hit = pick(ev.motion.x, ev.motion.y);
                     if (hit.has_value()) {
                         hovered_hotlink_ = hit->hotlink_index;
                         const auto& l = scene_.hotlinks()[static_cast<size_t>(hovered_hotlink_)];
@@ -589,8 +718,15 @@ void ClientApp::handle_sdl_events(bool& running) {
     }
 }
 
+void ClientApp::gesture(const std::string& name) {
+    ui_.preview_gesture(name);
+    irc_->send_gesture(name);
+    a11y_.announce_gesture(irc_->is_connected() ? irc_->nick() : cfg_.nick, name);
+}
+
 void ClientApp::update_movement(float dt) {
     if (cfg_.headless || ui_.wants_keyboard()) return;
+    if (cfg_.renderer == RendererMode::Classic && (SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_ALT))) return;
 
     int num_keys = 0;
     const bool* keys = SDL_GetKeyboardState(&num_keys);
@@ -671,14 +807,17 @@ void ClientApp::update_movement(float dt) {
     p.y = avatar_cam_.y;
     p.z = avatar_cam_.z;
     p.heading = vchat::chatproto::heading_from_bearing(avatar_cam_.yaw * 180.0 / kPi);
-    irc_.update_place(p, false);
+    irc_->update_place(p, false);
 }
 
 void ClientApp::sync_irc_events() {
-    const auto fresh = irc_.events_since(last_seen_event_);
+    const auto fresh = irc_->events_since(last_seen_event_);
     for (const auto& ev : fresh) {
         last_seen_event_ = std::max(last_seen_event_, ev.seq);
         chat_log_.push_back(ev);
+        // Preserve our display name on these lines across later reconnects.
+        if (ev.kind == "whispered") chat_log_.back().who = irc_->nick();
+        if (ev.kind == "whisper") chat_log_.back().to = irc_->nick();
         if (ev.kind == "arrived") {
             audio_.trigger("ENTRY");
             a11y_.announce_arrival(ev.who, true);
@@ -699,6 +838,9 @@ void ClientApp::sync_irc_events() {
         chat_log_.erase(chat_log_.begin());
     }
 
+#ifndef __EMSCRIPTEN__
+    if (candidate_) return; // Wait to publish or discard the candidate's topic.
+#endif
     // Process topic-driven world switches safely on main thread.
     std::string target_world;
     {
@@ -716,7 +858,7 @@ void ClientApp::sync_irc_events() {
 std::vector<AvatarBillboard> ClientApp::build_billboards() const {
     const auto cam = active_camera();
     std::vector<AvatarBillboard> out;
-    for (const auto& m : irc_.members()) {
+    for (const auto& m : irc_->members()) {
         if (!m.place.has_value()) continue;
         AvatarBillboard bb;
         bb.nick = m.nick;
@@ -736,10 +878,10 @@ std::string ClientApp::build_state_json() const {
     const double norm_bearing = (bearing < 0.0) ? bearing + 360.0 : bearing;
     std::ostringstream oss;
     oss << "{\"ok\":true"
-        << ",\"nick\":\"" << AgentBridge::json_escape(irc_.nick()) << "\""
-        << ",\"server\":\"" << AgentBridge::json_escape(irc_.server()) << ":" << irc_.port() << "\""
-        << ",\"connected\":" << (irc_.is_connected() ? "true" : "false")
-        << ",\"channel\":\"" << AgentBridge::json_escape(irc_.channel()) << "\""
+        << ",\"nick\":\"" << AgentBridge::json_escape(irc_->nick()) << "\""
+        << ",\"server\":\"" << AgentBridge::json_escape(irc_->server()) << ":" << irc_->port() << "\""
+        << ",\"connected\":" << (irc_->is_connected() ? "true" : "false")
+        << ",\"channel\":\"" << AgentBridge::json_escape(irc_->channel()) << "\""
         << ",\"world\":\"" << AgentBridge::json_escape(scene_.name()) << "\""
         << ",\"renderer\":\"" << AgentBridge::json_escape(renderer_ ? renderer_->backend_name() : "none") << "\""
         << ",\"camera_mode\":\"" << (overview_mode_ ? "overview" : "avatar") << "\""
@@ -747,9 +889,9 @@ std::string ClientApp::build_state_json() const {
         << "," << format_num(avatar_cam_.z) << "]"
         << ",\"bearing\":" << format_num(norm_bearing)
         << ",\"facing\":\"" << vchat::worldfolder::compass_from_bearing(norm_bearing) << "\""
-        << ",\"avatar\":\"" << AgentBridge::json_escape(irc_.avatar_file()) << "\"}"
+        << ",\"avatar\":\"" << AgentBridge::json_escape(irc_->avatar_file()) << "\"}"
         << ",\"people\":[";
-    const auto members = irc_.members();
+    const auto members = irc_->members();
     for (size_t i = 0; i < members.size(); ++i) {
         const auto& m = members[i];
         if (i > 0) oss << ",";
@@ -817,7 +959,7 @@ void ClientApp::handle_agent_command(const std::string& body_json, int& status_c
     const std::string op = AgentBridge::json_get_string(body_json, "op");
     if (op == "say") {
         const std::string text = AgentBridge::json_get_string(body_json, "text");
-        if (!irc_.say(text)) {
+        if (!irc_->say(text)) {
             status_code = 400;
             resp_json = "{\"error\":\"not joined to a channel\"}";
             return;
@@ -828,7 +970,7 @@ void ClientApp::handle_agent_command(const std::string& body_json, int& status_c
     if (op == "whisper") {
         const std::string nick = AgentBridge::json_get_string(body_json, "nick");
         const std::string text = AgentBridge::json_get_string(body_json, "text");
-        if (!irc_.whisper(nick, text)) {
+        if (!irc_->whisper(nick, text)) {
             status_code = 400;
             resp_json = "{\"error\":\"not connected\"}";
             return;
@@ -838,7 +980,7 @@ void ClientApp::handle_agent_command(const std::string& body_json, int& status_c
     }
     if (op == "gesture") {
         const std::string g = AgentBridge::json_get_string(body_json, "gesture");
-        if (!irc_.send_gesture(g)) {
+        if (!irc_->send_gesture(g)) {
             status_code = 400;
             resp_json = "{\"error\":\"unknown gesture or not joined\"}";
             return;
@@ -867,7 +1009,7 @@ void ClientApp::handle_agent_command(const std::string& body_json, int& status_c
             avatar_cam_.x, avatar_cam_.y, avatar_cam_.z,
             vchat::chatproto::heading_from_bearing(avatar_cam_.yaw * 180.0 / kPi)
         };
-        irc_.update_place(p, true);
+        irc_->update_place(p, true);
         resp_json = build_state_json();
         return;
     }
@@ -879,7 +1021,7 @@ void ClientApp::handle_agent_command(const std::string& body_json, int& status_c
             avatar_cam_.x, avatar_cam_.y, avatar_cam_.z,
             vchat::chatproto::heading_from_bearing(bearing)
         };
-        irc_.update_place(p, true);
+        irc_->update_place(p, true);
         resp_json = build_state_json();
         return;
     }
@@ -923,6 +1065,13 @@ void ClientApp::handle_agent_command(const std::string& body_json, int& status_c
         resp_json = build_state_json();
         return;
     }
+#ifndef __EMSCRIPTEN__
+    if (candidate_ && (op == "connect" || op == "join" || op == "leave")) {
+        status_code = 409;
+        resp_json = "{\"error\":\"interactive connection pending\"}";
+        return;
+    }
+#endif
     if (op == "connect") {
         IrcSession::ConnectParams cp;
         cp.server = AgentBridge::json_get_string(body_json, "server");
@@ -935,7 +1084,7 @@ void ClientApp::handle_agent_command(const std::string& body_json, int& status_c
         if (cp.avatar.empty()) cp.avatar = cfg_.avatar;
         cp.worlds_root = cfg_.vchat_root;
         std::string err;
-        if (!irc_.connect(cp, &err)) {
+        if (!irc_->connect(cp, &err)) {
             status_code = 400;
             resp_json = "{\"error\":\"" + AgentBridge::json_escape(err) + "\"}";
             return;
@@ -948,7 +1097,7 @@ void ClientApp::handle_agent_command(const std::string& body_json, int& status_c
         const std::string w = AgentBridge::json_get_string(body_json, "world");
         if (!w.empty()) (void)load_world(w);
         std::string err;
-        if (!irc_.join(ch, 10000, &err)) {
+        if (!irc_->join(ch, 10000, &err)) {
             status_code = 400;
             resp_json = "{\"error\":\"" + AgentBridge::json_escape(err) + "\"}";
             return;
@@ -972,8 +1121,8 @@ void ClientApp::handle_agent_command(const std::string& body_json, int& status_c
     if (op == "leave") {
         bool disc = false;
         AgentBridge::json_get_bool(body_json, "disconnect", disc);
-        irc_.leave_channel();
-        if (disc) irc_.disconnect();
+        irc_->leave_channel();
+        if (disc) irc_->disconnect();
         resp_json = build_state_json();
         return;
     }
@@ -988,6 +1137,9 @@ bool ClientApp::step_frame(float dt_seconds) {
 
     elapsed_ += dt_seconds;
     poll_pending_dialogs_and_imports();
+#ifndef __EMSCRIPTEN__
+    finish_login(false);
+#endif
     sync_irc_events();
 
     if (agent_bridge_.running()) {
@@ -1003,19 +1155,64 @@ bool ClientApp::step_frame(float dt_seconds) {
     ImDrawData* draw_data = nullptr;
     if (renderer_) {
         renderer_->begin_imgui_frame();
+        // The current draw list may still reference the old backend's textures.
+        // Perform destructive changes only once that list has been presented.
+        std::function<void()> after_present;
         UiCallbacks cb;
-        cb.on_send_chat = [this](const std::string& t) { handle_chat_command(t); };
-        cb.on_send_whisper = [this](const std::string& n, const std::string& t) { irc_.whisper(n, t); };
-        cb.on_gesture = [this](const std::string& g) {
-            irc_.send_gesture(g);
-            a11y_.announce_gesture(irc_.nick(), g);
+        cb.on_send_chat = [this, &after_present](const std::string& t) {
+            // /world can release the avatar texture referenced by this frame.
+            after_present = [this, t]() { handle_chat_command(t); };
         };
-        cb.on_open_world = [this](const std::string& p) { (void)load_world(p); };
-        cb.on_activate_hotlink = [this](int idx) { activate_hotlink(idx); };
-        cb.on_disconnect = [this]() { irc_.disconnect(); };
-        cb.on_join_channel = [this](const std::string& ch) { (void)irc_.join(ch); };
-        cb.on_switch_renderer = [this](RendererMode m) { (void)switch_renderer(m); };
+        cb.on_send_whisper = [this](const std::string& n, const std::string& t) { irc_->whisper(n, t); };
+        cb.on_gesture = [this](const std::string& g) { gesture(g); };
+        cb.on_exit = [this]() { quit_requested_ = true; };
+        cb.on_request_motd = [this]() { return irc_->request_motd(); };
+        cb.on_change_nick = [this](const std::string& nickname) {
+            return irc_->request_nickname(nickname);
+        };
+        cb.on_set_avatar = [this](const std::string& name) {
+            cfg_.avatar = name;
+            irc_->set_avatar(name, scene_.folder() ? scene_.folder()->folder() : "");
+            persist_config_if_interactive();
+        };
+        cb.on_avatar_files_changed = [this](const std::string& name) { scene_.refresh_avatar(name); };
+        cb.portrait = [this]() -> void* {
+            if (renderer_->mode() != RendererMode::Classic) return nullptr;
+            const auto* sheet = scene_.get_or_load_avatar(cfg_.avatar, cfg_.avatar_password);
+            return sheet ? static_cast<ClassicRenderer*>(renderer_.get())->portrait(*sheet) : nullptr;
+        };
+        cb.on_open_world = [&](const std::string& p) {
+            after_present = [this, p]() {
+                std::string error;
+                if (!load_world(p, &error)) report_error(error);
+            };
+        };
+        cb.on_activate_hotlink = [&](int idx) {
+            after_present = [this, idx]() { activate_hotlink(idx); };
+        };
+        cb.on_disconnect = [this]() { irc_->disconnect(); };
+        cb.on_join_channel = [this](const std::string& ch) {
+            std::string error;
+            if (!irc_->join(ch, 10000, &error)) report_error(error);
+        };
+        cb.on_switch_renderer = [&](RendererMode m) {
+            if (m != cfg_.renderer)
+                after_present = [this, m]() { (void)switch_renderer(m); };
+        };
         cb.on_toggle_camera = [this]() { overview_mode_ = !overview_mode_; };
+        cb.on_go_to_entry = [this]() { go_to_entry(); };
+        cb.on_find_member = [this](const RemoteMember& member) { move_to_member(member); };
+        cb.on_set_ignored = [this](const std::string& nick, bool ignored) {
+            if (!irc_->set_ignored(nick, ignored)) report_error("That member is no longer in this room.");
+        };
+        cb.on_clear_history = [this]() { chat_log_.clear(); };
+#ifndef __EMSCRIPTEN__
+        if (candidate_) {
+            cb.connect_status = cancel_requested_ ? "Cancelling..." :
+                (candidate_->is_connected() ? "Joining room..." : "Connecting...");
+            cb.on_cancel_connect = [this]() { cancel_login(); };
+        }
+#endif
         cb.on_connect = [this]() {
             IrcSession::ConnectParams cp;
             cp.server = cfg_.server;
@@ -1026,9 +1223,14 @@ bool ClientApp::step_frame(float dt_seconds) {
             cp.avatar = cfg_.avatar;
             cp.worlds_root = cfg_.vchat_root;
             cp.utf8_chat = cfg_.utf8_chat;
-            if (irc_.connect(cp) && !cfg_.channel.empty()) {
-                (void)irc_.join(cfg_.channel);
-            }
+#ifndef __EMSCRIPTEN__
+            begin_login(std::move(cp), cfg_.channel);
+#else
+            std::string error;
+            if (!irc_->connect(cp, &error) ||
+                (!cfg_.channel.empty() && !irc_->join(cfg_.channel, 10000, &error)))
+                report_error(error.empty() ? "Could not enter the room." : error);
+#endif
         };
         cb.on_options_changed = [this]() {
             RenderOptions ropts;
@@ -1068,9 +1270,13 @@ bool ClientApp::step_frame(float dt_seconds) {
             (void)SDL_OpenURL(url.c_str());
         };
 
-        draw_data = ui_.build_frame(cfg_, scene_, irc_, renderer_->backend_name(),
+        draw_data = ui_.build_frame(cfg_, scene_, *irc_, renderer_->backend_name(),
                                     hovered_status_, discovered_worlds_, chat_log_,
                                     a11y_.recent(60), asset_setup_, overview_mode_, cb);
+
+        // Use the same logical rectangle for the splitter, rendering and picking.
+        if (draw_data && renderer_->mode() == RendererMode::Classic)
+            static_cast<ClassicRenderer*>(renderer_.get())->set_viewport(ui_.classic_viewport());
 
         const auto billboards = build_billboards();
         renderer_->render_frame(scene_, active_camera(), billboards, elapsed_, draw_data);
@@ -1084,9 +1290,17 @@ bool ClientApp::step_frame(float dt_seconds) {
                 agent_bridge_.publish_state(build_state_json(), nullptr, 0, 0);
             }
         }
+        if (after_present) after_present();
     }
 
     return !quit_requested_;
+}
+
+void ClientApp::report_error(const std::string& error) {
+    ClientEvent event;
+    event.kind = "error";
+    event.text = error;
+    chat_log_.push_back(std::move(event));
 }
 
 bool ClientApp::save_screenshot(const std::string& png_path) {
