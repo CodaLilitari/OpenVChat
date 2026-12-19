@@ -517,6 +517,7 @@ class RealIrcd(unittest.TestCase):
             proc = subprocess.Popen(cmd + ["--listen", "127.0.0.1", "--ports", str(port),
                                            "--state-dir", state] + extra,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.addCleanup(proc.wait, timeout=5)
             self.addCleanup(proc.terminate)
             deadline = time.time() + 15
             while True:
