@@ -23,6 +23,10 @@ def main(argv=None) -> int:
     ap.add_argument("--public-host", default="", help="Hostname advertised in UploadTo/AvailableURL")
     ap.add_argument("--staging", action="store_true", help="Hold uploaded avatars in staging/ for review")
     ap.add_argument("--no-validate", action="store_true", help="Skip vchatfmt PNG/.vwp format validation")
+    ap.add_argument("--allow-open-replace", action="store_true",
+                    help="Let anyone replace an avatar that has no publisher (off by default)")
+    ap.add_argument("--allow-origin", action="append", default=[], metavar="ORIGIN",
+                    help="A web page elsewhere that may upload, e.g. https://example.org; repeat, or '*' for any")
     args = ap.parse_args(argv)
 
     cfg = AvatarServerConfig(
@@ -33,6 +37,8 @@ def main(argv=None) -> int:
         public_host=args.public_host,
         staging=args.staging,
         validate_avatars=not args.no_validate,
+        allow_open_replace=args.allow_open_replace,
+        allowed_origins=tuple(args.allow_origin),
     )
     srv = AvatarServer(cfg)
     srv.start()
@@ -41,6 +47,12 @@ def main(argv=None) -> int:
         f"(FTP upload on {cfg.host}:{srv.ftp_port}, data={cfg.data_dir})",
         flush=True,
     )
+
+    if cfg.host not in ("127.0.0.1", "localhost", "::1"):
+        print("This server is reachable from other machines. Publishers' passwords travel in V-Chat's own "
+              "scrambled form, which anyone on the path can undo"
+              + ("." if cfg.staging else "; and without --staging, uploads appear at once, unreviewed."),
+              flush=True)
 
     stop_evt = threading.Event()
 

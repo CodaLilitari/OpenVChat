@@ -11,6 +11,14 @@ Also serves:
   - GET /avatars.lst       (V-Chat avatar directory listing)
   - POST /api/publish      (modern HTTP upload alternative for browser/WebAssembly clients)
 
+Who may change what:
+  - "Jane$Pip.png" belongs to the publisher Jane. Only a request with her password may add or
+    replace it, whichever way it arrives.
+  - A name without "$" belongs to nobody, so it can be added but not replaced, unless the
+    server was started with allow_open_replace.
+  - The password is V-Chat's: scrambled with a cookie that travels beside it, so anyone on the
+    path can read it. Publishers should use one they use nowhere else.
+
 Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
 """
 
@@ -27,11 +35,12 @@ import re
 import secrets
 import socket
 import socketserver
+import sys
 import threading
 import time
 import urllib.parse
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from vchatfmt import avatar as vchat_avatar
 from vchatfmt import vwp as vchat_vwp
@@ -48,6 +57,17 @@ MAX_AVATAR_BYTES = 2 * 1024 * 1024  # 2 MiB hard upload cap
 VALID_EXTS = {".png", ".vwp"}
 SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9._\-$]{1,96}$")
 SAFE_PUBNAME_RE = re.compile(r"^[A-Za-z0-9._\-]{1,48}$")
+# Windows opens devices, not files, under these names, whatever the extension.
+RESERVED_STEMS = {"con", "prn", "aux", "nul"} | {f"{d}{n}" for d in ("com", "lpt") for n in range(1, 10)}
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+IDLE_SECONDS = 60.0        # a control connection or HTTP request that goes quiet is dropped
+MAX_CONNECTIONS = 64       # at once, for each of the HTTP and FTP listeners
+MAX_PENDING = 32           # uploads begun and not finished; each may hold MAX_AVATAR_BYTES
+MAX_COOKIES = 4096
+MAX_PUBLISHERS = 4096
+MAX_BAD_PASSWORDS = 5      # for one publisher, before it has to wait
+BAD_PASSWORD_WAIT = 60.0
 
 
 @dataclasses.dataclass
@@ -62,6 +82,8 @@ class AvatarServerConfig:
     banner: Tuple[str, ...] = ("OpenVChat Avatar Server",)
     validate_avatars: bool = True
     max_avatars: int = 4096
+    allow_open_replace: bool = False       # let anyone replace an avatar that has no publisher
+    allowed_origins: Tuple[str, ...] = ()  # web pages elsewhere that may upload; "*" for any
 
 
 @dataclasses.dataclass
@@ -93,14 +115,19 @@ def _signed_i32_random() -> int:
     return val if val != 0 else 1
 
 
+def _is_plain_avatar_name(name: str) -> bool:
+    """A bare file name we would store: no path, drive, device or odd character."""
+    if not SAFE_FILENAME_RE.match(name) or ".." in name or len(name) > 120:
+        return False
+    if name.split(".", 1)[0].lower() in RESERVED_STEMS:
+        return False
+    return os.path.splitext(name)[1].lower() in VALID_EXTS
+
+
 def _sanitize_avatar_name(raw_name: str, pub_name: str) -> Optional[str]:
+    """The name to store an upload under, or None. A "$" is only for the publisher in front of it."""
     base = posixpath.basename(raw_name.replace("\\", "/")).strip()
-    if not base or base in {".", ".."} or ".." in base:
-        return None
-    if not SAFE_FILENAME_RE.match(base):
-        return None
-    ext = os.path.splitext(base)[1].lower()
-    if ext not in VALID_EXTS:
+    if not _is_plain_avatar_name(base):
         return None
     if pub_name:
         if not SAFE_PUBNAME_RE.match(pub_name):
@@ -108,9 +135,8 @@ def _sanitize_avatar_name(raw_name: str, pub_name: str) -> Optional[str]:
         prefix = f"{pub_name}$"
         if not base.lower().startswith(prefix.lower()):
             base = f"{pub_name}${base}"
-    if len(base) > 120:
-        return None
-    return base
+        return base if _is_plain_avatar_name(base) else None
+    return None if "$" in base else base
 
 
 def _validate_avatar_payload(filename: str, data: bytes) -> Optional[str]:
@@ -120,23 +146,18 @@ def _validate_avatar_payload(filename: str, data: bytes) -> Optional[str]:
     if len(data) > MAX_AVATAR_BYTES:
         return "file exceeds 2 MiB limit"
     ext = os.path.splitext(filename)[1].lower()
-    if ext == ".vwp":
-        if not vchat_vwp.is_private_avatar(data):
-            return "invalid .vwp header"
-        if len(data) < 32:
-            return "truncated .vwp file"
-        return None
-    if ext == ".png":
-        try:
-            av = vchat_avatar.read(data)
-            probs = av.problems() if hasattr(av, "problems") else []
-            fatal = [p for p in probs if "not a 20-frame" in p.lower() or "dimensions" in p.lower()]
-            if fatal:
-                return "; ".join(fatal)
-            return None
-        except Exception as exc:
-            return f"invalid V-Chat PNG avatar: {exc}"
-    return f"unsupported extension {ext}"
+    if ext not in VALID_EXTS:
+        return f"unsupported extension {ext}"
+    if (ext == ".vwp") != vchat_vwp.is_private_avatar(data):
+        return f"the file is not a {ext} avatar"
+    try:
+        image = vchat_avatar.read(data).image      # opens private avatars too: the file holds its password
+    except Exception as exc:
+        return f"invalid V-Chat avatar: {exc}"
+    if (image.width, image.height) != (vchat_avatar.WIDTH, vchat_avatar.HEIGHT):
+        return (f"the image is {image.width} x {image.height}; a V-Chat avatar is "
+                f"{vchat_avatar.WIDTH} x {vchat_avatar.HEIGHT}")
+    return None
 
 
 class _AvatarStore:
@@ -152,6 +173,7 @@ class _AvatarStore:
         self.avatars_dir.mkdir(parents=True, exist_ok=True)
         self.staging_dir.mkdir(parents=True, exist_ok=True)
         self.publishers: Dict[str, Dict[str, str]] = {}
+        self.bad_passwords: Dict[Tuple[str, str], List[float]] = {}   # by caller and publisher
         self.cookies: Dict[int, float] = {}
         self.pending_by_token: Dict[str, _PendingUpload] = {}
         self.pending_by_sig: Dict[int, _PendingUpload] = {}
@@ -195,51 +217,83 @@ class _AvatarStore:
     def issue_cookie(self) -> int:
         with self.lock:
             self._prune_expired()
+            while len(self.cookies) >= MAX_COOKIES:
+                self.cookies.pop(next(iter(self.cookies)))      # the oldest
             c = _signed_i32_random()
             self.cookies[c] = time.time()
             return c
 
     def check_or_register_publisher(
-        self, pub_name: str, cookie: int, encoded_pwd: str, new_pub: bool
+        self, pub_name: str, cookie: int, encoded_pwd: str, new_pub: bool, caller: str = ""
     ) -> Optional[Tuple[Result, int]]:
         """Validate publisher auth. Returns (error_result, new_cookie) or None on OK."""
+        if not SAFE_PUBNAME_RE.match(pub_name):
+            return Result.INVALID_NAME, self.issue_cookie()
+        key = pub_name.lower()
         with self.lock:
             self._prune_expired()
             if cookie not in self.cookies:
                 return Result.BAD_COOKIE, self.issue_cookie()
-            try:
-                password = unscramble_password(encoded_pwd, cookie)
-            except Exception:
-                return Result.BAD_PASSWORD, self.issue_cookie()
-            key = pub_name.lower()
             existing = self.publishers.get(key)
-            if new_pub:
-                if existing is not None:
-                    return Result.PUB_EXISTS, self.issue_cookie()
-                salt_hex, digest_hex = _hash_password(password)
-                self.publishers[key] = {
-                    "name": pub_name,
-                    "salt": salt_hex,
-                    "digest": digest_hex,
-                }
-                self._save_publishers()
-                return None
-            if existing is None or not _verify_password(
-                password, existing["salt"], existing["digest"]
-            ):
+            now = time.time()
+            self.bad_passwords = {
+                who: recent for who, times in self.bad_passwords.items()
+                if (recent := [t for t in times if now - t < BAD_PASSWORD_WAIT])
+            }
+            if len(self.bad_passwords.get((caller, key), ())) >= MAX_BAD_PASSWORDS:
                 return Result.BAD_PASSWORD, self.issue_cookie()
+            if new_pub and existing is not None:
+                return Result.PUB_EXISTS, self.issue_cookie()
+            if new_pub and len(self.publishers) >= MAX_PUBLISHERS:
+                return Result.SERVER_FULL, self.issue_cookie()
+        try:
+            password = unscramble_password(encoded_pwd, cookie)
+        except Exception:
+            password = ""
+        # Hashing is slow on purpose, so it happens outside the lock.
+        if new_pub and password:
+            salt_hex, digest_hex = _hash_password(password)
+            with self.lock:
+                if key in self.publishers:
+                    return Result.PUB_EXISTS, self.issue_cookie()
+                self.publishers[key] = {"name": pub_name, "salt": salt_hex, "digest": digest_hex}
+                self._save_publishers()
             return None
+        if password and existing is not None and _verify_password(
+            password, existing["salt"], existing["digest"]
+        ):
+            return None
+        if existing is not None:
+            with self.lock:
+                self.bad_passwords.setdefault((caller, key), []).append(time.time())
+        return Result.BAD_PASSWORD, self.issue_cookie()
+
+    def _may_store(self, filename: str, pub_name: str, replace: bool) -> Optional[Result]:
+        """Why this name cannot be written now, or None. The one place that decides it."""
+        held = [d / filename for d in (self.avatars_dir, self.staging_dir) if (d / filename).exists()]
+        if held:
+            return None if replace and (pub_name or self.cfg.allow_open_replace) else Result.FILE_EXISTS
+        stored = sum(1 for d in (self.avatars_dir, self.staging_dir) for _ in d.iterdir())
+        return Result.SERVER_FULL if stored >= self.cfg.max_avatars else None
+
+    def _store(self, filename: str, data: bytes) -> None:
+        dest_dir = self.staging_dir if self.cfg.staging else self.avatars_dir
+        tmp = self.data_dir / f"{secrets.token_hex(8)}.upload"
+        tmp.write_bytes(data)
+        tmp.replace(dest_dir / filename)
+        if not self.cfg.staging:
+            self._write_avatars_lst()
 
     def begin_publish(
         self, filename: str, pub_name: str, replace: bool
     ) -> Tuple[Optional[_PendingUpload], Optional[Result]]:
         with self.lock:
             self._prune_expired()
-            if len(list(self.avatars_dir.iterdir())) >= self.cfg.max_avatars:
-                return None, Result.SERVER_FULL
-            target = self.avatars_dir / filename
-            if target.exists() and not replace:
-                return None, Result.FILE_EXISTS
+            refusal = self._may_store(filename, pub_name, replace)
+            if refusal is None and len(self.pending_by_token) >= MAX_PENDING:
+                refusal = Result.SERVER_FULL
+            if refusal is not None:
+                return None, refusal
             token = secrets.token_hex(8)
             server_sig = _signed_i32_random()
             client_sig = compute_upload_signature(server_sig)
@@ -283,14 +337,13 @@ class _AvatarStore:
                 err = _validate_avatar_payload(pending.filename, pending.uploaded_bytes)
                 if err:
                     return Result.SERVER_MESSAGE, None, err
-            dest_dir = self.staging_dir if self.cfg.staging else self.avatars_dir
-            dest = dest_dir / pending.filename
-            tmp = dest.with_suffix(dest.suffix + ".tmp")
-            tmp.write_bytes(pending.uploaded_bytes)
-            tmp.replace(dest)
+            # Somebody else may have taken the name since this upload began.
+            refusal = self._may_store(pending.filename, pending.pub_name, pending.replace)
+            if refusal is not None:
+                return refusal, None, None
+            self._store(pending.filename, pending.uploaded_bytes)
             if self.cfg.staging:
                 return Result.COMPLETE_OK, None, None
-            self._write_avatars_lst()
             avail = f"{base_http_url.rstrip('/')}/avatars/{urllib.parse.quote(pending.filename)}"
             return Result.AVAILABLE, avail, None
 
@@ -305,13 +358,11 @@ class _AvatarStore:
                 err = _validate_avatar_payload(clean, data)
                 if err:
                     return False, err
-            dest_dir = self.staging_dir if self.cfg.staging else self.avatars_dir
-            dest = dest_dir / clean
-            if dest.exists() and not replace:
-                return False, "file already exists"
-            dest.write_bytes(data)
+            refusal = self._may_store(clean, "", replace)
+            if refusal is not None:
+                return False, ("file already exists" if refusal == Result.FILE_EXISTS else "the server is full")
+            self._store(clean, data)
             if not self.cfg.staging:
-                self._write_avatars_lst()
                 return (
                     True,
                     f"{base_http_url.rstrip('/')}/avatars/{urllib.parse.quote(clean)}",
@@ -319,9 +370,35 @@ class _AvatarStore:
             return True, "staged"
 
 
-class _MinimalFtpServer(socketserver.ThreadingTCPServer):
-    allow_reuse_address = True
+class _BoundedThreads(socketserver.ThreadingMixIn):
+    """One thread a connection, up to MAX_CONNECTIONS; past that, new ones are closed at once."""
+
     daemon_threads = True
+
+    def process_request(self, request, client_address):
+        slots = self.__dict__.setdefault("_slots", threading.BoundedSemaphore(MAX_CONNECTIONS))
+        if not slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+    def handle_error(self, request, client_address):
+        # Callers that hang up or send nonsense are ordinary here; one line is enough.
+        print(f"avatar server: {client_address[0]}: {sys.exc_info()[1]!r}", file=sys.stderr)
+
+
+class _HttpServer(_BoundedThreads, http.server.HTTPServer):
+    pass
+
+
+class _MinimalFtpServer(_BoundedThreads, socketserver.TCPServer):
+    allow_reuse_address = True
 
     def __init__(self, server_address, store: _AvatarStore, advertise_host: str):
         self.store = store
@@ -330,6 +407,28 @@ class _MinimalFtpServer(socketserver.ThreadingTCPServer):
 
 
 class _MinimalFtpHandler(socketserver.StreamRequestHandler):
+    timeout = IDLE_SECONDS
+
+    def _parse_port(self, arg: str) -> Optional[Tuple[str, int]]:
+        """Where PORT points, if that is the caller itself. Anywhere else would make this
+        server open connections on a stranger's behalf (the FTP bounce attack)."""
+        try:
+            nums = [int(x) for x in arg.split(",")]
+        except ValueError:
+            return None
+        if len(nums) != 6 or not all(0 <= n <= 255 for n in nums):
+            return None
+        host, port = ".".join(str(n) for n in nums[:4]), (nums[4] << 8) | nums[5]
+        return (host, port) if host == self.client_address[0] and port >= 1024 else None
+
+    def _accept_from_caller(self, listener: socket.socket) -> socket.socket:
+        """The data connection, from the same machine as the control connection."""
+        while True:
+            conn, peer = listener.accept()
+            if peer[0] == self.client_address[0]:
+                return conn
+            conn.close()
+
     def handle(self) -> None:
         self.wfile.write(b"220 OpenVChat Avatar FTP ready\r\n")
         self.wfile.flush()
@@ -393,15 +492,11 @@ class _MinimalFtpHandler(socketserver.StreamRequestHandler):
                     p = pasv_sock.getsockname()[1]
                     self._send(f"229 Entering Extended Passive Mode (|||{p}|)")
                 elif cmd == "PORT":
-                    nums = [int(x) for x in arg.split(",")]
-                    if len(nums) == 6:
-                        port_addr = (
-                            f"{nums[0]}.{nums[1]}.{nums[2]}.{nums[3]}",
-                            (nums[4] << 8) | nums[5],
-                        )
+                    port_addr = self._parse_port(arg)
+                    if port_addr is not None:
                         self._send("200 PORT command successful")
                     else:
-                        self._send("501 Syntax error in PORT")
+                        self._send("501 PORT must name your own address and a port from 1024 up")
                 elif cmd == "STOR":
                     target_path = (
                         arg if arg.startswith("/") else posixpath.join(cwd, arg)
@@ -410,7 +505,7 @@ class _MinimalFtpHandler(socketserver.StreamRequestHandler):
                     try:
                         if pasv_sock is not None:
                             self._send("150 Opening BINARY mode data connection")
-                            conn, _ = pasv_sock.accept()
+                            conn = self._accept_from_caller(pasv_sock)
                             pasv_sock.close()
                             pasv_sock = None
                         elif port_addr is not None:
@@ -454,7 +549,7 @@ class _MinimalFtpHandler(socketserver.StreamRequestHandler):
                 pasv_sock.close()
 
     def _send(self, msg: str) -> None:
-        self.wfile.write((msg + "\r\n").encode("ascii"))
+        self.wfile.write((msg + "\r\n").encode("ascii", "replace"))
         self.wfile.flush()
 
 
@@ -464,7 +559,7 @@ class AvatarServer:
     def __init__(self, cfg: AvatarServerConfig):
         self.cfg = cfg
         self.store = _AvatarStore(cfg)
-        self._http: Optional[http.server.ThreadingHTTPServer] = None
+        self._http: Optional[_HttpServer] = None
         self._ftp: Optional[_MinimalFtpServer] = None
         self._http_thread: Optional[threading.Thread] = None
         self._ftp_thread: Optional[threading.Thread] = None
@@ -494,9 +589,19 @@ class AvatarServer:
 
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            timeout = IDLE_SECONDS
 
             def log_message(self, format: str, *args) -> None:
                 return
+
+            def _upload_origin_ok(self) -> bool:
+                """Browsers name the page that sends an upload. Without this, any page the
+                owner visits could publish to a server on this computer."""
+                origin = self.headers.get("Origin")
+                if not origin or "*" in srv_ref.cfg.allowed_origins or origin in srv_ref.cfg.allowed_origins:
+                    return True
+                name = (urllib.parse.urlsplit(origin).hostname or "").lower()
+                return name in LOOPBACK or name == srv_ref.advertise_host.lower()
 
             def _send_bytes(
                 self, status: int, content_type: str, data: bytes
@@ -576,7 +681,7 @@ class AvatarServer:
 
                 if path.startswith("/avatars/"):
                     name = urllib.parse.unquote(path[len("/avatars/") :])
-                    if "/" in name or "\\" in name or ".." in name:
+                    if not _is_plain_avatar_name(name):
                         self._send_bytes(400, "text/plain", b"Bad filename\n")
                         return
                     fp = srv_ref.store.avatars_dir / name
@@ -613,14 +718,15 @@ class AvatarServer:
                     except ValueError:
                         cookie = 0
                     auth_err = srv_ref.store.check_or_register_publisher(
-                        decoded_pub, cookie, params.get("Pwd", ""), new_pub
+                        decoded_pub, cookie, params.get("Pwd", ""), new_pub, self.client_address[0]
                     )
                     if auth_err is not None:
                         err_res, new_cookie = auth_err
+                        wants_cookie = err_res in (Result.BAD_COOKIE, Result.PUB_EXISTS, Result.BAD_PASSWORD)
                         self._send_bytes(
                             200,
                             "text/plain",
-                            format_response(err_res, [f"Cookie={new_cookie}"]),
+                            format_response(err_res, [f"Cookie={new_cookie}"] if wants_cookie else []),
                         )
                         return
 
@@ -681,6 +787,9 @@ class AvatarServer:
                 if parsed.path != "/api/publish":
                     self._send_bytes(404, "application/json", b'{"error":"not found"}')
                     return
+                if not self._upload_origin_ok():
+                    self._send_bytes(403, "application/json", b'{"error":"this page may not upload here"}')
+                    return
                 params = dict(urllib.parse.parse_qsl(parsed.query))
                 filename = params.get("filename", "")
                 replace = params.get("replace", "0") == "1"
@@ -704,7 +813,7 @@ class AvatarServer:
         self._ftp = _MinimalFtpServer(
             (self.cfg.host, self.cfg.ftp_port), self.store, self.advertise_host
         )
-        self._http = http.server.ThreadingHTTPServer(
+        self._http = _HttpServer(
             (self.cfg.host, self.cfg.http_port), Handler
         )
         self._ftp_thread = threading.Thread(
