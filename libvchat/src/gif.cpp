@@ -341,10 +341,10 @@ std::vector<uint8_t> write(const png8::IndexedImage& image) {
     }
 
     int bits = 1;
-    while ((1u << bits) < image.palette.size()) {
+    while ((static_cast<size_t>(1) << bits) < image.palette.size()) {
         bits++;
     }
-    const size_t table_size = size_t(1) << bits;
+    const size_t table_size = static_cast<size_t>(1) << bits;
 
     std::vector<uint8_t> out;
     const char hdr[6] = {'G', 'I', 'F', '8', '9', 'a'};

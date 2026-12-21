@@ -993,24 +993,24 @@ void IrcSession::Impl::handle_line(const std::string& line) {
         sender = prefix.substr(0, prefix.find('!'));
         pos = space;
     }
-    std::vector<std::string> params;
-    while (params.size() < 32) {
+    std::vector<std::string> args;
+    while (args.size() < 32) {
         pos = line.find_first_not_of(' ', pos);
         if (pos == std::string::npos) break;
-        if (line[pos] == ':' && !params.empty()) {
-            params.push_back(line.substr(pos + 1));
+        if (line[pos] == ':' && !args.empty()) {
+            args.push_back(line.substr(pos + 1));
             break;
         }
         const size_t end = std::min(line.find(' ', pos), line.size());
-        params.push_back(line.substr(pos, end - pos));
+        args.push_back(line.substr(pos, end - pos));
         pos = end;
     }
-    if (params.empty()) return;
-    std::string cmd = params[0];
+    if (args.empty()) return;
+    std::string cmd = args[0];
     for (char& c : cmd) {
         if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
     }
-    const std::string last = params.size() > 1 ? params.back() : std::string();
+    const std::string last = args.size() > 1 ? args.back() : std::string();
 
     // Is this line about us, and about the channel we are in?
     auto is_me = [&](const std::string& bytes) { return same(shown(bytes), nick); };              // mu held
@@ -1038,7 +1038,7 @@ void IrcSession::Impl::handle_line(const std::string& line) {
         std::string join_now, key;
         {
             std::lock_guard<std::mutex> lk(mu);
-            if (params.size() > 1) nick = shown(params[1]);
+            if (args.size() > 1) nick = shown(args[1]);
             phase = Phase::Online;
             last_error.clear();
             join_now = wanted_channel;
@@ -1060,7 +1060,7 @@ void IrcSession::Impl::handle_line(const std::string& line) {
             } else if (nick_tries < 3) {
                 nick += "_";
             } else {                                        // short, as some servers cut names at nine letters
-                nick = text::cut(this->params.nick, 5) + std::to_string(100 + random_below(900));
+                nick = text::cut(params.nick, 5) + std::to_string(100 + random_below(900));
             }
             try_next = as_spelled(nick);
         }
@@ -1068,12 +1068,12 @@ void IrcSession::Impl::handle_line(const std::string& line) {
     } else if (cmd == "ERROR" || cmd == "464" || cmd == "465") {
         std::lock_guard<std::mutex> lk(mu);
         if (cmd != "ERROR" || last_error.empty()) last_error = last.empty() ? "server error" : text::from_wire(last);
-    } else if (cmd == "JOIN" && params.size() > 1) {
+    } else if (cmd == "JOIN" && args.size() > 1) {
         std::string who, where;
         {
             std::lock_guard<std::mutex> lk(mu);
             if (!is_me(sender)) {
-                if (!is_here(params[1]) || members.size() >= kMaxMembers) return;
+                if (!is_here(args[1]) || members.size() >= kMaxMembers) return;
                 who = shown(sender);
                 where = channel;
                 RemoteMember m;
@@ -1081,7 +1081,7 @@ void IrcSession::Impl::handle_line(const std::string& line) {
                 members[vchat::ascii_lower(who)] = std::move(m);
             }
         }
-        if (who.empty()) return we_joined(params[1]);
+        if (who.empty()) return we_joined(args[1]);
         {
             // Tell newcomers our avatar and place directly, matching V-Chat 2.0 (see fill_tx).
             std::lock_guard<std::mutex> lk(out_mu);
@@ -1092,9 +1092,9 @@ void IrcSession::Impl::handle_line(const std::string& line) {
         ev.who = who;
         ev.channel = where;
         event(std::move(ev));
-    } else if (cmd == "353" && params.size() >= 5) {
+    } else if (cmd == "353" && args.size() >= 5) {
         std::lock_guard<std::mutex> lk(mu);
-        if (!is_here(params[params.size() - 2])) return;
+        if (!is_here(args[args.size() - 2])) return;
         for (size_t i = 0; i < last.size() && members.size() < kMaxMembers;) {
             i = last.find_first_not_of(' ', i);
             if (i == std::string::npos) break;
@@ -1107,14 +1107,14 @@ void IrcSession::Impl::handle_line(const std::string& line) {
             m.nick = shown(name);
             members.emplace(vchat::ascii_lower(m.nick), m);
         }
-    } else if ((cmd == "PART" || cmd == "KICK") && params.size() > 1) {
-        const bool kick = cmd == "KICK" && params.size() > 2;
+    } else if ((cmd == "PART" || cmd == "KICK") && args.size() > 1) {
+        const bool kick = cmd == "KICK" && args.size() > 2;
         ClientEvent ev;
         ev.kind = "left";
         {
             std::lock_guard<std::mutex> lk(mu);
-            if (!is_here(params[1])) return;                // the echo of a channel we moved on from
-            const std::string& who = kick ? params[2] : sender;
+            if (!is_here(args[1])) return;                  // the echo of a channel we moved on from
+            const std::string& who = kick ? args[2] : sender;
             ev.channel = channel;
             if (is_me(who)) {
                 joined = false;
@@ -1135,12 +1135,12 @@ void IrcSession::Impl::handle_line(const std::string& line) {
             members.erase(vchat::ascii_lower(who));
         }
         event("left", who, text::from_wire(last));
-    } else if (cmd == "NICK" && params.size() > 1) {
+    } else if (cmd == "NICK" && args.size() > 1) {
         std::string who, now;
         {
             std::lock_guard<std::mutex> lk(mu);
             who = shown(sender);
-            now = shown(params[1]);
+            now = shown(args[1]);
             if (is_me(sender)) {
                 nick = now;
             } else {
@@ -1154,12 +1154,12 @@ void IrcSession::Impl::handle_line(const std::string& line) {
             }
         }
         event("renamed", who, now);
-    } else if ((cmd == "332" || cmd == "TOPIC") && params.size() >= 3) {
+    } else if ((cmd == "332" || cmd == "TOPIC") && args.size() >= 3) {
         const auto world = chatproto::topic_world(text::from_wire(last));
         if (!world) return;
         {
             std::lock_guard<std::mutex> lk(mu);
-            if (!is_here(params[params.size() - 2]) || same(topic_world, *world)) return;
+            if (!is_here(args[args.size() - 2]) || same(topic_world, *world)) return;
             topic_world = *world;
         }
         ClientEvent ev;
@@ -1168,16 +1168,16 @@ void IrcSession::Impl::handle_line(const std::string& line) {
         ev.text = "Channel topic selects world " + *world;
         event(std::move(ev));
         if (owner.on_topic_world) owner.on_topic_world(*world);
-    } else if ((cmd == "PRIVMSG" || cmd == "NOTICE") && params.size() >= 3) {
-        handle_message(sender, params[1], params[2], cmd == "NOTICE");
+    } else if ((cmd == "PRIVMSG" || cmd == "NOTICE") && args.size() >= 3) {
+        handle_message(sender, args[1], args[2], cmd == "NOTICE");
     } else if (cmd == "401" || cmd == "403" || cmd == "404" || cmd == "405" || cmd == "437" || cmd == "461" ||
                cmd == "471" || cmd == "473" || cmd == "474" || cmd == "475" || cmd == "476" || cmd == "477" ||
                cmd == "479" || cmd == "489") {
         std::string words = text::from_wire(last);
         {
             std::lock_guard<std::mutex> lk(mu);
-            if (params.size() > 3) {
-                const std::string about = shown(params[2]);
+            if (args.size() > 3) {
+                const std::string about = shown(args[2]);
                 words = about + ": " + words;
                 if (same(about, wanted_channel)) {
                     last_refusal = text::from_wire(last);
