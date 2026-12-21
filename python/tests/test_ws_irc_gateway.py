@@ -160,5 +160,63 @@ class WsIrcGatewayTests(unittest.TestCase):
             self.assertIn(b"welcome browser user", received)
 
 
+class WsIrcGatewayGuardTests(unittest.TestCase):
+    """Who may use the gateway, and what it does with odd frames. No IRC server needed."""
+
+    def setUp(self):
+        self.upstream = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(self.upstream.close)
+        self.upstream.settimeout(5)
+
+    def _gateway(self, **options):
+        gw = ws_irc_gateway.WsIrcGateway(
+            listen_port=0, irc_host="127.0.0.1", irc_port=self.upstream.getsockname()[1], **options)
+        gw.start()
+        self.addCleanup(gw.stop)
+        return gw
+
+    def _open(self, gw, origin=None):
+        ws = socket.create_connection(("127.0.0.1", gw.bound_port), timeout=5)
+        self.addCleanup(ws.close)
+        ws.sendall((f"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                    + (f"Origin: {origin}\r\n" if origin else "")
+                    + "Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        answer = b""
+        while b"\r\n\r\n" not in answer:
+            chunk = ws.recv(4096)
+            if not chunk:
+                break
+            answer += chunk
+        return ws, int(answer.split()[1])
+
+    def test_only_pages_on_this_computer_unless_told_otherwise(self):
+        gw = self._gateway()
+        for origin, status in ((None, 101), ("http://localhost:8000", 101), ("http://127.0.0.1:8000", 101),
+                               ("https://elsewhere.example", 403), ("null", 403),
+                               ("https://localhost.elsewhere.example", 403)):
+            self.assertEqual(self._open(gw, origin)[1], status, origin)
+        named = self._gateway(allowed_origins=["https://chat.example"])
+        self.assertEqual(self._open(named, "https://chat.example")[1], 101)
+        self.assertEqual(self._open(named, "https://elsewhere.example")[1], 403)
+        self.assertEqual(self._open(self._gateway(allowed_origins=["*"]), "https://elsewhere.example")[1], 101)
+
+    def test_split_messages_arrive_whole_and_unmasked_ones_end_the_connection(self):
+        ws, status = self._open(self._gateway())
+        self.assertEqual(status, 101)
+        irc, _ = self.upstream.accept()
+        self.addCleanup(irc.close)
+        irc.settimeout(5)
+        frame = ws_irc_gateway.ws_encode_client_frame
+        first = bytearray(frame(b"NICK ", opcode=0x1))
+        first[0] &= 0x7F                                             # more to come
+        ws.sendall(bytes(first) + frame(b"Pip\r\n", opcode=0x0))
+        got = b""
+        while not got.endswith(b"\n"):
+            got += irc.recv(100)
+        self.assertEqual(got, b"NICK Pip\r\n")
+        ws.sendall(ws_irc_gateway.ws_encode_frame(b"QUIT\r\n"))      # a server's frame, unmasked
+        self.assertEqual(irc.recv(100), b"")
+
+
 if __name__ == "__main__":
     unittest.main()

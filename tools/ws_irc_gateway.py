@@ -9,7 +9,8 @@ Security defaults:
   - Binds 127.0.0.1 by default.
   - Connects ONLY to the single configured --irc-host / --irc-port upstream
     (never acts as an open proxy).
-  - Supports optional --origin allowlist.
+  - Browsers let any web page open a WebSocket to this computer, so only pages served
+    from this computer may use the gateway unless --origin names others.
 
 Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
 """
@@ -27,10 +28,13 @@ import ssl
 import struct
 import sys
 import threading
-from typing import Optional, Tuple
+from typing import Iterable, Optional, Tuple
+from urllib.parse import urlsplit
 
 WS_MAGIC = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_WS_FRAME = 65536
+MAX_CONNECTIONS = 64
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 
 def ws_accept_key(sec_key: str) -> str:
@@ -75,14 +79,17 @@ def _recv_exact(sock: socket.socket, n: int) -> Optional[bytes]:
     return bytes(buf)
 
 
-def ws_read_frame(sock: socket.socket) -> Optional[Tuple[int, bytes]]:
-    """Read a single RFC 6455 WebSocket frame. Returns (opcode, payload) or None on EOF."""
+def ws_read_frame(sock: socket.socket, need_mask: bool = False) -> Optional[Tuple[int, bytes]]:
+    """Read a single RFC 6455 WebSocket frame. Returns (opcode, payload), or None on EOF or a
+    frame that must end the connection (too large, or unmasked where need_mask says otherwise)."""
     hdr = _recv_exact(sock, 2)
     if not hdr:
         return None
     b0, b1 = hdr[0], hdr[1]
     opcode = b0 & 0x0F
     masked = bool(b1 & 0x80)
+    if need_mask and not masked:
+        return None
     length = b1 & 0x7F
     if length == 126:
         ext = _recv_exact(sock, 2)
@@ -117,16 +124,24 @@ class WsIrcGateway:
         irc_host: str = "127.0.0.1",
         irc_port: int = 6667,
         irc_tls: bool = False,
-        allowed_origin: str = "",
+        allowed_origins: Iterable[str] = (),
     ):
         self.listen_host = listen_host
         self.listen_port = listen_port
         self.irc_host = irc_host
         self.irc_port = irc_port
         self.irc_tls = irc_tls
-        self.allowed_origin = allowed_origin
+        self.allowed_origins = tuple(o for o in allowed_origins if o)
+        self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self._srv: Optional[socketserver.ThreadingTCPServer] = None
         self._thread: Optional[threading.Thread] = None
+
+    def origin_ok(self, origin: str) -> bool:
+        """Whether a page from this origin may use the gateway. Programs that are not browsers
+        send no Origin; they could reach the IRC server without us anyway."""
+        if not origin or "*" in self.allowed_origins or origin in self.allowed_origins:
+            return True
+        return (urlsplit(origin).hostname or "").lower() in LOOPBACK
 
     @property
     def bound_port(self) -> int:
@@ -142,6 +157,16 @@ class WsIrcGateway:
 
         class _Handler(socketserver.BaseRequestHandler):
             def handle(self) -> None:
+                if not gw._slots.acquire(blocking=False):
+                    return
+                try:
+                    self.serve()
+                except OSError:
+                    pass                    # the browser went away
+                finally:
+                    gw._slots.release()
+
+            def serve(self) -> None:
                 client: socket.socket = self.request
                 client.settimeout(10.0)
                 req = bytearray()
@@ -159,7 +184,7 @@ class WsIrcGateway:
                         k, v = line.split(":", 1)
                         headers[k.strip().lower()] = v.strip()
 
-                if gw.allowed_origin and headers.get("origin", "") != gw.allowed_origin:
+                if not gw.origin_ok(headers.get("origin", "")):
                     client.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
                     return
 
@@ -203,6 +228,11 @@ class WsIrcGateway:
                 upstream.settimeout(None)
 
                 stop_evt = threading.Event()
+                send_lock = threading.Lock()     # two threads answer the browser; frames must not mix
+
+                def to_browser(payload: bytes, opcode: int) -> None:
+                    with send_lock:
+                        client.sendall(ws_encode_frame(payload, opcode=opcode))
 
                 def pump_irc_to_ws() -> None:
                     try:
@@ -210,7 +240,7 @@ class WsIrcGateway:
                             data = upstream.recv(4096)
                             if not data:
                                 break
-                            client.sendall(ws_encode_frame(data, opcode=0x2))
+                            to_browser(data, 0x2)
                     except OSError:
                         pass
                     finally:
@@ -225,19 +255,19 @@ class WsIrcGateway:
 
                 try:
                     while not stop_evt.is_set():
-                        frame = ws_read_frame(client)
+                        frame = ws_read_frame(client, need_mask=True)
                         if frame is None:
                             break
                         opcode, payload = frame
                         if opcode == 0x8:  # Close
                             try:
-                                client.sendall(ws_encode_frame(b"", opcode=0x8))
+                                to_browser(b"", 0x8)
                             except OSError:
                                 pass
                             break
                         if opcode == 0x9:  # Ping -> Pong
-                            client.sendall(ws_encode_frame(payload, opcode=0xA))
-                        elif opcode in (0x1, 0x2) and payload:
+                            to_browser(payload, 0xA)
+                        elif opcode in (0x0, 0x1, 0x2) and payload:    # 0x0 continues a split message
                             upstream.sendall(payload)
                 except OSError:
                     pass
@@ -276,7 +306,9 @@ def main(argv=None) -> int:
     ap.add_argument("--irc-host", default="127.0.0.1", help="Upstream IRC host")
     ap.add_argument("--irc-port", type=int, default=6667, help="Upstream IRC port")
     ap.add_argument("--irc-tls", action="store_true", help="Connect to upstream IRC over TLS")
-    ap.add_argument("--origin", default="", help="Optional Origin allowlist")
+    ap.add_argument("--origin", action="append", default=[], metavar="ORIGIN",
+                    help="A web page elsewhere that may use the gateway, e.g. https://example.org; "
+                         "repeat for more, or '*' for any (default: only pages on this computer)")
     args = ap.parse_args(argv)
 
     gw = WsIrcGateway(
@@ -285,7 +317,7 @@ def main(argv=None) -> int:
         irc_host=args.irc_host,
         irc_port=args.irc_port,
         irc_tls=args.irc_tls,
-        allowed_origin=args.origin,
+        allowed_origins=args.origin,
     )
     gw.start()
     print(
