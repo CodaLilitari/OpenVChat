@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <future>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -273,74 +274,40 @@ void test_agent_bridge() {
     CHECK(port > 0);
     CHECK(app.step_frame(0.016f));
 
-    // Pump main thread while HTTP client queries /state, /frame.png, and POST /cmd
-    std::atomic<bool> stop_pump{false};
-    std::thread pumper([&]() {
-        while (!stop_pump.load()) {
-            app.step_frame(0.016f);
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    // The window belongs to the main thread, so this one draws while another one asks.
+    auto ask = [&](const std::string& request, const std::string& body = "", const std::string& token = "tok123") {
+        std::string req = request + " HTTP/1.1\r\nHost: 127.0.0.1\r\n";
+        if (!token.empty()) req += "Authorization: Bearer " + token + "\r\n";
+        if (!body.empty()) {
+            req += "Content-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n";
         }
-    });
+        req += "\r\n" + body;
+        auto answer = std::async(std::launch::async, [&]() { return http_request(port, req); });
+        while (answer.wait_for(std::chrono::milliseconds(5)) != std::future_status::ready) app.step_frame(0.016f);
+        return answer.get();
+    };
+    auto ok = [](const std::string& answer) { return answer.rfind("HTTP/1.1 200 OK", 0) == 0; };
 
-    // Unauthorized request rejected
-    const std::string unauth = http_request(port, "GET /state HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
-    CHECK(unauth.find("401") != std::string::npos);
+    CHECK(ask("GET /state", "", "").find("401") != std::string::npos);
+    CHECK(ask("GET /state", "", "TOK123").find("401") != std::string::npos);
 
-    // Authorized /state succeeds
-    const std::string st = http_request(
-        port, "GET /state HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer tok123\r\n\r\n");
-    CHECK(st.find("200 OK") != std::string::npos);
-    CHECK(st.find("\"world\":\"openvchat_client_agent_test\"") != std::string::npos);
+    const std::string state = ask("GET /state");
+    CHECK(ok(state));
+    CHECK(state.find("\"world\":\"openvchat_client_agent_test\"") != std::string::npos);
 
-    // Authorized /frame.png returns real PNG
-    const std::string fr = http_request(
-        port, "GET /frame.png HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer tok123\r\n\r\n");
-    CHECK(fr.find("200 OK") != std::string::npos);
-    CHECK(fr.find("image/png") != std::string::npos);
-    const size_t body_pos = fr.find("\r\n\r\n");
-    CHECK(body_pos != std::string::npos);
-    CHECK(vchat::png8::has_signature(
-        reinterpret_cast<const uint8_t*>(fr.data() + body_pos + 4), fr.size() - body_pos - 4));
+    const std::string frame = ask("GET /frame.png");
+    CHECK(ok(frame) && frame.find("image/png") != std::string::npos);
+    const size_t png = frame.find("\r\n\r\n") + 4;
+    CHECK(vchat::png8::has_signature(reinterpret_cast<const uint8_t*>(frame.data() + png), frame.size() - png));
 
-    // POST /cmd set_camera toggles overview and returns to avatar
-    const std::string cam_body = "{\"op\":\"set_camera\",\"mode\":\"overview\"}";
-    const std::string cam_req =
-        "POST /cmd HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer tok123\r\n"
-        "Content-Length: " + std::to_string(cam_body.size()) + "\r\n\r\n" + cam_body;
-    const std::string cam_resp = http_request(port, cam_req);
-    CHECK(cam_resp.find("200 OK") != std::string::npos);
-    std::string st_cam;
-    for (int tries = 0; tries < 50; ++tries) {
-        st_cam = http_request(
-            port, "GET /state HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer tok123\r\n\r\n");
-        if (st_cam.find("\"camera_mode\":\"overview\"") != std::string::npos) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    // What a command does shows in the next state, at once.
+    for (const std::string mode : {"overview", "avatar"}) {
+        CHECK(ok(ask("POST /cmd", "{\"op\":\"set_camera\",\"mode\":\"" + mode + "\"}")));
+        CHECK(ask("GET /state").find("\"camera_mode\":\"" + mode + "\"") != std::string::npos);
     }
-    CHECK(st_cam.find("\"camera_mode\":\"overview\"") != std::string::npos);
 
-    const std::string av_body = "{\"op\":\"set_camera\",\"mode\":\"avatar\"}";
-    const std::string av_req =
-        "POST /cmd HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer tok123\r\n"
-        "Content-Length: " + std::to_string(av_body.size()) + "\r\n\r\n" + av_body;
-    CHECK(http_request(port, av_req).find("200 OK") != std::string::npos);
-    for (int tries = 0; tries < 50; ++tries) {
-        st_cam = http_request(
-            port, "GET /state HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer tok123\r\n\r\n");
-        if (st_cam.find("\"camera_mode\":\"avatar\"") != std::string::npos) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    CHECK(st_cam.find("\"camera_mode\":\"avatar\"") != std::string::npos);
-
-    // POST /cmd walk moves avatar and clamps against collision wall at z=5
-    const std::string body = "{\"op\":\"walk\",\"x\":0,\"z\":10}";
-    const std::string cmd_req =
-        "POST /cmd HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer tok123\r\n"
-        "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
-    const std::string cmd_resp = http_request(port, cmd_req);
-    CHECK(cmd_resp.find("200 OK") != std::string::npos);
-
-    stop_pump.store(true);
-    pumper.join();
+    // POST /cmd walk moves the avatar, and the wall at z=5 stops it.
+    CHECK(ok(ask("POST /cmd", "{\"op\":\"walk\",\"x\":0,\"z\":10}")));
     // Wall at z=5 stopped the walk before z=5!
     CHECK(app.camera().z < 5.0f && app.camera().z > 4.0f);
 
