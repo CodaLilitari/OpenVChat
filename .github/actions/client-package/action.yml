@@ -1,0 +1,89 @@
+name: Build and package the client
+description: >
+  Builds the client for this runner so that it needs nothing installed where it runs: OpenSSL, zlib, SDL
+  and the C++ runtime are linked in. Linux builds run in an ubuntu:22.04 container, for its older glibc.
+  tools/package_release.py refuses a program that would need more.
+inputs:
+  slug:
+    description: windows-x64, linux-x64 or macos-arm64
+    required: true
+  tests:
+    description: ON to build and run the tests too
+    default: "OFF"
+  version:
+    description: The installer's version; the project's own if empty
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Install Linux build tools
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        SUDO="$(command -v sudo || true)"
+        export DEBIAN_FRONTEND=noninteractive
+        $SUDO apt-get update -qq
+        $SUDO apt-get install -y -qq --no-install-recommends \
+          build-essential cmake ninja-build git ca-certificates openssl python3 python3-pip pkg-config \
+          libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
+          libxfixes-dev libxss-dev libxtst-dev libxinerama-dev \
+          libasound2-dev libpulse-dev libpipewire-0.3-dev \
+          libwayland-dev libxkbcommon-dev wayland-protocols \
+          libdrm-dev libgbm-dev libgl1-mesa-dev libvulkan-dev mesa-vulkan-drivers \
+          libdbus-1-dev libudev-dev libibus-1.0-dev libssl-dev
+
+    - name: Configure
+      shell: bash
+      run: |
+        case "$RUNNER_OS" in
+          Linux)
+            EXTRA=(-G Ninja -DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++\ -static-libgcc) ;;
+          macOS)
+            for name in openssl@4 openssl@3; do
+              OPENSSL="$(brew --prefix "$name" 2>/dev/null || true)"
+              [ -f "$OPENSSL/lib/libssl.a" ] && break
+            done
+            EXTRA=(-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 "-DOPENSSL_ROOT_DIR=$OPENSSL") ;;
+          Windows)
+            EXTRA=(-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_POLICY_DEFAULT_CMP0091=NEW
+                   "-DOPENSSL_ROOT_DIR=C:/Program Files/OpenSSL" -DOPENSSL_MSVC_STATIC_RT=ON) ;;
+        esac
+        cmake -B build -DCMAKE_BUILD_TYPE=Release \
+          -DOPENVCHAT_BUILD_LIBVCHAT=ON -DOPENVCHAT_BUILD_CLIENT=ON -DOPENVCHAT_CLIENT_REQUIRE_TLS=ON \
+          -DOPENVCHAT_BUILD_TESTS=${{ inputs.tests }} \
+          -DOPENSSL_USE_STATIC_LIBS=ON -DCMAKE_DISABLE_FIND_PACKAGE_ZLIB=ON "${EXTRA[@]}"
+
+    - name: Build
+      shell: bash
+      run: |
+        cmake --build build --config Release --parallel
+        CLIENT="build/client/openvchat-client"
+        [ "$RUNNER_OS" = Windows ] && CLIENT="build/client/Release/openvchat-client.exe"
+        echo "CLIENT=$CLIENT" >> "$GITHUB_ENV"
+        "$CLIENT" --version
+
+    - name: Package
+      shell: bash
+      run: |
+        PYTHON="$(command -v python3 || command -v python)"
+        mkdir -p dist
+        "$PYTHON" tools/package_release.py --platform "${{ inputs.slug }}" --binary "$CLIENT" \
+          --out "dist/openvchat-client-${{ inputs.slug }}.zip"
+        if [ "$RUNNER_OS" = Windows ]; then
+          MAKENSIS="$(command -v makensis || echo "/c/Program Files (x86)/NSIS/makensis.exe")"
+          [ -x "$MAKENSIS" ] || choco install nsis -y --no-progress
+          VERSION="${{ inputs.version }}"
+          "$MAKENSIS" -V2 ${VERSION:+"-DAPP_VERSION=$VERSION"} tools/installer/openvchat.nsi
+          test -s dist/OpenVChat-Setup-x64.exe
+        fi
+        ls -l dist
+
+    - name: Test
+      if: inputs.tests == 'ON'
+      shell: bash
+      run: |
+        PYTHON="$(command -v python3 || command -v python)"
+        "$PYTHON" -m pip install --quiet miniircd
+        ctest --test-dir build -C Release --output-on-failure
+        "$PYTHON" client/tests/test_client_network.py "$CLIENT"
+        "$PYTHON" client/tests/test_two_clients_miniircd.py "$CLIENT"

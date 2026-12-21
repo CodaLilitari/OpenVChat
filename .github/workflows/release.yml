@@ -13,59 +13,29 @@ jobs:
   build-desktop:
     name: Package (${{ matrix.slug }})
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
-            slug: windows-x64
-          - os: ubuntu-latest
-            slug: linux-x64
-          - os: macos-15
-            slug: macos-arm64
+          - {os: windows-latest, slug: windows-x64}
+          - {os: ubuntu-latest, slug: linux-x64, container: "ubuntu:22.04"}
+          - {os: macos-15, slug: macos-arm64}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
+        if: runner.os != 'Linux'
         with:
           python-version: "3.12"
-      - name: Install Linux SDL3 build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq \
-            pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
-            libxfixes-dev libxss-dev libxtst-dev libxinerama-dev \
-            libasound2-dev libpulse-dev libpipewire-0.3-dev \
-            libwayland-dev libxkbcommon-dev wayland-protocols \
-            libdrm-dev libgbm-dev libgl1-mesa-dev libvulkan-dev mesa-vulkan-drivers \
-            libdbus-1-dev libudev-dev libibus-1.0-dev libssl-dev
-      - name: Configure & Build
+      - name: The version, if this is a release
+        id: version
         shell: bash
         run: |
-          EXTRA_CMAKE=""
-          if [ "${{ runner.os }}" = "macOS" ]; then
-            EXTRA_CMAKE="-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0"
-          fi
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DOPENVCHAT_BUILD_LIBVCHAT=ON -DOPENVCHAT_BUILD_CLIENT=ON -DOPENVCHAT_BUILD_TESTS=OFF $EXTRA_CMAKE
-          cmake --build build --config Release --parallel
-      - name: Package portable zip & installer
-        shell: bash
-        run: |
-          mkdir -p dist
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            python tools/package_release.py --platform windows-x64 --binary build/client/Release/openvchat-client.exe --out dist/openvchat-client-windows-x64.zip
-            MAKENSIS="$(command -v makensis || true)"
-            if [ -z "$MAKENSIS" ] && [ -x "/c/Program Files (x86)/NSIS/makensis.exe" ]; then
-              MAKENSIS="/c/Program Files (x86)/NSIS/makensis.exe"
-            fi
-            if [ -z "$MAKENSIS" ]; then
-              choco install nsis -y --no-progress
-              MAKENSIS="/c/Program Files (x86)/NSIS/makensis.exe"
-            fi
-            "$MAKENSIS" -V2 "-DAPP_VERSION=${GITHUB_REF_NAME#v}" tools/installer/openvchat.nsi
-          else
-            python tools/package_release.py --platform ${{ matrix.slug }} --binary build/client/openvchat-client --out dist/openvchat-client-${{ matrix.slug }}.zip
-          fi
+          case "$GITHUB_REF" in refs/tags/v*) echo "number=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT" ;; esac
+      - uses: ./.github/actions/client-package
+        with:
+          slug: ${{ matrix.slug }}
+          version: ${{ steps.version.outputs.number }}
       - uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.slug }}
@@ -101,6 +71,8 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+      - name: Checksums
+        run: cd artifacts && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
       - uses: softprops/action-gh-release@v3
         with:
           files: artifacts/*

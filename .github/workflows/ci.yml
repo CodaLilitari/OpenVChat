@@ -14,85 +14,30 @@ concurrency:
 
 jobs:
   libvchat-and-client:
-    name: libvchat + SDL3 client (${{ matrix.os }})
+    name: libvchat + SDL3 client (${{ matrix.slug }})
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
+        include:
+          - {os: ubuntu-latest, slug: linux-x64, container: "ubuntu:22.04"}
+          - {os: windows-latest, slug: windows-x64}
+          - {os: macos-15, slug: macos-arm64}
     steps:
       - uses: actions/checkout@v7
-
       - uses: actions/setup-python@v6
+        if: runner.os != 'Linux'
         with:
           python-version: "3.12"
-
-      - name: Install Linux SDL3 build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq \
-            pkg-config \
-            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
-            libxfixes-dev libxss-dev libxtst-dev libxinerama-dev \
-            libasound2-dev libpulse-dev libpipewire-0.3-dev \
-            libwayland-dev libxkbcommon-dev wayland-protocols \
-            libdrm-dev libgbm-dev libgl1-mesa-dev libvulkan-dev mesa-vulkan-drivers \
-            libdbus-1-dev libudev-dev libibus-1.0-dev libssl-dev
-
-      - name: Install miniircd
-        run: pip install miniircd
-
-      - name: Configure CMake (libvchat + SDL3 client)
-        run: >
-          cmake -B build -DCMAKE_BUILD_TYPE=Release
-          -DOPENVCHAT_BUILD_LIBVCHAT=ON
-          -DOPENVCHAT_BUILD_CLIENT=ON
-          -DOPENVCHAT_BUILD_TESTS=ON
-
-      - name: Build
-        run: cmake --build build --config Release --parallel
-
-      - name: Run CTest (libvchat + client_e2e)
-        run: ctest --test-dir build -C Release --output-on-failure
-
-      - name: Run two-client miniircd + MCP Lane C live integration test
-        shell: bash
-        run: |
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            CLIENT_EXE="build/client/Release/openvchat-client.exe"
-          else
-            CLIENT_EXE="build/client/openvchat-client"
-          fi
-          python client/tests/test_two_clients_miniircd.py "$CLIENT_EXE"
-
-      - name: Package portable zip (and Windows NSIS installer)
-        shell: bash
-        run: |
-          mkdir -p dist
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            python tools/package_release.py --platform windows-x64 --binary build/client/Release/openvchat-client.exe --out dist/openvchat-client-windows-x64.zip
-            MAKENSIS="$(command -v makensis || true)"
-            if [ -z "$MAKENSIS" ] && [ -x "/c/Program Files (x86)/NSIS/makensis.exe" ]; then
-              MAKENSIS="/c/Program Files (x86)/NSIS/makensis.exe"
-            fi
-            if [ -z "$MAKENSIS" ]; then
-              choco install nsis -y --no-progress
-              MAKENSIS="/c/Program Files (x86)/NSIS/makensis.exe"
-            fi
-            "$MAKENSIS" -V2 tools/installer/openvchat.nsi
-            test -s dist/OpenVChat-Setup-x64.exe
-            ls -lh dist/
-          elif [ "${{ runner.os }}" = "macOS" ]; then
-            python tools/package_release.py --platform macos-arm64 --binary build/client/openvchat-client --out dist/openvchat-client-macos-arm64.zip
-          else
-            python tools/package_release.py --platform linux-x64 --binary build/client/openvchat-client --out dist/openvchat-client-linux-x64.zip
-          fi
-
+      - uses: ./.github/actions/client-package
+        with:
+          slug: ${{ matrix.slug }}
+          tests: "ON"
       - name: Upload portable package artifact
         uses: actions/upload-artifact@v7
         with:
-          name: openvchat-portable-${{ matrix.os }}
+          name: openvchat-portable-${{ matrix.slug }}
           path: dist/*
 
   python-tests:

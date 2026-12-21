@@ -2,15 +2,15 @@
 """Package OpenVChat portable release archives (Windows, Linux, macOS, WebAssembly).
 
 Always preserves LICENSE, LICENSE-ADDENDUM.md, and NOTICE (required by the
-Apache-2.0 license and OpenVChat AI Attribution Addendum), and never includes
-any Microsoft files.
+Apache-2.0 license and OpenVChat AI Attribution Addendum) and the notices of the
+software inside, and never includes any of V-Chat's own files. Refuses a program
+that would not start on a computer with nothing else installed.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import struct
 import zipfile
 from pathlib import Path
@@ -21,124 +21,123 @@ LEGAL_AND_DOCS = [
     ("LICENSE", "LICENSE"),
     ("LICENSE-ADDENDUM.md", "LICENSE-ADDENDUM.md"),
     ("NOTICE", "NOTICE"),
+    ("THIRD-PARTY-NOTICES.txt", "THIRD-PARTY-NOTICES.txt"),
     ("README.md", "README.md"),
     ("client/README.md", "CLIENT-README.md"),
 ]
 
-# Standard Windows OS + VC++ 2015-2022 runtime DLLs provided by the OS/redist.
-WINDOWS_SYSTEM_DLLS = {
-    "kernel32.dll", "user32.dll", "gdi32.dll", "winmm.dll", "imm32.dll",
-    "ole32.dll", "oleaut32.dll", "version.dll", "advapi32.dll", "setupapi.dll",
-    "shell32.dll", "ws2_32.dll", "crypt32.dll", "bcrypt.dll", "shlwapi.dll",
-    "comdlg32.dll", "comctl32.dll", "cfgmgr32.dll", "d3d12.dll", "dxgi.dll",
-    "d3dcompiler_47.dll", "rpcrt4.dll", "secur32.dll", "ntdll.dll",
-    "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll",
-    "vcruntime140.dll", "vcruntime140_1.dll", "ucrtbase.dll",
+# What a program may ask of the computer it runs on: only what every computer of that kind has. Anything
+# else has to be linked in, see .github/actions/client-package.
+WINDOWS_DLLS = {
+    "kernel32.dll", "user32.dll", "gdi32.dll", "winmm.dll", "imm32.dll", "ole32.dll", "oleaut32.dll",
+    "version.dll", "advapi32.dll", "setupapi.dll", "shell32.dll", "ws2_32.dll", "crypt32.dll", "bcrypt.dll",
+    "shlwapi.dll", "comdlg32.dll", "comctl32.dll", "cfgmgr32.dll", "rpcrt4.dll", "ntdll.dll",
 }
+LINUX_LIBRARIES = {
+    "libc.so.6", "libm.so.6", "libdl.so.2", "libpthread.so.0", "librt.so.1", "ld-linux-x86-64.so.2",
+}
+LINUX_GLIBC = (2, 35)       # Ubuntu 22.04, Debian 12, Fedora 36 and newer
+MAC_PLACES = ("/usr/lib/", "/System/Library/")
 
 
-def read_pe_imports(path: Path) -> list[str]:
-    """Return DLL names imported by a Windows PE32/PE32+ binary."""
-    data = path.read_bytes()
-    if len(data) < 0x40 or data[:2] != b"MZ":
-        return []
-    pe_off = struct.unpack_from("<I", data, 0x3C)[0]
-    if pe_off + 24 > len(data) or data[pe_off : pe_off + 4] != b"PE\x00\x00":
-        return []
-    num_sec = struct.unpack_from("<H", data, pe_off + 6)[0]
-    opt_sz = struct.unpack_from("<H", data, pe_off + 20)[0]
-    opt_off = pe_off + 24
-    magic = struct.unpack_from("<H", data, opt_off)[0]
-    dd_off = opt_off + (112 if magic == 0x20B else 96)
-    imp_rva, _imp_sz = struct.unpack_from("<II", data, dd_off + 8)
-    if imp_rva == 0:
-        return []
-    sec_off = opt_off + opt_sz
-    sections = []
-    for i in range(num_sec):
-        s = sec_off + i * 40
-        vsz, vrva, rsz, rptr = struct.unpack_from("<IIII", data, s + 8)
-        sections.append((vrva, max(vsz, rsz), rptr))
+def _text(data: bytes, at: int) -> str:
+    return data[at:data.index(b"\0", at)].decode("utf-8", "replace")
 
-    def rva_to_off(rva: int) -> int | None:
-        for vrva, sz, rptr in sections:
-            if vrva <= rva < vrva + sz:
-                return rptr + (rva - vrva)
-        return None
 
-    off = rva_to_off(imp_rva)
-    dlls: list[str] = []
-    while off is not None and off + 20 <= len(data):
-        _ilt, _ts, _fwd, name_rva, _iat = struct.unpack_from("<IIIII", data, off)
-        if name_rva == 0:
+def _pe_imports(data: bytes) -> list[str]:
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    sections, optional = struct.unpack_from("<H", data, pe + 6)[0], struct.unpack_from("<H", data, pe + 20)[0]
+    plus = struct.unpack_from("<H", data, pe + 24)[0] == 0x20B
+    imports = struct.unpack_from("<I", data, pe + 24 + (112 if plus else 96) + 8)[0]
+    table = [struct.unpack_from("<IIII", data, pe + 24 + optional + i * 40 + 8) for i in range(sections)]
+
+    def offset(rva: int) -> int:
+        for size, start, raw_size, raw in table:
+            if start <= rva < start + max(size, raw_size):
+                return raw + rva - start
+        raise ValueError("address outside the program")
+
+    out, at = [], offset(imports) if imports else len(data)
+    while at + 20 <= len(data):
+        name = struct.unpack_from("<I", data, at + 12)[0]
+        if not name:
             break
-        noff = rva_to_off(name_rva)
-        if noff is None:
+        out.append(_text(data, offset(name)))
+        at += 20
+    return out
+
+
+def _elf_imports(data: bytes) -> tuple[list[str], tuple[int, ...]]:
+    """The libraries, and the newest GLIBC version asked for."""
+    if data[4:6] != b"\x02\x01":
+        raise ValueError("not a 64-bit little-endian program")
+    table, size, count = struct.unpack_from("<Q", data, 32)[0], *struct.unpack_from("<HH", data, 54)
+    segments = [struct.unpack_from("<IIQQQQ", data, table + i * size) for i in range(count)]
+
+    def offset(address: int) -> int:
+        for kind, _, start, vaddr, _, length in segments:
+            if kind == 1 and vaddr <= address < vaddr + length:
+                return start + address - vaddr
+        raise ValueError("address outside the program")
+
+    dynamic = next((s for s in segments if s[0] == 2), None)
+    entries = []
+    at = dynamic[2] if dynamic else len(data)
+    while at + 16 <= len(data):
+        tag, value = struct.unpack_from("<qQ", data, at)
+        if not tag:
             break
-        end = data.index(b"\x00", noff)
-        dlls.append(data[noff:end].decode("ascii", errors="replace"))
-        off += 20
-    return dlls
+        entries.append((tag, value))
+        at += 16
+    values = dict(entries)
+    strings = offset(values[5]) if 5 in values else 0
+    needed = [_text(data, strings + v) for tag, v in entries if tag == 1]
+    newest = (0,)
+    if 0x6FFFFFFE in values:                                    # what versions of them
+        need = offset(values[0x6FFFFFFE])
+        for _ in range(values[0x6FFFFFFF]):
+            _, many, _, aux, following = struct.unpack_from("<HHIII", data, need)
+            aux += need
+            for _ in range(many):
+                _, _, _, name, step = struct.unpack_from("<IHHII", data, aux)
+                name = _text(data, strings + name)
+                if name.startswith("GLIBC_2"):
+                    newest = max(newest, tuple(int(n) for n in name[6:].split(".")))
+                aux += step
+            need += following
+    return needed, newest
 
 
-def is_windows_system_dll(name: str) -> bool:
-    low = name.lower()
-    return (
-        low in WINDOWS_SYSTEM_DLLS
-        or low.startswith("api-ms-win-")
-        or low.startswith("ext-ms-win-")
-    )
+def _macho_imports(data: bytes) -> list[str]:
+    count = struct.unpack_from("<I", data, 16)[0]
+    out, at = [], 32
+    for _ in range(count):
+        command, size = struct.unpack_from("<II", data, at)
+        if command & 0x7FFFFFFF in (0xC, 0x18, 0x1F, 0x23):     # load, weak, re-export, upward
+            out.append(_text(data, at + struct.unpack_from("<I", data, at + 8)[0]))
+        at += size
+    return out
 
 
-def find_windows_runtime_dlls(binary: Path) -> list[Path]:
-    """Recursively locate all non-system DLLs imported by binary (e.g. OpenSSL)."""
-    search_dirs: list[Path] = [binary.parent]
-    for env_var in ("OPENSSL_ROOT_DIR", "OPENSSL_DIR"):
-        val = os.environ.get(env_var)
-        if val:
-            search_dirs.append(Path(val) / "bin")
-            search_dirs.append(Path(val))
-    for fixed in (
-        Path("C:/Program Files/OpenSSL/bin"),
-        Path("C:/Program Files/OpenSSL-Win64/bin"),
-        Path("C:/Strawberry/c/bin"),
-    ):
-        if fixed.is_dir():
-            search_dirs.append(fixed)
-    for entry in os.environ.get("PATH", "").split(os.pathsep):
-        if entry:
-            p = Path(entry)
-            if p.is_dir():
-                search_dirs.append(p)
-
-    found: dict[str, Path] = {}
-    queue: list[Path] = [binary]
-    seen_bins: set[Path] = set()
-    while queue:
-        cur = queue.pop(0)
-        if cur in seen_bins:
-            continue
-        seen_bins.add(cur)
-        for dll_name in read_pe_imports(cur):
-            if is_windows_system_dll(dll_name):
-                continue
-            key = dll_name.lower()
-            if key in found:
-                continue
-            located: Path | None = None
-            for d in search_dirs:
-                cand = d / dll_name
-                if cand.is_file():
-                    located = cand
-                    break
-            if located is None:
-                raise FileNotFoundError(
-                    f"Required non-system DLL '{dll_name}' (imported by {cur.name}) "
-                    f"not found beside binary or in PATH/OpenSSL directories"
-                )
-            found[key] = located
-            queue.append(located)
-    return [found[k] for k in sorted(found)]
+def missing_elsewhere(platform_slug: str, program: Path) -> list[str]:
+    """What this program needs that a computer with nothing else installed does not have."""
+    data = program.read_bytes()
+    if platform_slug.startswith("windows"):
+        if data[:2] != b"MZ":
+            raise ValueError(f"{program} is not a Windows program")
+        return [n for n in _pe_imports(data)
+                if n.lower() not in WINDOWS_DLLS and not n.lower().startswith(("api-ms-win-", "ext-ms-win-"))]
+    if platform_slug.startswith("linux"):
+        if data[:4] != b"\x7fELF":
+            raise ValueError(f"{program} is not a Linux program")
+        needed, glibc = _elf_imports(data)
+        newer = [f"glibc {'.'.join(map(str, glibc))} or newer"] if glibc > LINUX_GLIBC else []
+        return [n for n in needed if n not in LINUX_LIBRARIES] + newer
+    if platform_slug.startswith("macos"):
+        if data[:4] != b"\xcf\xfa\xed\xfe":
+            raise ValueError(f"{program} is not a 64-bit Mac program")
+        return [n for n in _macho_imports(data) if not n.startswith(MAC_PLACES)]
+    raise ValueError(f"unknown platform {platform_slug}")
 
 
 def add_file(zf: zipfile.ZipFile, src: Path, arcname: str, executable: bool = False) -> None:
@@ -152,23 +151,15 @@ def add_file(zf: zipfile.ZipFile, src: Path, arcname: str, executable: bool = Fa
 
 
 def package_desktop(platform_slug: str, binary: Path, out_zip: Path) -> None:
+    missing = missing_elsewhere(platform_slug, binary)
+    if missing:
+        raise SystemExit(f"{binary.name} would not start everywhere, it needs: {', '.join(missing)}\n"
+                         "Build it as .github/actions/client-package does.")
     root = f"openvchat-{platform_slug}"
     out_zip.parent.mkdir(parents=True, exist_ok=True)
-    bundled_dlls: list[Path] = []
-    if platform_slug.startswith("windows"):
-        bundled_dlls = find_windows_runtime_dlls(binary)
-        # Also mirror beside binary so NSIS installer packages the exact same DLLs
-        for dll in bundled_dlls:
-            dest = binary.parent / dll.name
-            if dest.resolve() != dll.resolve():
-                shutil.copy2(dll, dest)
-        if bundled_dlls:
-            print("Bundling Windows runtime DLLs:", ", ".join(d.name for d in bundled_dlls))
 
     with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         add_file(zf, binary, f"{root}/{binary.name}", executable=True)
-        for dll in bundled_dlls:
-            add_file(zf, dll, f"{root}/{dll.name}", executable=True)
         for rel, dest in LEGAL_AND_DOCS:
             add_file(zf, REPO_ROOT / rel, f"{root}/{dest}")
         # Bundle companion setup GUI, vchatfmt, gateway, and open avatar server scripts

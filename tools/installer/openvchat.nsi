@@ -35,10 +35,13 @@ SetCompressor /SOLID lzma
 Section "OpenVChat 64-bit Client" SecMain
   SetOutPath "$INSTDIR"
   File "${CLIENT_EXE}"
-  File /nonfatal "..\..\build\client\Release\*.dll"
+  ; Version 0.2.0 came with these; everything is inside the program now.
+  Delete "$INSTDIR\libssl-3-x64.dll"
+  Delete "$INSTDIR\libcrypto-3-x64.dll"
   File "..\..\LICENSE"
   File "..\..\LICENSE-ADDENDUM.md"
   File "..\..\NOTICE"
+  File "..\..\THIRD-PARTY-NOTICES.txt"
   File "..\..\README.md"
   File /oname=CLIENT-README.md "..\..\client\README.md"
 
@@ -81,16 +84,22 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\OpenVChat\Uninstall OpenVChat.lnk"
   RMDir "$SMPROGRAMS\OpenVChat"
 
+  ; Only what was installed: the folder may be one that holds other things too, and with the usual
+  ; choice it holds the user's settings and V-Chat files.
   Delete "$INSTDIR\openvchat-client.exe"
-  Delete "$INSTDIR\*.dll"
   Delete "$INSTDIR\OpenVChat-Setup-Assets.cmd"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\LICENSE-ADDENDUM.md"
   Delete "$INSTDIR\NOTICE"
+  Delete "$INSTDIR\THIRD-PARTY-NOTICES.txt"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\CLIENT-README.md"
-  RMDir /r "$INSTDIR\tools"
-  RMDir /r "$INSTDIR\python"
+  Delete "$INSTDIR\tools\vchat_setup_gui.py"
+  Delete "$INSTDIR\tools\ws_irc_gateway.py"
+  RMDir "$INSTDIR\tools"
+  RMDir /r "$INSTDIR\python\vchatfmt"
+  RMDir /r "$INSTDIR\python\openvchat_avatar_server"
+  RMDir "$INSTDIR\python"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
 
