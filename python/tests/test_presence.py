@@ -128,6 +128,12 @@ class _Handler(socketserver.BaseRequestHandler):
             for handler, _ in server.members_of(channel):
                 server.send_to(handler, prefix + line)
 
+    def _welcome(self):
+        """Once there are both a name and a USER line."""
+        client = self.server.clients[self]
+        if client["nick"] and client.pop("user", False):
+            self.server.send_to(self, f":tiny 001 {client['nick']} :Welcome to TinyIrc".encode())
+
     def _line(self, line):
         server = self.server
         head, sep, body = line.partition(b" :")
@@ -145,9 +151,11 @@ class _Handler(socketserver.BaseRequestHandler):
             else:
                 with server.lock:
                     server.clients[self]["nick"] = wanted
+                self._welcome()
         elif command == "USER":
-            nick = self._nick()
-            server.send_to(self, f":tiny 001 {nick} :Welcome to TinyIrc".encode())
+            with server.lock:
+                server.clients[self]["user"] = True
+            self._welcome()
         elif command == "JOIN" and len(parts) > 1:
             channel = parts[1].decode("cp1252")
             if channel in server.refused:
@@ -304,8 +312,8 @@ class PresenceUnits(unittest.TestCase):
         self.assertTrue(chatproto.decode(data).private)      # no nick: still the placeholder
 
 
-class PresenceLive(unittest.TestCase):
-    """Two real Sessions talking through TinyIrc (HANDOFF step 1)."""
+class _TwoSessions(unittest.TestCase):
+    """Two real Sessions in one room of TinyIrc, each knowing where the other is."""
 
     def setUp(self):
         fast_presence(self)
@@ -328,6 +336,10 @@ class PresenceLive(unittest.TestCase):
         s.connect(timeout=5)
         self.addCleanup(s.close)
         return s
+
+
+class PresenceLive(_TwoSessions):
+    """Two real Sessions talking through TinyIrc (HANDOFF step 1)."""
 
     def test_mutual_places_and_avatars(self):
         wait_for(lambda: member(self.alpha, "beta") and member(self.alpha, "beta").avatar,
@@ -415,6 +427,85 @@ LOBBY = {
          "surface": "#0080ff", "server": "irc.example.org", "channel": "#V-ChatElsewhere"},
     ],
 }
+
+
+class PresenceRude(_TwoSessions):
+    """Long, foreign, crafted and crowded: what a Session does beyond polite small talk."""
+
+    def got(self, session, kind, count=1):
+        """The texts of a kind that a session has heard, once there are enough of them."""
+        texts = lambda: [e.get("text", "") for e in session.events_since(0) if e["kind"] == kind]     # noqa: E731
+        wait_for(lambda: len(texts()) >= count, what=f"{count} {kind}")
+        return texts()
+
+    def sent(self, nick, start=b""):
+        return [line for line in self.server.inbox.get(nick, []) if line.startswith(start) and b"X-VCHAT" not in line]
+
+    def test_every_language_arrives(self):
+        self.alpha.say("Привет 🖤 café")
+        self.alpha.say("un café, s’il vous plaît")
+        self.assertEqual(self.got(self.beta, "said", 2), ["Привет 🖤 café", "un café, s’il vous plaît"])
+        # The original V-Chat reads cp1252, so what that can write goes out that way.
+        self.assertIn("PRIVMSG #room :un café, s’il vous plaît".encode("cp1252"), self.sent("alpha"))
+        self.server.inject("alpha", ":Zoë!u@h JOIN #room".encode("cp1252"))
+        wait_for(lambda: member(self.alpha, "zoë"), what="Zoë")
+        self.alpha.whisper("Zoë", "hi")
+        wait_for(lambda: self.sent("alpha", b"PRIVMSG Z"), what="the whisper")
+        self.assertEqual(self.sent("alpha", b"PRIVMSG Z"), [b"PRIVMSG Zo\xeb :hi"])
+
+    def test_long_words_arrive_whole(self):
+        for words in ("Ж" * 900, " ".join(f"word{i}" for i in range(200)), "é" * 900):
+            before = len(self.sent("alpha", b"PRIVMSG beta"))
+            self.alpha.whisper("beta", words)
+            gap = " " if " " in words else ""
+            heard = lambda: [line.split(b" :", 1)[1] for line in self.sent("alpha", b"PRIVMSG beta")[before:]]  # noqa: E731
+            wait_for(lambda: gap.join(presence.from_wire(p) for p in heard()) == words, what="all of it")
+            parts = heard()
+            self.assertGreater(len(parts), 1)
+            self.assertTrue(all(len(p) + len(b":alpha!username00@ PRIVMSG beta :") + 63 <= 510 for p in parts))
+
+    def test_nothing_said_becomes_a_command(self):
+        before = len(self.server.inbox["alpha"])
+        for call in (lambda: self.alpha.whisper("beta :hi\r\nJOIN #elsewhere", "x"),
+                     lambda: self.alpha.whisper("beta,#room", "x"),
+                     lambda: self.alpha.join("#a\r\nQUIT"),
+                     lambda: self.alpha.join("#a,#b"),
+                     lambda: self.alpha.send("PRIVMSG #room :a\nQUIT"),
+                     lambda: presence.Session("127.0.0.1", self.server.port, nick="a b").connect(timeout=2)):
+            with self.assertRaises(presence.PresenceError):
+                call()
+        self.alpha.say("one\r\nJOIN #elsewhere\x01ACTION waves\x01")
+        self.assertEqual(self.got(self.beta, "said"), ["one JOIN #elsewhere ACTION waves "])
+        time.sleep(0.1)
+        self.assertEqual([line for line in self.server.inbox["alpha"][before:] if b"X-VCHAT" not in line],
+                         [b"PRIVMSG #room :one JOIN #elsewhere ACTION waves "])
+
+    def test_a_crowd_does_not_keep_the_server_waiting(self):
+        presence.SEND_GAP = 0.3
+        for i in range(60):
+            self.server.inject("alpha", f":guest{i}!u@h JOIN #room".encode())
+        time.sleep(0.5)
+        start = time.time()
+        self.server.ping(b"still there")
+        wait_for(lambda: b"PONG :still there" in self.server.inbox["alpha"], what="the answer")
+        self.assertLess(time.time() - start, 1.0)
+        time.sleep(1.5)
+        told = {line.split()[1] for line in self.server.inbox["alpha"] if b"X-VCHAT" in line}
+        self.assertLess(len([t for t in told if t.startswith(b"guest")]), 6)
+        self.assertEqual(len(self.alpha.members), 61)
+
+    def test_when_every_name_is_taken_it_gives_up(self):
+        self.server.by_nick = lambda nick: object()
+        s = presence.Session("127.0.0.1", port=self.server.port, nick="gamma")
+        with self.assertRaises(presence.PresenceError) as caught:
+            s.connect(timeout=5)
+        self.assertIn("nicknames", str(caught.exception))
+        self.assertLessEqual(s.nick_tries, 10)
+
+    def test_a_line_without_an_end(self):
+        self.server.inject("alpha", b"x" * 300_000)
+        self.server.inject("alpha", b":beta!u@h PRIVMSG #room :still here?")
+        self.assertEqual(self.got(self.alpha, "said"), ["still here?"])
 
 
 class PresenceWorlds(unittest.TestCase):

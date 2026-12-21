@@ -2,14 +2,18 @@
 // Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
 #include "config.hpp"
 
+#include "irc_session.hpp"
 #include "originals_setup.hpp"
+#include "text.hpp"
 #include "vchat/binary.hpp"
 
 #include <SDL3/SDL_keyboard.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <sstream>
 
 namespace openvchat {
@@ -26,6 +30,10 @@ std::string trim(const std::string& s) {
 SDL_Scancode parse_scancode(const std::string& name, SDL_Scancode fallback) {
     SDL_Scancode sc = SDL_GetScancodeFromName(name.c_str());
     return (sc != SDL_SCANCODE_UNKNOWN) ? sc : fallback;
+}
+
+std::string server_key(const std::string& host, int port) {
+    return vchat::ascii_lower(host) + ":" + std::to_string(port) + " ";
 }
 
 std::string scancode_name(SDL_Scancode sc) {
@@ -59,6 +67,9 @@ ClientConfig ClientConfig::from_args(int argc, char** argv) {
     if (const char* env_orig = std::getenv("OPENVCHAT_ORIGINALS")) {
         if (*env_orig) cfg.vchat_root = env_orig;
     }
+    // On the command line, other users of this computer could read it.
+    if (const char* token = std::getenv("OPENVCHAT_AGENT_TOKEN")) cfg.agent_token = token;
+    std::string pin;
 
     auto next_arg = [&](int& i) -> std::string {
         if (i + 1 < argc) return std::string(argv[++i]);
@@ -80,6 +91,8 @@ ClientConfig ClientConfig::from_args(int argc, char** argv) {
         } else if (arg == "--tls") {
             cfg.tls = true;
             if (cfg.port == 6667) cfg.port = 6697;
+        } else if (arg == "--tls-pin") {
+            pin = next_arg(i);
         } else if (arg == "--password") {
             cfg.server_password = next_arg(i);
         } else if (arg == "--nick") {
@@ -124,11 +137,13 @@ ClientConfig ClientConfig::from_args(int argc, char** argv) {
         } else if (arg == "--sr-transcript") {
             cfg.accessibility.transcript_path = next_arg(i);
         } else if (arg == "--config") {
-            const std::string p = next_arg(i);
-            cfg.config_path = p;
-            (void)cfg.load_ini(p);
+            (void)next_arg(i);                  // read above, so that every other option wins over it
+        } else {
+            std::cerr << "openvchat-client: unknown option " << arg << " (see --help)\n";
         }
     }
+    if (!pin.empty()) cfg.pin_certificate(cfg.server, cfg.port, pin);
+    if (cfg.nick.empty()) cfg.nick = guest_nick();
 
     // On interactive first launch, auto-detect an installed Microsoft V-Chat 2.0 folder if present.
     if (!cfg.headless && cfg.vchat_root.empty()) {
@@ -155,6 +170,10 @@ bool ClientConfig::load_ini(const std::string& path) {
         else if (k == "server") server = v;
         else if (k == "port") port = std::atoi(v.c_str());
         else if (k == "tls") tls = (v == "1" || v == "true");
+        else if (k == "trusted_certificate") {
+            const size_t space = v.find(' ');
+            if (space != std::string::npos) trusted_certificates.push_back(v);
+        }
         else if (k == "nick") nick = v;
         else if (k == "channel") channel = v;
         else if (k == "avatar") avatar = v;
@@ -197,7 +216,7 @@ bool ClientConfig::save_ini(const std::string& path) const {
         << "server=" << server << "\n"
         << "port=" << port << "\n"
         << "tls=" << (tls ? 1 : 0) << "\n"
-        << "nick=" << nick << "\n"
+        << "nick=" << text::one_line(nick) << "\n"
         << "channel=" << channel << "\n"
         << "avatar=" << avatar << "\n"
         << "renderer=" << (renderer == RendererMode::Classic ? "classic" : "modern") << "\n"
@@ -221,7 +240,26 @@ bool ClientConfig::save_ini(const std::string& path) const {
         << "a11y_announce_arrivals=" << (accessibility.announce_arrivals ? 1 : 0) << "\n"
         << "a11y_high_contrast=" << (accessibility.high_contrast ? 1 : 0) << "\n"
         << "a11y_ui_scale=" << accessibility.ui_scale << "\n";
+    for (const auto& c : trusted_certificates) out << "trusted_certificate=" << c << "\n";
     return true;
+}
+
+std::string ClientConfig::pinned_certificate(const std::string& host, int tcp_port) const {
+    const std::string key = server_key(host, tcp_port);
+    for (const auto& c : trusted_certificates) {
+        if (vchat::ascii_lower(c).rfind(key, 0) == 0) return c.substr(key.size());
+    }
+    return {};
+}
+
+void ClientConfig::pin_certificate(const std::string& host, int tcp_port, const std::string& sha256) {
+    if (sha256.empty()) return;
+    const std::string key = server_key(host, tcp_port);
+    auto& all = trusted_certificates;
+    all.erase(std::remove_if(all.begin(), all.end(), [&](const std::string& c) {
+        return vchat::ascii_lower(c).rfind(key, 0) == 0;
+    }), all.end());
+    all.push_back(key + text::one_line(sha256));
 }
 
 } // namespace openvchat

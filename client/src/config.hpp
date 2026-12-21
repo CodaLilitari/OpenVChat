@@ -8,6 +8,7 @@
 #include <SDL3/SDL_gamepad.h>
 
 #include <string>
+#include <vector>
 
 namespace openvchat {
 
@@ -46,8 +47,9 @@ struct ClientConfig {
     std::string server;               // IRC server host
     int port = 6667;
     bool tls = false;                 // IRC over TLS (typically port 6697)
+    std::vector<std::string> trusted_certificates;  // "host:port sha256", accepted though nobody vouches
     std::string server_password;
-    std::string nick = "Vespera";
+    std::string nick;                 // empty until someone chooses one: then a guest name is made up
     std::string channel = "#V-ChatLobby";
     std::string avatar = "Default.png";
     std::string avatar_password;      // For .vwp private avatars
@@ -62,7 +64,7 @@ struct ClientConfig {
     bool muted = false;
 
     int agent_port = 0;               // Loopback HTTP agent bridge port (0 = disabled)
-    std::string agent_token;          // Optional bearer token for agent bridge
+    std::string agent_token;          // Optional bearer token (or OPENVCHAT_AGENT_TOKEN)
     bool headless = false;            // Offscreen mode (for automated tests / headless agents)
     std::string screenshot_path;      // If set in headless mode, render one frame & save PNG
     int max_frames = 0;               // Stop after N frames if > 0
@@ -73,6 +75,9 @@ struct ClientConfig {
     static ClientConfig from_args(int argc, char** argv);
     bool load_ini(const std::string& path);
     bool save_ini(const std::string& path) const;
+
+    std::string pinned_certificate(const std::string& host, int tcp_port) const;
+    void pin_certificate(const std::string& host, int tcp_port, const std::string& sha256);
 };
 
 } // namespace openvchat

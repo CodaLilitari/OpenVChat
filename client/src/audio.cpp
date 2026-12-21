@@ -278,7 +278,8 @@ const AudioEngine::LoadedWav* AudioEngine::load_wav(const std::string& full_path
 }
 
 void AudioEngine::start_voice(const std::string& full_path, bool loop) {
-    if (!initialized_ || headless_ || device_ == 0 || muted_) return;
+    // Muted, music still runs, silently, so that it is there when the sound comes back.
+    if (!initialized_ || headless_ || device_ == 0 || (muted_ && !loop)) return;
     const LoadedWav* wav = load_wav(full_path);
     if (!wav || wav->pcm.empty()) return;
 

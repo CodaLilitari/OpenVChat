@@ -106,6 +106,36 @@ class ProceduralAndExtendedBuilderTests(unittest.TestCase):
             self.assertTrue(os.path.isfile(res["avatar_sheet_path"]))
             self.assertGreater(res["world_report"]["faces"], 400)
 
+    def test_two_tour_guides_do_not_talk_forever(self):
+        import starlight_tour_agent
+
+        guides = {}
+        said = []
+
+        class Room:
+            """Hears one guide and passes it to the other, as a channel would."""
+
+            def __init__(self, me, other):
+                self.me, self.other = me, other
+
+            def handle(self, request):
+                tool, args = request["params"]["name"], request["params"]["arguments"]
+                said.append((self.me, tool))
+                heard = {"vchat_say": {"kind": "said", "text": args.get("text")},
+                         "vchat_gesture": {"kind": "gesture", "gesture": args.get("gesture", "") + "s"}}.get(tool)
+                if heard and len(said) < 2000:
+                    queue.append((self.other, {"who": self.me, **heard}))
+                return {"result": {"content": [], "structuredContent": {}}}
+
+        queue = []
+        for me, other in (("Ann", "Ben"), ("Ben", "Ann")):
+            guides[me] = starlight_tour_agent.StarlightTourGuide(Room(me, other), nick=me)
+        queue.append(("Ann", {"kind": "arrived", "who": "Ben"}))
+        while queue:
+            to, event = queue.pop(0)
+            guides[to].handle_events([event])
+        self.assertLess(len(said), 200)
+
     def test_starlight_tour_agent_demo(self):
         import starlight_tour_agent
 

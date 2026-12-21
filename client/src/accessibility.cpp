@@ -2,6 +2,7 @@
 // Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
 #include "accessibility.hpp"
 
+#include "text.hpp"
 #include "vchat/binary.hpp"
 
 #include <algorithm>
@@ -31,19 +32,19 @@ namespace openvchat {
 
 namespace {
 
-std::string sanitize_for_speech(const std::string& text) {
+std::string sanitize_for_speech(const std::string& words) {
     std::string out;
-    out.reserve(text.size());
-    for (unsigned char c : text) {
+    out.reserve(words.size());
+    for (unsigned char c : words) {
         if (c == '\r' || c == '\n' || c == '\t') {
             out.push_back(' ');
         } else if (c >= 0x20 || c >= 0x80) {
             out.push_back(static_cast<char>(c));
         }
     }
-    if (out.size() > 400) {
-        out.resize(400);
-    }
+    out = text::cut(text::valid_utf8(out), 400);
+    // The speech programs would read "-f /some/file" as an option of theirs.
+    if (!out.empty() && out[0] == '-') out.insert(out.begin(), ' ');
     return out;
 }
 

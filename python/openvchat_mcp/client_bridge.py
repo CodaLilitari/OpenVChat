@@ -105,7 +105,7 @@ class ClientSession:
 
     @property
     def joined(self):
-        return bool(self.channel)
+        return bool(self._last_state.get("joined", self.channel))
 
     @property
     def me(self):

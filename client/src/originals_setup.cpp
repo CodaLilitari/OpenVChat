@@ -211,9 +211,26 @@ struct Sha256Ctx {
 
 #ifndef __EMSCRIPTEN__
 
-int run_process_silent(const std::vector<std::string>& args) {
+#ifdef _WIN32
+// CreateProcess would look in the current folder too, which may be one full of downloads.
+std::string find_program(const std::string& name) {
+    if (name.find_first_of("/\\:") != std::string::npos) return name;
+    std::istringstream dirs(env_str("PATH"));
+    for (std::string dir; std::getline(dirs, dir, ';');) {
+        dir.erase(std::remove(dir.begin(), dir.end(), '"'), dir.end());
+        const fs::path p = fs::path(dir) / name;
+        const DWORD kind = p.is_absolute() ? GetFileAttributesA(p.string().c_str()) : INVALID_FILE_ATTRIBUTES;
+        if (kind != INVALID_FILE_ATTRIBUTES && !(kind & FILE_ATTRIBUTE_DIRECTORY)) return p.string();
+    }
+    return {};
+}
+#endif
+
+int run_process_silent(std::vector<std::string> args) {
     if (args.empty()) return -1;
 #ifdef _WIN32
+    args[0] = find_program(args[0]);
+    if (args[0].empty()) return -1;
     auto quote_win = [](const std::string& a) -> std::string {
         if (!a.empty() && a.find_first_of(" \t\"") == std::string::npos) return a;
         std::string out = "\"";
@@ -277,25 +294,18 @@ int run_process_silent(const std::vector<std::string>& args) {
 #endif
 }
 
+// Beside the program, as in the packages, or in the checkout that the program was built in. Nowhere
+// else, because what is found here is run.
 std::string find_setup_helper_script() {
-    std::vector<fs::path> bases;
-    if (const char* bp = SDL_GetBasePath()) {
-        fs::path p(bp);
-        bases.push_back(p);
-        bases.push_back(p.parent_path());
-        bases.push_back(p.parent_path().parent_path());
-        bases.push_back(p.parent_path().parent_path().parent_path());
-    }
+    const char* base = SDL_GetBasePath();
+    if (!base) return {};
     std::error_code ec;
-    bases.push_back(fs::current_path(ec));
-    for (const auto& b : bases) {
-        if (b.empty()) continue;
-        for (const char* rel : {"tools/vchat_setup_gui.py", "vchat_setup_gui.py"}) {
-            fs::path cand = b / rel;
-            if (fs::is_regular_file(cand, ec)) {
-                return cand.string();
-            }
-        }
+    fs::path dir(base);
+    if (dir.filename().empty()) dir = dir.parent_path();
+    for (int up = 0; up < 5; ++up, dir = dir.parent_path()) {
+        const fs::path script = dir / "tools" / "vchat_setup_gui.py";
+        const bool ours = up == 0 || fs::is_regular_file(dir / "client" / "src" / "originals_setup.cpp", ec);
+        if (ours && fs::is_regular_file(script, ec)) return script.string();
     }
     return {};
 }

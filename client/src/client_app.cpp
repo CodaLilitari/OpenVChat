@@ -2,6 +2,7 @@
 // Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
 #include "client_app.hpp"
 
+#include "text.hpp"
 #include "vchat/avatar.hpp"
 #include "vchat/chatproto.hpp"
 
@@ -25,13 +26,43 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <iostream>
 #include <sstream>
 
 namespace openvchat {
 
 namespace {
 
+using text::json_escape;
+using Clock = std::chrono::steady_clock;
+
 constexpr float kPi = 3.14159265358979323846f;
+constexpr auto kTravelTime = std::chrono::seconds(10);
+
+bool same(const std::string& a, const std::string& b) {
+    return vchat::ascii_lower(a) == vchat::ascii_lower(b);
+}
+
+void refuse(AgentReply& reply, int status, const std::string& problem) {
+    reply.status = status;
+    reply.json = "{\"error\":\"" + json_escape(problem) + "\"}";
+}
+
+// "\\\\computer\\share": opening one of these tells that computer who is asking.
+bool is_network_path(const std::string& path) {
+    return path.size() > 1 && (path[0] == '\\' || path[0] == '/') && (path[1] == '\\' || path[1] == '/');
+}
+
+// "#V-ChatLobby" shows the world "Lobby" unless its topic says otherwise.
+std::string world_of_channel(const std::string& channel) {
+    std::string name = channel.substr(std::min(channel.find_first_not_of("#&%+"), channel.size()));
+    const std::string low = vchat::ascii_lower(name);
+    if (low.rfind("v-chat", 0) == 0) name.erase(0, 6);
+    else if (low.rfind("vchat", 0) == 0) name.erase(0, 5);
+    return name;
+}
 
 std::string format_num(double v) {
     char buf[64];
@@ -273,7 +304,8 @@ bool ClientApp::init(const ClientConfig& cfg, std::string* err_out) {
         return false;
     }
 
-    ui_.init(cfg_.headless);
+    const std::filesystem::path settings(cfg_.config_path.empty() ? default_config_path() : cfg_.config_path);
+    ui_.init(cfg_.headless, settings.parent_path().string());
 
     if (!switch_renderer(cfg_.renderer, err_out)) {
         return false;
@@ -320,22 +352,37 @@ bool ClientApp::init(const ClientConfig& cfg, std::string* err_out) {
 
     // Auto-connect to IRC server if provided via CLI.
     if (!cfg_.server.empty()) {
-        IrcSession::ConnectParams cp;
-        cp.server = cfg_.server;
-        cp.port = cfg_.port;
-        cp.tls = cfg_.tls;
-        cp.password = cfg_.server_password;
-        cp.nick = cfg_.nick;
-        cp.avatar = cfg_.avatar;
-        cp.worlds_root = cfg_.vchat_root;
-        cp.utf8_chat = cfg_.utf8_chat;
-        std::string cerr;
-        if (irc_.connect(cp, &cerr) && !cfg_.channel.empty()) {
-            (void)irc_.join(cfg_.channel);
+        if (cfg_.headless && !cfg_.screenshot_path.empty()) {
+            // The one frame that is drawn should show who is there.
+            IrcSession::ConnectParams cp = connect_params();
+            cp.channel.clear();
+            if (irc_.connect(cp) && !cfg_.channel.empty()) (void)irc_.join(cfg_.channel);
+        } else {
+            (void)irc_.start_connect(connect_params());
         }
     }
 
     return true;
+}
+
+IrcSession::ConnectParams ClientApp::connect_params() const {
+    IrcSession::ConnectParams cp;
+    cp.server = cfg_.server;
+    cp.port = cfg_.port;
+    cp.tls = cfg_.tls;
+    cp.tls_pin = cfg_.pinned_certificate(cfg_.server, cfg_.port);
+    cp.password = cfg_.server_password;
+    cp.nick = cfg_.nick;
+    cp.avatar = cfg_.avatar;
+    cp.channel = cfg_.channel;
+    cp.worlds_root = cfg_.vchat_root;
+    cp.utf8_chat = cfg_.utf8_chat;
+    return cp;
+}
+
+void ClientApp::connect_from_settings() {
+    persist_config_if_interactive();
+    (void)irc_.start_connect(connect_params());
 }
 
 void ClientApp::shutdown() {
@@ -425,6 +472,18 @@ bool ClientApp::load_world(const std::string& world_path_or_name, std::string* e
     return true;
 }
 
+bool ClientApp::load_world_named(const std::string& world_name, std::string* err_out) {
+    const bool plain = !world_name.empty() && world_name.find_first_of("/\\:") == std::string::npos &&
+                       world_name != "." && world_name != "..";
+    const auto found = plain && !cfg_.vchat_root.empty()
+        ? vchat::worldfolder::find_world_by_name(cfg_.vchat_root, world_name) : std::nullopt;
+    if (!found) {
+        if (err_out) *err_out = "there is no world called " + world_name + " in your V-Chat folder";
+        return false;
+    }
+    return load_world(*found, err_out);
+}
+
 RenderCamera ClientApp::active_camera() const {
     return overview_mode_ ? overview_cam_ : avatar_cam_;
 }
@@ -441,17 +500,53 @@ void ClientApp::handle_chat_command(const std::string& input) {
     } else if (input.rfind("/w ", 0) == 0 || input.rfind("/msg ", 0) == 0) {
         const size_t sp1 = input.find(' ');
         const size_t sp2 = input.find(' ', sp1 + 1);
-        if (sp2 != std::string::npos) {
-            irc_.whisper(input.substr(sp1 + 1, sp2 - sp1 - 1), input.substr(sp2 + 1));
+        if (sp2 == std::string::npos ||
+            !irc_.whisper(input.substr(sp1 + 1, sp2 - sp1 - 1), input.substr(sp2 + 1))) {
+            irc_.note("refused", "To whisper, connect and then write /w name words");
         }
     } else if (input.rfind("/join ", 0) == 0) {
-        (void)irc_.join(input.substr(6));
+        std::string problem;
+        if (!irc_.start_join(input.substr(6), &problem)) irc_.note("refused", problem);
+    } else if (input.rfind("/nick ", 0) == 0) {
+        if (!irc_.change_nick(input.substr(6))) irc_.note("refused", "that cannot be a nickname here");
     } else if (input.rfind("/world ", 0) == 0) {
-        (void)load_world(input.substr(7));
+        std::string problem;
+        if (!load_world_named(input.substr(7)) && !load_world(input.substr(7), &problem)) {
+            irc_.note("refused", problem);
+        }
     } else if (input.rfind("/gesture ", 0) == 0) {
         irc_.send_gesture(input.substr(9));
-    } else {
-        irc_.say(input);
+    } else if (input[0] == '/') {
+        irc_.note("refused", "There is no command " + input.substr(0, input.find(' ')) +
+                             ". There are /me, /w, /join, /nick, /world and /gesture.");
+    } else if (!irc_.say(input)) {
+        irc_.note("refused", irc_.is_joined() ? "That was too much at once; try again in a moment."
+                                              : "Nobody hears you: you are not in a channel.");
+    }
+}
+
+void ClientApp::open_web_link(const std::string& address) {
+    // World files come from strangers, and "opening" could also mean starting a program.
+    const std::string low = vchat::ascii_lower(address);
+    if (low.rfind("http://", 0) != 0 && low.rfind("https://", 0) != 0 && low.rfind("mailto:", 0) != 0) {
+        irc_.note("refused", "This link does not lead to a web page, so it was not opened: " + address);
+        return;
+    }
+    std::string url;
+    for (const char c : address) {
+        const auto b = static_cast<unsigned char>(c);
+        if (b > 0x20u && b < 0x7Fu && std::strchr("\"<>\\^`{|}", c) == nullptr) {
+            url.push_back(c);
+        } else {
+            char hex[4];
+            std::snprintf(hex, sizeof(hex), "%%%02X", static_cast<unsigned>(b));
+            url += hex;
+        }
+    }
+    if (cfg_.headless) {
+        irc_.note("notice", "A link to " + url);
+    } else if (!SDL_OpenURL(url.c_str())) {
+        irc_.note("error", "Could not open " + url + ": " + SDL_GetError());
     }
 }
 
@@ -459,49 +554,64 @@ void ClientApp::activate_hotlink(int hotlink_idx) {
     if (hotlink_idx < 0 || static_cast<size_t>(hotlink_idx) >= scene_.hotlinks().size()) return;
     const auto& link = scene_.hotlinks()[static_cast<size_t>(hotlink_idx)];
     if (link.kind == vchat::hotlinks::kWebLink) {
-        if (!link.address.empty() && !cfg_.headless) {
-            SDL_OpenURL(link.address.c_str());
-        }
+        if (!link.address.empty()) open_web_link(link.address);
         return;
     }
     if (link.kind == vchat::hotlinks::kPortal) {
+        travel_problem_.clear();
         if (!link.enabled) {
-            ClientEvent ev;
-            ev.kind = "notice";
-            ev.text = "Portal " + link.object + " is disabled.";
-            chat_log_.push_back(std::move(ev));
+            travel_problem_ = "The portal " + link.object + " is closed.";
+            irc_.note("notice", travel_problem_);
             return;
         }
         audio_.trigger("PORTAL");
-        if (irc_.is_connected() && !link.channel.empty()) {
-            (void)irc_.join(link.channel);
-        }
-        // Also try loading matching local world folder by channel name (`#V-ChatLobby` -> `Lobby`).
-        if (!cfg_.vchat_root.empty() && !link.channel.empty()) {
-            std::string wname = link.channel;
-            while (!wname.empty() && (wname[0] == '#' || wname[0] == '&')) wname.erase(wname.begin());
-            const std::string low = vchat::ascii_lower(wname);
-            if (low.rfind("v-chat", 0) == 0) wname = wname.substr(6);
-            else if (low.rfind("vchat", 0) == 0) wname = wname.substr(5);
-            if (!wname.empty()) {
-                (void)load_world(wname);
-            }
-        }
-        if (link.destination.has_value()) {
-            const auto& d = *link.destination;
-            avatar_cam_.x = static_cast<float>(d[0]);
-            avatar_cam_.y = static_cast<float>(d[1]);
-            avatar_cam_.z = static_cast<float>(d[2]);
-            if (std::hypot(d[3], d[5]) > 1e-4) {
-                avatar_cam_.yaw = static_cast<float>(vchat::worldfolder::bearing_from_dir(d[3], d[5]) * kPi / 180.0);
-            }
+        const Travel travel{link.channel, world_of_channel(link.channel), link.destination, Clock::now() + kTravelTime};
+        if (!irc_.is_connected() || link.channel.empty() ||
+            (irc_.is_joined() && same(irc_.channel(), link.channel))) {
+            arrive(travel);
+        } else if (irc_.start_join(link.channel, &travel_problem_)) {
+            travel_ = travel;                   // see sync_irc_events
+        } else {
+            irc_.note("refused", travel_problem_);
         }
     }
 }
 
+void ClientApp::stand_at(const std::array<double, 6>& d) {
+    if (!std::all_of(d.begin(), d.end(), [](double v) { return std::fabs(v) < 1e6; })) return;
+    avatar_cam_.x = static_cast<float>(d[0]);
+    avatar_cam_.y = static_cast<float>(d[1]);
+    avatar_cam_.z = static_cast<float>(d[2]);
+    if (std::hypot(d[3], d[5]) > 1e-4) {
+        avatar_cam_.yaw = static_cast<float>(vchat::worldfolder::bearing_from_dir(d[3], d[5]) * kPi / 180.0);
+    }
+    irc_.update_place({avatar_cam_.x, avatar_cam_.y, avatar_cam_.z,
+                       vchat::chatproto::heading_from_bearing(avatar_cam_.yaw * 180.0 / kPi)}, true);
+}
+
+void ClientApp::arrive(const Travel& travel) {
+    std::string problem;
+    if (!travel.world.empty() && !same(travel.world, scene_.name()) && !load_world_named(travel.world, &problem)) {
+        irc_.note("notice", "You see " + scene_.name() + " still: " + problem + ".");
+    } else if (travel.destination) {
+        stand_at(*travel.destination);
+    }
+    arrived_ = travel;
+    arrived_->until = Clock::now() + kTravelTime;
+}
+
 void ClientApp::handle_sdl_events(bool& running) {
-    if (cfg_.headless) return;
     SDL_Event ev;
+    if (cfg_.headless) {
+        // SDL turns Ctrl+C and a polite kill into this event, so it has to be looked for here too.
+        while (SDL_PollEvent(&ev)) {
+            if (ev.type == SDL_EVENT_QUIT) {
+                running = false;
+                quit_requested_ = true;
+            }
+        }
+        return;
+    }
     while (SDL_PollEvent(&ev)) {
 #ifdef OPENVCHAT_HAS_IMGUI
         if (ImGui::GetCurrentContext()) {
@@ -577,6 +687,7 @@ void ClientApp::handle_sdl_events(bool& running) {
                         hovered_status_ = l.description.empty()
                             ? (l.kind + ": " + l.object)
                             : l.description;
+                        if (l.kind == vchat::hotlinks::kWebLink) hovered_status_ += " (" + l.address + ")";
                     } else {
                         hovered_hotlink_ = -1;
                         hovered_status_.clear();
@@ -693,7 +804,23 @@ void ClientApp::sync_irc_events() {
             a11y_.announce_gesture(ev.who, ev.gesture);
         } else if (ev.kind == "action") {
             a11y_.announce_gesture(ev.who, ev.text);
+        } else if (ev.kind == "error" || ev.kind == "disconnected" || ev.kind == "refused") {
+            a11y_.announce_system(ev.text);
+            if (cfg_.headless) std::cerr << "openvchat-client: " << ev.text << std::endl;
         }
+        if (travel_ && ev.kind == "joined" && same(ev.channel, travel_->channel)) {
+            const Travel travel = *travel_;
+            travel_.reset();
+            arrive(travel);
+        }
+    }
+    if (travel_ && !irc_.is_joining()) {
+        travel_problem_ = irc_.last_refusal().empty() ? "The connection ended on the way." : irc_.last_refusal();
+        travel_.reset();
+    } else if (travel_ && Clock::now() > travel_->until) {
+        travel_problem_ = travel_->channel + " did not answer.";
+        irc_.note("refused", travel_problem_);
+        travel_.reset();
     }
     while (chat_log_.size() > 300) {
         chat_log_.erase(chat_log_.begin());
@@ -708,8 +835,13 @@ void ClientApp::sync_irc_events() {
             pending_topic_world_.clear();
         }
     }
-    if (!target_world.empty() && vchat::ascii_lower(target_world) != vchat::ascii_lower(scene_.name())) {
-        (void)load_world(target_world);
+    if (!target_world.empty() && !same(target_world, scene_.name())) {
+        std::string problem;
+        if (!load_world_named(target_world, &problem)) {
+            irc_.note("notice", "This channel is in the world " + target_world + ", but " + problem + ".");
+        } else if (arrived_ && arrived_->destination && Clock::now() < arrived_->until) {
+            stand_at(*arrived_->destination);
+        }
     }
 }
 
@@ -736,27 +868,30 @@ std::string ClientApp::build_state_json() const {
     const double norm_bearing = (bearing < 0.0) ? bearing + 360.0 : bearing;
     std::ostringstream oss;
     oss << "{\"ok\":true"
-        << ",\"nick\":\"" << AgentBridge::json_escape(irc_.nick()) << "\""
-        << ",\"server\":\"" << AgentBridge::json_escape(irc_.server()) << ":" << irc_.port() << "\""
+        << ",\"nick\":\"" << json_escape(irc_.nick()) << "\""
+        << ",\"server\":\"" << json_escape(irc_.server()) << ":" << irc_.port() << "\""
         << ",\"connected\":" << (irc_.is_connected() ? "true" : "false")
-        << ",\"channel\":\"" << AgentBridge::json_escape(irc_.channel()) << "\""
-        << ",\"world\":\"" << AgentBridge::json_escape(scene_.name()) << "\""
-        << ",\"renderer\":\"" << AgentBridge::json_escape(renderer_ ? renderer_->backend_name() : "none") << "\""
+        << ",\"connecting\":" << (irc_.phase() == IrcSession::Phase::Connecting ? "true" : "false")
+        << ",\"last_error\":\"" << json_escape(irc_.last_error()) << "\""
+        << ",\"joined\":" << (irc_.is_joined() ? "true" : "false")
+        << ",\"channel\":\"" << (irc_.is_joined() ? json_escape(irc_.channel()) : std::string()) << "\""
+        << ",\"world\":\"" << json_escape(scene_.name()) << "\""
+        << ",\"renderer\":\"" << json_escape(renderer_ ? renderer_->backend_name() : "none") << "\""
         << ",\"camera_mode\":\"" << (overview_mode_ ? "overview" : "avatar") << "\""
         << ",\"me\":{\"at\":[" << format_num(avatar_cam_.x) << "," << format_num(avatar_cam_.y)
         << "," << format_num(avatar_cam_.z) << "]"
         << ",\"bearing\":" << format_num(norm_bearing)
         << ",\"facing\":\"" << vchat::worldfolder::compass_from_bearing(norm_bearing) << "\""
-        << ",\"avatar\":\"" << AgentBridge::json_escape(irc_.avatar_file()) << "\"}"
+        << ",\"avatar\":\"" << json_escape(irc_.avatar_file()) << "\"}"
         << ",\"people\":[";
     const auto members = irc_.members();
     for (size_t i = 0; i < members.size(); ++i) {
         const auto& m = members[i];
         if (i > 0) oss << ",";
-        oss << "{\"nick\":\"" << AgentBridge::json_escape(m.nick) << "\""
+        oss << "{\"nick\":\"" << json_escape(m.nick) << "\""
             << ",\"uses_vchat\":" << (m.uses_vchat ? "true" : "false");
         if (!m.avatar_file.empty()) {
-            oss << ",\"avatar\":\"" << AgentBridge::json_escape(m.avatar_file) << "\"";
+            oss << ",\"avatar\":\"" << json_escape(m.avatar_file) << "\"";
         }
         if (m.place.has_value()) {
             const double dx = m.place->x - avatar_cam_.x;
@@ -773,7 +908,7 @@ std::string ClientApp::build_state_json() const {
                 << ",\"direction\":\"" << dir_str << "\"";
         }
         if (!m.last_gesture.empty()) {
-            oss << ",\"last_gesture\":\"" << AgentBridge::json_escape(m.last_gesture) << "\"";
+            oss << ",\"last_gesture\":\"" << json_escape(m.last_gesture) << "\"";
         }
         oss << "}";
     }
@@ -783,9 +918,9 @@ std::string ClientApp::build_state_json() const {
         if (l.kind != vchat::hotlinks::kPortal) continue;
         if (!first_p) oss << ",";
         first_p = false;
-        oss << "{\"object\":\"" << AgentBridge::json_escape(l.object) << "\""
-            << ",\"leads_to\":\"" << AgentBridge::json_escape(l.channel) << "\""
-            << ",\"server\":\"" << AgentBridge::json_escape(l.server) << "\""
+        oss << "{\"object\":\"" << json_escape(l.object) << "\""
+            << ",\"leads_to\":\"" << json_escape(l.channel) << "\""
+            << ",\"server\":\"" << json_escape(l.server) << "\""
             << ",\"walk_in\":" << (l.walk_in ? "true" : "false")
             << ",\"enabled\":" << (l.enabled ? "true" : "false") << "}";
     }
@@ -795,61 +930,53 @@ std::string ClientApp::build_state_json() const {
         const auto& e = chat_log_[i];
         if (i > ev_start) oss << ",";
         oss << "{\"n\":" << e.seq
-            << ",\"kind\":\"" << AgentBridge::json_escape(e.kind) << "\""
-            << ",\"time\":\"" << AgentBridge::json_escape(e.time_str) << "\""
-            << ",\"who\":\"" << AgentBridge::json_escape(e.who) << "\""
-            << ",\"text\":\"" << AgentBridge::json_escape(e.text) << "\""
-            << ",\"gesture\":\"" << AgentBridge::json_escape(e.gesture) << "\"}";
+            << ",\"kind\":\"" << json_escape(e.kind) << "\""
+            << ",\"time\":\"" << json_escape(e.time_str) << "\""
+            << ",\"who\":\"" << json_escape(e.who) << "\""
+            << ",\"text\":\"" << json_escape(e.text) << "\""
+            << ",\"gesture\":\"" << json_escape(e.gesture) << "\"}";
     }
     oss << "],\"accessibility\":[";
     const auto a11y_items = a11y_.recent(30);
     for (size_t i = 0; i < a11y_items.size(); ++i) {
         if (i > 0) oss << ",";
         oss << "{\"seq\":" << a11y_items[i].seq
-            << ",\"category\":\"" << AgentBridge::json_escape(a11y_items[i].category) << "\""
-            << ",\"text\":\"" << AgentBridge::json_escape(a11y_items[i].text) << "\"}";
+            << ",\"category\":\"" << json_escape(a11y_items[i].category) << "\""
+            << ",\"text\":\"" << json_escape(a11y_items[i].text) << "\"}";
     }
     oss << "]}";
     return oss.str();
 }
 
-void ClientApp::handle_agent_command(const std::string& body_json, int& status_code, std::string& resp_json) {
-    const std::string op = AgentBridge::json_get_string(body_json, "op");
+void ClientApp::handle_agent_command(const std::string& body_json, AgentReply& reply) {
+    const auto cmd = text::JsonObject::parse(body_json);
+    if (!cmd) return refuse(reply, 400, "the command is not a JSON object");
+    const std::string op = cmd->string("op");
+
+    auto tell_place = [this]() {
+        irc_.update_place({avatar_cam_.x, avatar_cam_.y, avatar_cam_.z,
+                           vchat::chatproto::heading_from_bearing(avatar_cam_.yaw * 180.0 / kPi)}, true);
+    };
+    std::string problem;
+
     if (op == "say") {
-        const std::string text = AgentBridge::json_get_string(body_json, "text");
-        if (!irc_.say(text)) {
-            status_code = 400;
-            resp_json = "{\"error\":\"not joined to a channel\"}";
-            return;
+        if (!irc_.say(cmd->string("text"))) {
+            return refuse(reply, 400, !irc_.is_joined() ? "not joined to a channel"
+                                      : cmd->string("text").empty() ? "there is no text to say"
+                                      : "too much is waiting to be sent; try again in a moment");
         }
-        resp_json = build_state_json();
-        return;
-    }
-    if (op == "whisper") {
-        const std::string nick = AgentBridge::json_get_string(body_json, "nick");
-        const std::string text = AgentBridge::json_get_string(body_json, "text");
-        if (!irc_.whisper(nick, text)) {
-            status_code = 400;
-            resp_json = "{\"error\":\"not connected\"}";
-            return;
+    } else if (op == "whisper") {
+        if (!irc_.whisper(cmd->string("nick"), cmd->string("text"))) {
+            return refuse(reply, 400, irc_.is_connected() ? "whispering takes a nickname and some text"
+                                                          : "not connected");
         }
-        resp_json = build_state_json();
-        return;
-    }
-    if (op == "gesture") {
-        const std::string g = AgentBridge::json_get_string(body_json, "gesture");
-        if (!irc_.send_gesture(g)) {
-            status_code = 400;
-            resp_json = "{\"error\":\"unknown gesture or not joined\"}";
-            return;
+    } else if (op == "gesture") {
+        if (!irc_.send_gesture(cmd->string("gesture"))) {
+            return refuse(reply, 400, "unknown gesture or not joined");
         }
-        resp_json = build_state_json();
-        return;
-    }
-    if (op == "walk") {
-        double tx = avatar_cam_.x, tz = avatar_cam_.z;
-        AgentBridge::json_get_double(body_json, "x", tx);
-        AgentBridge::json_get_double(body_json, "z", tz);
+    } else if (op == "walk") {
+        const double tx = cmd->number("x").value_or(avatar_cam_.x);
+        const double tz = cmd->number("z").value_or(avatar_cam_.z);
         const double dx = tx - avatar_cam_.x;
         const double dz = tz - avatar_cam_.z;
         if (std::hypot(dx, dz) > 1e-4) {
@@ -863,122 +990,96 @@ void ClientApp::handle_agent_command(const std::string& body_json, int& status_c
             avatar_cam_.x = static_cast<float>(tx);
             avatar_cam_.z = static_cast<float>(tz);
         }
-        vchat::chatproto::Place p{
-            avatar_cam_.x, avatar_cam_.y, avatar_cam_.z,
-            vchat::chatproto::heading_from_bearing(avatar_cam_.yaw * 180.0 / kPi)
+        tell_place();
+    } else if (op == "face") {
+        avatar_cam_.yaw = static_cast<float>(std::fmod(cmd->number("bearing").value_or(0.0), 360.0) * kPi / 180.0);
+        tell_place();
+    } else if (op == "load_world") {
+        const std::string world = cmd->string("world");
+        if (is_network_path(world)) return refuse(reply, 400, "worlds are opened from this computer only");
+        if (!load_world_named(world) && !load_world(world, &problem)) return refuse(reply, 400, problem);
+    } else if (op == "set_renderer") {
+        const std::string mode = vchat::ascii_lower(cmd->string("mode"));
+        if (!switch_renderer(mode == "classic" ? RendererMode::Classic : RendererMode::Modern, &problem)) {
+            return refuse(reply, 500, problem);
+        }
+    } else if (op == "set_camera") {
+        const std::string mode = vchat::ascii_lower(cmd->string("mode"));
+        if (mode == "overview") overview_mode_ = true;
+        else if (mode == "avatar") overview_mode_ = false;
+        if (const auto pitch = cmd->number("pitch")) {
+            const float rad = static_cast<float>(std::clamp(*pitch, -80.0, 80.0) * kPi / 180.0);
+            (overview_mode_ ? overview_cam_ : avatar_cam_).pitch = rad;
+        }
+        const auto y = cmd->number("y");
+        if (y && !overview_mode_) {
+            avatar_cam_.y = static_cast<float>(scene_.loaded() ? scene_.folder()->clamp_y(*y) : *y);
+        }
+    } else if (op == "connect") {
+        IrcSession::ConnectParams cp = connect_params();
+        cp.server = cmd->string("server", cp.server);
+        cp.port = static_cast<int>(std::clamp(cmd->number("port").value_or(6667.0), 0.0, 65536.0));
+        cp.tls = cmd->boolean("tls").value_or(false);
+        cp.tls_pin = cmd->string("tls_pin", cfg_.pinned_certificate(cp.server, cp.port));
+        cp.password = cmd->string("password");
+        cp.nick = cmd->string("nick", cp.nick);
+        cp.avatar = cmd->string("avatar", cp.avatar);
+        cp.channel = cmd->string("channel");
+        if (!irc_.start_connect(cp, &problem)) return refuse(reply, 400, problem);
+        reply.more = [this](AgentReply& r) {
+            if (irc_.phase() == IrcSession::Phase::Connecting) return false;
+            if (irc_.is_connected()) r.json = build_state_json();
+            else refuse(r, 400, irc_.last_error());
+            return true;
         };
-        irc_.update_place(p, true);
-        resp_json = build_state_json();
         return;
-    }
-    if (op == "face") {
-        double bearing = 0.0;
-        AgentBridge::json_get_double(body_json, "bearing", bearing);
-        avatar_cam_.yaw = static_cast<float>(bearing * kPi / 180.0);
-        vchat::chatproto::Place p{
-            avatar_cam_.x, avatar_cam_.y, avatar_cam_.z,
-            vchat::chatproto::heading_from_bearing(bearing)
-        };
-        irc_.update_place(p, true);
-        resp_json = build_state_json();
-        return;
-    }
-    if (op == "load_world") {
-        const std::string w = AgentBridge::json_get_string(body_json, "world");
-        std::string err;
-        if (!load_world(w, &err)) {
-            status_code = 400;
-            resp_json = "{\"error\":\"" + AgentBridge::json_escape(err) + "\"}";
-            return;
-        }
-        resp_json = build_state_json();
-        return;
-    }
-    if (op == "set_renderer") {
-        const std::string m = vchat::ascii_lower(AgentBridge::json_get_string(body_json, "mode"));
-        const RendererMode target = (m == "classic") ? RendererMode::Classic : RendererMode::Modern;
-        std::string err;
-        if (!switch_renderer(target, &err)) {
-            status_code = 500;
-            resp_json = "{\"error\":\"" + AgentBridge::json_escape(err) + "\"}";
-            return;
-        }
-        resp_json = build_state_json();
-        return;
-    }
-    if (op == "set_camera") {
-        const std::string m = vchat::ascii_lower(AgentBridge::json_get_string(body_json, "mode"));
-        if (m == "overview") overview_mode_ = true;
-        else if (m == "avatar") overview_mode_ = false;
-        double pitch_deg = 0.0;
-        if (AgentBridge::json_get_double(body_json, "pitch", pitch_deg)) {
-            const float rad = static_cast<float>(std::clamp(pitch_deg, -80.0, 80.0) * kPi / 180.0);
-            if (overview_mode_) overview_cam_.pitch = rad;
-            else avatar_cam_.pitch = rad;
-        }
-        double y_val = 0.0;
-        if (AgentBridge::json_get_double(body_json, "y", y_val) && !overview_mode_) {
-            avatar_cam_.y = static_cast<float>(scene_.loaded() ? scene_.folder()->clamp_y(y_val) : y_val);
-        }
-        resp_json = build_state_json();
-        return;
-    }
-    if (op == "connect") {
-        IrcSession::ConnectParams cp;
-        cp.server = AgentBridge::json_get_string(body_json, "server");
-        double port_d = 6667;
-        if (AgentBridge::json_get_double(body_json, "port", port_d)) cp.port = static_cast<int>(port_d);
-        AgentBridge::json_get_bool(body_json, "tls", cp.tls);
-        cp.nick = AgentBridge::json_get_string(body_json, "nick");
-        if (cp.nick.empty()) cp.nick = cfg_.nick;
-        cp.avatar = AgentBridge::json_get_string(body_json, "avatar");
-        if (cp.avatar.empty()) cp.avatar = cfg_.avatar;
-        cp.worlds_root = cfg_.vchat_root;
-        std::string err;
-        if (!irc_.connect(cp, &err)) {
-            status_code = 400;
-            resp_json = "{\"error\":\"" + AgentBridge::json_escape(err) + "\"}";
-            return;
-        }
-        resp_json = build_state_json();
-        return;
-    }
-    if (op == "join") {
-        const std::string ch = AgentBridge::json_get_string(body_json, "channel");
-        const std::string w = AgentBridge::json_get_string(body_json, "world");
-        if (!w.empty()) (void)load_world(w);
-        std::string err;
-        if (!irc_.join(ch, 10000, &err)) {
-            status_code = 400;
-            resp_json = "{\"error\":\"" + AgentBridge::json_escape(err) + "\"}";
-            return;
-        }
-        resp_json = build_state_json();
-        return;
-    }
-    if (op == "portal") {
-        const std::string name = vchat::ascii_lower(AgentBridge::json_get_string(body_json, "name"));
-        for (size_t i = 0; i < scene_.hotlinks().size(); ++i) {
-            if (vchat::ascii_lower(scene_.hotlinks()[i].object) == name) {
-                activate_hotlink(static_cast<int>(i));
-                resp_json = build_state_json();
-                return;
+    } else if (op == "join") {
+        const std::string channel = cmd->string("channel");
+        const std::string world = cmd->string("world");
+        if (is_network_path(world)) return refuse(reply, 400, "worlds are opened from this computer only");
+        if (!irc_.start_join(channel, &problem)) return refuse(reply, 400, problem);
+        const auto until = Clock::now() + kTravelTime;
+        reply.more = [this, channel, world, until](AgentReply& r) {
+            if (irc_.is_joining() && Clock::now() < until) return false;
+            if (irc_.is_joining() || !irc_.last_refusal().empty() || !irc_.is_joined()) {
+                refuse(r, 400, "could not join " + channel + ": " +
+                       (irc_.last_refusal().empty() ? std::string("no answer") : irc_.last_refusal()));
+                return true;
             }
+            std::string err;
+            if (!world.empty() && !same(world, scene_.name()) && !load_world_named(world) && !load_world(world, &err)) {
+                irc_.note("notice", "Joined " + channel + ", but not its world: " + err);
+            }
+            r.json = build_state_json();
+            return true;
+        };
+        return;
+    } else if (op == "portal") {
+        const std::string name = cmd->string("name");
+        const auto& links = scene_.hotlinks();
+        const auto it = std::find_if(links.begin(), links.end(),
+                                     [&](const vchat::hotlinks::Hotlink& l) { return same(l.object, name); });
+        if (it == links.end()) return refuse(reply, 404, "portal not found");
+        activate_hotlink(static_cast<int>(it - links.begin()));
+        reply.more = [this](AgentReply& r) {
+            if (travel_) return false;
+            if (travel_problem_.empty()) r.json = build_state_json();
+            else refuse(r, 400, travel_problem_);
+            return true;
+        };
+        if (!travel_) {                         // nothing to wait for
+            const auto now = reply.more;
+            reply.more = nullptr;
+            (void)now(reply);
         }
-        status_code = 404;
-        resp_json = "{\"error\":\"portal not found\"}";
         return;
-    }
-    if (op == "leave") {
-        bool disc = false;
-        AgentBridge::json_get_bool(body_json, "disconnect", disc);
+    } else if (op == "leave") {
         irc_.leave_channel();
-        if (disc) irc_.disconnect();
-        resp_json = build_state_json();
-        return;
+        if (cmd->boolean("disconnect").value_or(false)) irc_.disconnect();
+    } else {
+        return refuse(reply, 400, "unknown op: " + op);
     }
-    status_code = 400;
-    resp_json = "{\"error\":\"unknown op: " + AgentBridge::json_escape(op) + "\"}";
+    reply.json = build_state_json();
 }
 
 bool ClientApp::step_frame(float dt_seconds) {
@@ -988,11 +1089,12 @@ bool ClientApp::step_frame(float dt_seconds) {
 
     elapsed_ += dt_seconds;
     poll_pending_dialogs_and_imports();
+    irc_.pump();
     sync_irc_events();
 
     if (agent_bridge_.running()) {
-        agent_bridge_.poll_commands([this](const std::string& body, int& code, std::string& resp) {
-            handle_agent_command(body, code, resp);
+        agent_bridge_.poll_commands([this](const std::string& body, AgentReply& reply) {
+            handle_agent_command(body, reply);
         });
     }
 
@@ -1005,30 +1107,29 @@ bool ClientApp::step_frame(float dt_seconds) {
         renderer_->begin_imgui_frame();
         UiCallbacks cb;
         cb.on_send_chat = [this](const std::string& t) { handle_chat_command(t); };
-        cb.on_send_whisper = [this](const std::string& n, const std::string& t) { irc_.whisper(n, t); };
+        cb.on_send_whisper = [this](const std::string& n, const std::string& t) {
+            if (!irc_.whisper(n, t)) irc_.note("refused", "That whisper to " + n + " was not sent.");
+        };
         cb.on_gesture = [this](const std::string& g) {
             irc_.send_gesture(g);
             a11y_.announce_gesture(irc_.nick(), g);
         };
-        cb.on_open_world = [this](const std::string& p) { (void)load_world(p); };
+        cb.on_open_world = [this](const std::string& p) {
+            std::string problem;
+            if (!load_world(p, &problem)) irc_.note("error", "Could not open that world: " + problem);
+        };
         cb.on_activate_hotlink = [this](int idx) { activate_hotlink(idx); };
         cb.on_disconnect = [this]() { irc_.disconnect(); };
-        cb.on_join_channel = [this](const std::string& ch) { (void)irc_.join(ch); };
+        cb.on_join_channel = [this](const std::string& ch) {
+            std::string problem;
+            if (!irc_.start_join(ch, &problem)) irc_.note("refused", problem);
+        };
         cb.on_switch_renderer = [this](RendererMode m) { (void)switch_renderer(m); };
         cb.on_toggle_camera = [this]() { overview_mode_ = !overview_mode_; };
-        cb.on_connect = [this]() {
-            IrcSession::ConnectParams cp;
-            cp.server = cfg_.server;
-            cp.port = cfg_.port;
-            cp.tls = cfg_.tls;
-            cp.password = cfg_.server_password;
-            cp.nick = cfg_.nick;
-            cp.avatar = cfg_.avatar;
-            cp.worlds_root = cfg_.vchat_root;
-            cp.utf8_chat = cfg_.utf8_chat;
-            if (irc_.connect(cp) && !cfg_.channel.empty()) {
-                (void)irc_.join(cfg_.channel);
-            }
+        cb.on_connect = [this]() { connect_from_settings(); };
+        cb.on_trust_certificate = [this]() {
+            cfg_.pin_certificate(irc_.server(), irc_.port(), irc_.untrusted_certificate());
+            connect_from_settings();
         };
         cb.on_options_changed = [this]() {
             RenderOptions ropts;
@@ -1058,15 +1159,15 @@ bool ClientApp::step_frame(float dt_seconds) {
         cb.on_rescan_vchat = [this]() { refresh_asset_inventory(); };
         cb.on_launch_inno_installer = [this](const std::string& p) {
 #ifdef _WIN32
-            ShellExecuteA(nullptr, "open", p.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            std::wstring wide(p.size() + 1, L'\0');
+            MultiByteToWideChar(CP_UTF8, 0, p.c_str(), -1, wide.data(), static_cast<int>(wide.size()));
+            ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             asset_setup_.status_message = "Launched installer. Finish setup, then click 'Auto-Detect Installed V-Chat'.";
 #else
             (void)p;
 #endif
         };
-        cb.on_open_url = [](const std::string& url) {
-            (void)SDL_OpenURL(url.c_str());
-        };
+        cb.on_open_url = [this](const std::string& url) { open_web_link(url); };
 
         draw_data = ui_.build_frame(cfg_, scene_, irc_, renderer_->backend_name(),
                                     hovered_status_, discovered_worlds_, chat_log_,
@@ -1078,11 +1179,8 @@ bool ClientApp::step_frame(float dt_seconds) {
         if (agent_bridge_.running()) {
             std::vector<uint8_t> rgba;
             int rw = 0, rh = 0;
-            if (renderer_->readback_rgba(rgba, rw, rh)) {
-                agent_bridge_.publish_state(build_state_json(), rgba.data(), rw, rh);
-            } else {
-                agent_bridge_.publish_state(build_state_json(), nullptr, 0, 0);
-            }
+            const bool got = agent_bridge_.frame_wanted() && renderer_->readback_rgba(rgba, rw, rh);
+            agent_bridge_.publish_state(build_state_json(), got ? rgba.data() : nullptr, rw, rh);
         }
     }
 

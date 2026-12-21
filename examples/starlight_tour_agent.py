@@ -25,6 +25,7 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import collections
 import os
 import socketserver
 import sys
@@ -70,6 +71,11 @@ TOUR_STOPS: list[tuple[str, str, str]] = [
 
 WELCOME_SPOT: tuple[float, float] = (0.0, -4.2)
 
+# Two guides in one room would greet, wave at and answer each other without end, so nobody gets more
+# than a few answers a minute.
+ANSWERS_EACH = 8
+ANSWERS_SECONDS = 60.0
+
 HELP_LINE = (
     "Welcome to Starlight Observatory! Say 'tour' for a 4-stop walk, or ask about "
     "'astrolabe', 'dome', 'aurora', 'portal', 'plaque', 'wave', or 'dance'."
@@ -111,6 +117,7 @@ class StarlightTourGuide:
         self.worlds_root = str(worlds_root) if worlds_root else None
         self.session: str | None = None
         self.greeted: set[str] = set()
+        self.answered: dict[str, collections.deque] = {}
         self.actions: list[dict] = []
         self._log = on_log or (lambda msg: None)
 
@@ -294,12 +301,23 @@ class StarlightTourGuide:
 
         return None
 
+    def _enough_for(self, who: str) -> bool:
+        """Has this person had all the answers of this minute? Counts the one about to be given."""
+        times = self.answered.setdefault(who.lower(), collections.deque(maxlen=ANSWERS_EACH))
+        now = time.monotonic()
+        if len(times) == ANSWERS_EACH and now - times[0] < ANSWERS_SECONDS:
+            return True
+        times.append(now)
+        return False
+
     def handle_events(self, events: list[dict]) -> list[str]:
         handled: list[str] = []
         for ev in events:
             kind = ev.get("kind")
             who = ev.get("who") or ev.get("nick") or ""
             if who.lower() == self.nick.lower():
+                continue
+            if kind in ("arrived", "join", "said", "whisper", "gesture") and self._enough_for(who):
                 continue
             if kind in ("arrived", "join") and who:
                 if who.lower() not in self.greeted:

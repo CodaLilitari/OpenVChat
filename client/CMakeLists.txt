@@ -55,6 +55,7 @@ if(OPENVCHAT_CLIENT_IMGUI)
         ${imgui_SOURCE_DIR}/backends
     )
     target_link_libraries(openvchat_imgui PUBLIC SDL3::SDL3)
+    target_compile_definitions(openvchat_imgui PUBLIC IMGUI_USE_WCHAR32)     # emoji are beyond U+FFFF
 endif()
 
 # 3. Optional OpenSSL for IRC over TLS (port 6697; browsers use wss:// via WebSocket)
@@ -68,6 +69,9 @@ add_library(openvchat_client_core STATIC
     src/originals_setup.cpp
     src/audio.cpp
     src/irc_session.cpp
+    src/net_util.cpp
+    src/text.cpp
+    src/tls_stream.cpp
     src/scene.cpp
     src/renderer_classic.cpp
     src/renderer_modern.cpp
@@ -91,6 +95,10 @@ if(OPENVCHAT_CLIENT_IMGUI)
     target_compile_definitions(openvchat_client_core PUBLIC OPENVCHAT_HAS_IMGUI=1)
 endif()
 
+option(OPENVCHAT_CLIENT_REQUIRE_TLS "Stop if there is no OpenSSL, instead of building without TLS" OFF)
+if(OPENVCHAT_CLIENT_REQUIRE_TLS AND NOT OpenSSL_FOUND)
+    message(FATAL_ERROR "OpenSSL was not found, and OPENVCHAT_CLIENT_REQUIRE_TLS is on")
+endif()
 if(OpenSSL_FOUND)
     target_link_libraries(openvchat_client_core PRIVATE OpenSSL::SSL OpenSSL::Crypto)
     target_compile_definitions(openvchat_client_core PUBLIC OPENVCHAT_HAS_OPENSSL=1)
@@ -100,7 +108,7 @@ else()
 endif()
 
 if(WIN32)
-    target_link_libraries(openvchat_client_core PRIVATE ws2_32 ole32 advapi32 shell32)
+    target_link_libraries(openvchat_client_core PRIVATE ws2_32 crypt32 ole32 advapi32 shell32)
     target_compile_definitions(openvchat_client_core PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
 endif()
 
@@ -112,6 +120,11 @@ endif()
 
 add_executable(openvchat-client src/main.cpp)
 target_link_libraries(openvchat-client PRIVATE openvchat_client_core)
+target_compile_definitions(openvchat-client PRIVATE OPENVCHAT_VERSION="${PROJECT_VERSION}")
+if(MSVC)
+    # Makes every path and argument UTF-8, so that folders in any language work.
+    target_sources(openvchat-client PRIVATE openvchat-client.manifest)
+endif()
 
 if(EMSCRIPTEN)
     set_target_properties(openvchat-client PROPERTIES
@@ -120,6 +133,7 @@ if(EMSCRIPTEN)
     )
     target_link_options(openvchat-client PRIVATE
         "-sALLOW_MEMORY_GROWTH=1"
+        "-sSTACK_SIZE=1048576"
         "-sINITIAL_MEMORY=67108864"
         "-sUSE_ZLIB=1"
         "-sEXPORTED_RUNTIME_METHODS=['FS','UTF8ToString']"

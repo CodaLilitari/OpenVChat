@@ -32,6 +32,7 @@ struct UiCallbacks {
     std::function<void(const std::string& world_path)> on_open_world;
     std::function<void(int hotlink_index)> on_activate_hotlink;
     std::function<void()> on_connect;
+    std::function<void()> on_trust_certificate;
     std::function<void()> on_disconnect;
     std::function<void(const std::string& channel)> on_join_channel;
     std::function<void(RendererMode mode)> on_switch_renderer;
@@ -51,7 +52,7 @@ public:
     ClientUi() = default;
     ~ClientUi();
 
-    void init(bool headless);
+    void init(bool headless, const std::string& settings_folder);
     void shutdown();
 
     bool wants_keyboard() const;
@@ -75,6 +76,7 @@ public:
 private:
     bool initialized_ = false;
     bool headless_ = false;
+    std::string layout_file_;               // where the windows are; ImGui keeps only a pointer to it
     char chat_input_[512]{};
     char whisper_target_[64]{};
     char whisper_input_[256]{};

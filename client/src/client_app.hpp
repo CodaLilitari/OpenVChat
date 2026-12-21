@@ -14,10 +14,12 @@
 
 #include <SDL3/SDL.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -36,6 +38,9 @@ public:
     void shutdown();
 
     bool load_world(const std::string& world_path_or_name, std::string* err_out = nullptr);
+    // For names that come from other people (a channel's topic, a portal): only a world that is in the
+    // V-Chat folder, never a path, which could lead anywhere, other computers included.
+    bool load_world_named(const std::string& world_name, std::string* err_out = nullptr);
     bool switch_renderer(RendererMode mode, std::string* err_out = nullptr);
 
     // Step one frame (input, network events, agent commands, scene tick, render).
@@ -71,12 +76,15 @@ private:
     void update_movement(float dt);
     void sync_irc_events();
     void handle_chat_command(const std::string& input);
+    IrcSession::ConnectParams connect_params() const;
+    void connect_from_settings();
     void activate_hotlink(int hotlink_idx);
+    void open_web_link(const std::string& address);
     void open_gamepad_if_available();
     RenderCamera active_camera() const;
     std::vector<AvatarBillboard> build_billboards() const;
     std::string build_state_json() const;
-    void handle_agent_command(const std::string& body_json, int& status_code, std::string& resp_json);
+    void handle_agent_command(const std::string& body_json, AgentReply& reply);
 
     ClientConfig cfg_;
     bool sdl_inited_ = false;
@@ -102,6 +110,19 @@ private:
     int hovered_hotlink_ = -1;
     std::string pending_topic_world_;
     std::mutex topic_mu_;
+
+    // On the way through a portal: we go once its channel has let us in.
+    struct Travel {
+        std::string channel;
+        std::string world;
+        std::optional<std::array<double, 6>> destination;
+        std::chrono::steady_clock::time_point until;
+    };
+    void arrive(const Travel& travel);
+    void stand_at(const std::array<double, 6>& destination);
+    std::optional<Travel> travel_;
+    std::optional<Travel> arrived_;             // the topic may still name another world for it
+    std::string travel_problem_;
 
     // Native SDL3 file/folder dialog + async archive import state
     AssetSetupUiState asset_setup_;

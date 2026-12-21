@@ -6,17 +6,12 @@
 #include "vchat/chatproto.hpp"
 #include "vchat/worldfolder.hpp"
 
-#include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstdint>
-#include <deque>
 #include <functional>
-#include <mutex>
+#include <memory>
 #include <optional>
 #include <string>
-#include <thread>
-#include <unordered_map>
 #include <vector>
 
 namespace openvchat {
@@ -48,6 +43,9 @@ struct ClientEvent {
     bool has_pos = false;
 };
 
+// One V-Chat presence on an IRC server. A thread of its own does everything that waits (looking up
+// the server, connecting, TLS, reading, and sending no faster than servers like), so every call here
+// returns at once unless it says that it waits. In a browser there are no threads: call pump().
 class IrcSession {
 public:
     IrcSession();
@@ -60,18 +58,31 @@ public:
         std::string server;
         int port = 6667;
         bool tls = false;
+        // Accept exactly this certificate (SHA-256, hex) even if nobody vouches for it.
+        std::string tls_pin;
         std::string password;
-        std::string nick = "Vespera";
+        std::string nick;                       // empty: a guest name
         std::string avatar = "Default.png";
         std::string worlds_root;
         std::string realname = "OpenVChat SDL3 Client";
+        std::string channel;                    // joined once the server has welcomed us
         bool utf8_chat = true;
         int timeout_ms = 15000;
     };
 
+    enum class Phase { Offline, Connecting, Online };
+
+    // Starts connecting. False, with a reason, if it cannot even begin. What comes of it shows in
+    // phase(), last_error() and the events.
+    bool start_connect(const ConnectParams& params, std::string* err_out = nullptr);
+    // The same, but waits for the outcome.
     bool connect(const ConnectParams& params, std::string* err_out = nullptr);
     void disconnect(const std::string& quit_msg = "Leaving");
 
+    // Asks for another channel ("#name" or "#name key"); the old one is left once the new one lets
+    // us in. A "joined" or "refused" event follows.
+    bool start_join(const std::string& channel, std::string* err_out = nullptr);
+    // The same, but waits for the outcome.
     bool join(const std::string& channel, int timeout_ms = 10000, std::string* err_out = nullptr);
     void leave_channel();
 
@@ -79,6 +90,7 @@ public:
     bool whisper(const std::string& target_nick, const std::string& text);
     bool send_gesture(const std::string& gesture_name);
     bool send_action(const std::string& action_text);
+    bool change_nick(const std::string& nick);
     void set_avatar(const std::string& avatar_file, const std::string& world_folder = "");
 
     // Updates our own place and broadcasts to the channel respecting V-Chat 2.0's
@@ -88,9 +100,17 @@ public:
     // Explicitly broadcast place now (e.g. after teleport/portal/join).
     void announce(const std::string& target = "");
 
+    // Sends what is due. Only needed in a browser, once a frame; elsewhere the thread does it.
+    void pump();
+
     // State inspection (thread-safe).
-    bool is_connected() const;
+    Phase phase() const;
+    bool is_connected() const { return phase() == Phase::Online; }
     bool is_joined() const;
+    bool is_joining() const;
+    std::string last_error() const;             // why the last connection failed or ended
+    std::string last_refusal() const;           // why the last channel would not have us
+    std::string untrusted_certificate() const;  // its SHA-256, when that is why connecting failed
     std::string nick() const;
     std::string server() const;
     int port() const;
@@ -101,23 +121,18 @@ public:
     std::vector<RemoteMember> members() const;
     std::vector<ClientEvent> events_since(uint64_t after_seq) const;
     uint64_t latest_event_seq() const;
+    // Adds something of our own to the events: a kind ("notice", "refused", "error") and its text.
+    void note(const std::string& kind, const std::string& words);
 
-    // Optional callback fired (on network thread or polled) when channel topic names a world.
+    // Called on the network thread when the channel's topic names a world.
     std::function<void(const std::string& world_name)> on_topic_world;
 
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
-
-    bool send_raw_line(const std::vector<uint8_t>& line, bool pace = true);
-    bool send_vchat(const std::string& target, const std::vector<uint8_t>& payload);
-    void read_loop();
-    void feed_incoming_bytes(const uint8_t* data, size_t len);
-    void handle_line(const std::vector<uint8_t>& line);
-    void handle_privmsg(const std::string& sender, const std::string& target,
-                        const std::vector<uint8_t>& body, bool is_notice);
-    uint16_t compute_avatar_extra(const std::string& avatar_file) const;
-    void push_event(ClientEvent ev);
 };
+
+// "Guest" and four digits, for people who have not chosen a name yet.
+std::string guest_nick();
 
 } // namespace openvchat

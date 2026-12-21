@@ -92,7 +92,10 @@ class OriginalsSetupTests(unittest.TestCase):
             self.assertGreaterEqual(res.report.sound_count, 1)
             vchat_bin = next(b for b in res.report.binaries if b.name == "vchat20.exe")
             self.assertEqual(vchat_bin.status, "unknown")  # stub doesn't match official SHA-256
-            self.assertEqual(originals.get_configured_root(config_path=cfg, auto_detect=False), str(dest.resolve()))
+            with mock.patch.dict(os.environ):
+                os.environ.pop("OPENVCHAT_ORIGINALS", None)
+                self.assertEqual(originals.get_configured_root(config_path=cfg, auto_detect=False),
+                                 str(dest.resolve()))
 
     def test_cli_and_mcp_use_shared_config(self):
         with tempfile.TemporaryDirectory() as td:

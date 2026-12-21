@@ -10,8 +10,10 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -26,13 +28,55 @@ void copy_str(char* dst, size_t cap, const std::string& src) {
     dst[n] = '\0';
 }
 
+#ifdef OPENVCHAT_HAS_IMGUI
+// ImGui's own font has little more than English letters, and people do not chat in English only. The
+// computer's fonts cover the rest: one from each group, the first for everything it has and the others
+// for what is still missing.
+void use_the_computers_fonts() {
+#if defined(_WIN32)
+    const char* windir = std::getenv("WINDIR");
+    const std::string folder = std::string(windir ? windir : "C:\\Windows") + "\\Fonts\\";
+    const std::vector<std::vector<std::string>> groups = {
+        {"segoeui.ttf", "tahoma.ttf", "arial.ttf"}, {"seguisym.ttf"}, {"seguiemj.ttf"},
+        {"msyh.ttc", "YuGothM.ttc", "msgothic.ttc"}, {"malgun.ttf"}};
+#elif defined(__APPLE__)
+    const std::string folder = "/System/Library/Fonts/";
+    const std::vector<std::vector<std::string>> groups = {
+        {"Supplemental/Arial.ttf", "Helvetica.ttc"}, {"Supplemental/Arial Unicode.ttf"}, {"Apple Symbols.ttf"}};
+#else
+    const std::string folder = "/usr/share/fonts/";
+    const std::vector<std::vector<std::string>> groups = {
+        {"truetype/dejavu/DejaVuSans.ttf", "dejavu-sans-fonts/DejaVuSans.ttf", "TTF/DejaVuSans.ttf",
+         "truetype/noto/NotoSans-Regular.ttf", "noto/NotoSans-Regular.ttf", "google-noto/NotoSans-Regular.ttf",
+         "truetype/liberation/LiberationSans-Regular.ttf"},
+        {"truetype/noto/NotoSansSymbols2-Regular.ttf", "noto/NotoSansSymbols2-Regular.ttf",
+         "google-noto/NotoSansSymbols2-Regular.ttf"},
+        {"truetype/ancient-scripts/Symbola_hint.ttf", "truetype/noto/NotoEmoji-Regular.ttf",
+         "google-noto-emoji/NotoEmoji-Regular.ttf"},
+        {"opentype/noto/NotoSansCJK-Regular.ttc", "noto-cjk/NotoSansCJK-Regular.ttc",
+         "google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc"}};
+#endif
+    ImGuiIO& io = ImGui::GetIO();
+    ImFontConfig fill_in;
+    std::error_code ec;
+    for (const auto& group : groups) {
+        for (const auto& name : group) {
+            if (!fs::is_regular_file(folder + name, ec)) continue;
+            fill_in.MergeMode = !io.Fonts->Fonts.empty();
+            if (io.Fonts->AddFontFromFileTTF((folder + name).c_str(), 16.0f, &fill_in)) break;
+        }
+    }
+    if (io.Fonts->Fonts.empty()) io.Fonts->AddFontDefault();
+}
+#endif
+
 } // namespace
 
 ClientUi::~ClientUi() {
     shutdown();
 }
 
-void ClientUi::init(bool headless) {
+void ClientUi::init(bool headless, const std::string& settings_folder) {
     headless_ = headless;
     if (headless_) return;
 #ifdef OPENVCHAT_HAS_IMGUI
@@ -40,8 +84,15 @@ void ClientUi::init(bool headless) {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    std::error_code ec;
+    fs::create_directories(settings_folder, ec);
+    layout_file_ = (fs::path(settings_folder) / "windows.ini").string();
+    io.IniFilename = layout_file_.c_str();
+    use_the_computers_fonts();
     ImGui::StyleColorsDark();
     initialized_ = true;
+#else
+    (void)settings_folder;
 #endif
 }
 
@@ -136,7 +187,7 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
         }
         if (ImGui::BeginMenu("Network")) {
             if (ImGui::MenuItem("Connect / Channel...", nullptr, show_connect_)) show_connect_ = !show_connect_;
-            if (irc.is_connected() && ImGui::MenuItem("Disconnect")) {
+            if (irc.phase() != IrcSession::Phase::Offline && ImGui::MenuItem("Disconnect")) {
                 if (cb.on_disconnect) cb.on_disconnect();
             }
             ImGui::EndMenu();
@@ -156,7 +207,8 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
         ImGui::Text("World: %s | %s | %s",
                     scene.loaded() ? scene.name().c_str() : "(none)",
                     active_renderer_name ? active_renderer_name : "?",
-                    irc.is_joined() ? irc.channel().c_str() : (irc.is_connected() ? "connected" : "offline"));
+                    irc.is_joined() ? irc.channel().c_str() : irc.is_connected() ? "connected"
+                        : irc.phase() == IrcSession::Phase::Connecting ? "connecting..." : "offline");
         ImGui::EndMainMenuBar();
     }
 
@@ -333,11 +385,23 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
                 cfg.channel = channel_buf_;
                 cfg.avatar = avatar_buf_;
                 if (cb.on_connect) cb.on_connect();
+                copy_str(nick_buf_, sizeof(nick_buf_), irc.nick());     // a guest name, if it was empty
             }
             ImGui::SameLine();
             if (irc.is_connected() && ImGui::Button("Join Channel")) {
                 cfg.channel = channel_buf_;
                 if (cb.on_join_channel) cb.on_join_channel(cfg.channel);
+            }
+            if (irc.phase() == IrcSession::Phase::Connecting) {
+                ImGui::TextDisabled("Connecting to %s...", irc.server().c_str());
+            } else if (irc.phase() == IrcSession::Phase::Offline && !irc.last_error().empty()) {
+                ImGui::TextWrapped("Not connected: %s.", irc.last_error().c_str());
+                if (!irc.untrusted_certificate().empty()) {
+                    ImGui::TextWrapped("Trust it only if that is what the server's owner says it should be.");
+                    if (ImGui::Button("Trust this certificate from now on") && cb.on_trust_certificate) {
+                        cb.on_trust_certificate();
+                    }
+                }
             }
         }
         ImGui::End();
