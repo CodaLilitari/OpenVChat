@@ -7,7 +7,7 @@ extension is written; one that a file has is reported as `transparent`.
 """
 from typing import Optional
 
-from ._binary import FormatError
+from ._binary import FormatError, check_picture_size
 from .png8 import IndexedImage
 
 
@@ -77,13 +77,20 @@ def _lzw_decode(data, min_size, count):
 
 
 def read(data) -> GifImage:
-    data = bytes(data)
+    try:
+        return _read(bytes(data))
+    except IndexError:
+        raise FormatError("the GIF is cut short")
+
+
+def _read(data) -> GifImage:
     if data[:6] not in (b"GIF87a", b"GIF89a"):
         raise FormatError("not a GIF file")
     width = int.from_bytes(data[6:8], "little")
     height = int.from_bytes(data[8:10], "little")
     packed, background = data[10], data[11]
     pos = 13
+    check_picture_size(width, height)
     palette = []
     if packed & 0x80:
         n = 2 << (packed & 7)
@@ -102,6 +109,7 @@ def read(data) -> GifImage:
             left, top, w, h = (int.from_bytes(data[pos + i:pos + i + 2], "little") for i in (0, 2, 4, 6))
             flags = data[pos + 8]
             pos += 9
+            check_picture_size(w, h)
             local = palette
             if flags & 0x80:
                 n = 2 << (flags & 7)

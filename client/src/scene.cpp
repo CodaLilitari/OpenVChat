@@ -384,6 +384,11 @@ bool WorldScene::load(const std::string& world_path,
 
             for (const auto& face : mesh.faces) {
                 if (face.vertices.size() < 3) continue;
+                // A damaged or hostile world can name vertices that are not there.
+                if (std::any_of(face.vertices.begin(), face.vertices.end(),
+                                [&](uint16_t v) { return v >= mesh.vertices.size(); })) {
+                    continue;
+                }
                 DrawBatch& batch = get_batch(face.surface, face.flags);
                 const auto fnorm = compute_face_normal(mesh, face);
 
@@ -395,7 +400,6 @@ bool WorldScene::load(const std::string& world_path,
                 const uint32_t base_v = static_cast<uint32_t>(batch.vertices.size());
                 for (size_t c = 0; c < face.vertices.size(); ++c) {
                     const uint16_t vi = face.vertices[c];
-                    if (vi >= mesh.vertices.size()) continue;
                     Vertex v;
                     v.x = mesh.vertices[vi][0].value();
                     v.y = mesh.vertices[vi][1].value();

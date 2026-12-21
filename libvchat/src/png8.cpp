@@ -36,7 +36,8 @@ uint8_t paeth(int a, int b, int c) {
     return static_cast<uint8_t>((pb <= pc) ? b : c);
 }
 
-std::vector<uint8_t> zlib_decompress_all(const uint8_t* src, size_t src_len) {
+// Inflates at most `limit` bytes: a small file must not be able to fill the memory.
+std::vector<uint8_t> zlib_decompress_up_to(const uint8_t* src, size_t src_len, size_t limit) {
     z_stream strm{};
     if (inflateInit(&strm) != Z_OK) {
         throw FormatError("zlib inflateInit failed");
@@ -47,15 +48,16 @@ std::vector<uint8_t> zlib_decompress_all(const uint8_t* src, size_t src_len) {
     std::vector<uint8_t> out;
     uint8_t chunk[32768];
     int ret = Z_OK;
-    while (ret == Z_OK) {
+    while (ret == Z_OK && out.size() < limit) {
+        const size_t room = std::min(sizeof(chunk), limit - out.size());
         strm.next_out = chunk;
-        strm.avail_out = sizeof(chunk);
+        strm.avail_out = static_cast<uInt>(room);
         ret = inflate(&strm, Z_NO_FLUSH);
         if (ret != Z_OK && ret != Z_STREAM_END) {
             inflateEnd(&strm);
             throw FormatError("zlib inflate failed (" + std::to_string(ret) + ")");
         }
-        const size_t have = sizeof(chunk) - strm.avail_out;
+        const size_t have = room - strm.avail_out;
         out.insert(out.end(), chunk, chunk + have);
     }
     inflateEnd(&strm);
@@ -95,7 +97,7 @@ ParsedChunks parse_png_chunks(const uint8_t* data, size_t size) {
     ParsedChunks parsed;
     size_t pos = 8;
     bool saw_iend = false;
-    while (pos + 8 <= size) {
+    while (size - pos >= 12) {   // length, kind and checksum; less than that cannot be a chunk
         const uint32_t length = read_be32(data + pos);
         const char* kind_ptr = reinterpret_cast<const char*>(data + pos + 4);
         std::string kind(kind_ptr, 4);
@@ -150,6 +152,7 @@ ParsedChunks parse_png_chunks(const uint8_t* data, size_t size) {
     if (!parsed.has_ihdr) {
         throw FormatError("the PNG has no IHDR chunk");
     }
+    check_picture_size(parsed.width, parsed.height);
     return parsed;
 }
 
@@ -290,7 +293,9 @@ IndexedImage read(const uint8_t* data, size_t size) {
     if (parsed.interlace != 0) {
         throw FormatError("interlaced PNGs are not supported");
     }
-    const std::vector<uint8_t> raw = zlib_decompress_all(parsed.idat.data(), parsed.idat.size());
+    const std::vector<uint8_t> raw = zlib_decompress_up_to(
+        parsed.idat.data(), parsed.idat.size(),
+        (static_cast<size_t>(parsed.width) + 1) * parsed.height);
     IndexedImage img;
     img.width = parsed.width;
     img.height = parsed.height;
@@ -377,7 +382,6 @@ RgbaImage read_rgba(const uint8_t* data, size_t size) {
     if (parsed.depth != 8 || parsed.interlace != 0) {
         throw FormatError("unsupported PNG format for RGBA loader (requires 8-bit non-interlaced)");
     }
-    const std::vector<uint8_t> raw = zlib_decompress_all(parsed.idat.data(), parsed.idat.size());
     size_t bpp = 0;
     switch (parsed.colour_type) {
         case 0: bpp = 1; break;  // grayscale
@@ -387,6 +391,9 @@ RgbaImage read_rgba(const uint8_t* data, size_t size) {
         case 6: bpp = 4; break;  // RGBA
         default: throw FormatError("unsupported PNG colour type");
     }
+    const std::vector<uint8_t> raw = zlib_decompress_up_to(
+        parsed.idat.data(), parsed.idat.size(),
+        (static_cast<size_t>(parsed.width) * bpp + 1) * parsed.height);
     const std::vector<uint8_t> unpacked = unfilter_scanlines(raw, parsed.width, parsed.height, bpp);
     const size_t count = static_cast<size_t>(parsed.width) * parsed.height;
     RgbaImage out;

@@ -12,7 +12,7 @@ have reads and writes back byte for byte.
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
-from ._binary import FormatError, Reader, Writer
+from ._binary import MAX_FRAME_DEPTH, FormatError, Reader, Writer
 
 STAMP = b"WDBV"
 VERSION = 4
@@ -201,7 +201,9 @@ def _count(write, n, what, limit=0xFFFF):
     write(n)
 
 
-def _read_frame(r):
+def _read_frame(r, depth=0):
+    if depth >= MAX_FRAME_DEPTH:
+        raise FormatError(f"frames are nested more than {MAX_FRAME_DEPTH} deep")
     frame = Frame(name=r.str8())
     frame.transform = r.f32s(16)
     frame.velocity = r.f32s(3)
@@ -212,7 +214,7 @@ def _read_frame(r):
         light = Light(type=r.u16(), padding=r.take(2), colour=r.u32())
         light.constant, light.linear, light.quadratic, light.penumbra, light.umbra = r.f32s(5)
         frame.lights.append(light)
-    frame.children = [_read_frame(r) for _ in range(r.u16())]
+    frame.children = [_read_frame(r, depth + 1) for _ in range(r.u16())]
     return frame
 
 

@@ -63,7 +63,7 @@ Keystream::Keystream(const uint8_t* seed, size_t len) : state_(kSeed) {
             break;
         }
         const int32_t sb = static_cast<int8_t>(seed[i]);
-        state_ = static_cast<uint32_t>(static_cast<int32_t>(state_) + sb);
+        state_ += static_cast<uint32_t>(sb);
         state_ = (state_ << 7) | (state_ >> 25);
     }
     state_ = step_state(state_);

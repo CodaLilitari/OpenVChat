@@ -17,6 +17,19 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// Worlds and avatars come from strangers, so nothing in a file may ask for more than it can
+// plausibly need. V-Chat's largest texture has 1.2 million pixels and its deepest world nests
+// 7 frames; these limits sit far above that and leave room for HD packs (8192 x 8192).
+constexpr uint64_t kMaxPicturePixels = 1ull << 26;
+constexpr int kMaxFrameDepth = 64;
+
+inline void check_picture_size(uint64_t width, uint64_t height) {
+    if (width > kMaxPicturePixels || height > kMaxPicturePixels || width * height > kMaxPicturePixels) {
+        throw FormatError("a picture of " + std::to_string(width) + " x " + std::to_string(height) +
+                          " is larger than this reader accepts");
+    }
+}
+
 // Bit-exact IEEE-754 32-bit float. Preserves raw bit patterns (including NaN
 // payloads and -0.0) across read/write round-trips.
 struct F32 {

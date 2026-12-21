@@ -215,6 +215,7 @@ GifImage read(const uint8_t* data, size_t size) {
     const uint8_t packed = data[10];
     const uint8_t background = data[11];
     size_t pos = 13;
+    check_picture_size(width, height);
 
     std::vector<png8::RGB> global_pal;
     if (packed & 0x80u) {
@@ -249,6 +250,7 @@ GifImage read(const uint8_t* data, size_t size) {
             const uint16_t h = read_le16(data + pos + 6);
             const uint8_t flags = data[pos + 8];
             pos += 9;
+            check_picture_size(w, h);
 
             std::vector<png8::RGB> local_pal = global_pal;
             if (flags & 0x80u) {
@@ -275,7 +277,7 @@ GifImage read(const uint8_t* data, size_t size) {
             if (pixels.size() < expected) {
                 pixels.resize(expected, 0);
             }
-            if (flags & 0x40u) {
+            if ((flags & 0x40u) && expected > 0) {
                 std::vector<uint8_t> ordered(expected, 0);
                 static constexpr int kStarts[4] = {0, 4, 2, 1};
                 static constexpr int kSteps[4] = {8, 8, 4, 2};
@@ -292,7 +294,7 @@ GifImage read(const uint8_t* data, size_t size) {
 
             const uint8_t bg = (background < std::max<size_t>(local_pal.size(), 1)) ? background : 0;
             std::vector<uint8_t> canvas(static_cast<size_t>(width) * height, bg);
-            for (uint16_t y = 0; y < h; ++y) {
+            for (uint16_t y = 0; y < h && w > 0; ++y) {
                 if (static_cast<uint32_t>(top) + y < height && left < width) {
                     const size_t copy_w = std::min<size_t>(w, width - left);
                     std::memcpy(canvas.data() + static_cast<size_t>(top + y) * width + left,

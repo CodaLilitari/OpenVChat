@@ -91,7 +91,7 @@ Mesh read_mesh(BinaryReader& r) {
     const uint8_t* fptr = r.take(face_bytes);
     BinaryReader fdata(fptr, face_bytes, "face data");
     const bool has_normals = !mesh.normals.empty();
-    mesh.faces.reserve(face_count);
+    mesh.faces.reserve(std::min<size_t>(face_count, face_bytes / 4));
     while (true) {
         const uint16_t corners = fdata.u16();
         if (corners == 0) {
@@ -218,7 +218,15 @@ void write_mesh(BinaryWriter& w, const Mesh& mesh) {
     }
 }
 
-Frame read_frame(BinaryReader& r) {
+// Counts come from the file, so reserve only what the bytes that are left could hold.
+size_t plausible(size_t count, const BinaryReader& r, size_t bytes_each) {
+    return std::min(count, r.remaining() / bytes_each);
+}
+
+Frame read_frame(BinaryReader& r, int depth = 0) {
+    if (depth >= kMaxFrameDepth) {
+        throw FormatError("frames are nested more than " + std::to_string(kMaxFrameDepth) + " deep");
+    }
     Frame frame;
     frame.name = r.str8();
     for (size_t i = 0; i < 16; ++i) {
@@ -233,13 +241,13 @@ Frame read_frame(BinaryReader& r) {
     frame.rotation_angle = r.f32();
 
     const uint16_t mcount = r.u16();
-    frame.meshes.reserve(mcount);
+    frame.meshes.reserve(plausible(mcount, r, 11));
     for (uint16_t i = 0; i < mcount; ++i) {
         frame.meshes.push_back(read_mesh(r));
     }
 
     const uint16_t lcount = r.u16();
-    frame.lights.reserve(lcount);
+    frame.lights.reserve(plausible(lcount, r, 28));
     for (uint16_t i = 0; i < lcount; ++i) {
         Light light;
         light.type = r.u16();
@@ -255,9 +263,9 @@ Frame read_frame(BinaryReader& r) {
     }
 
     const uint16_t ccount = r.u16();
-    frame.children.reserve(ccount);
+    frame.children.reserve(plausible(ccount, r, 99));
     for (uint16_t i = 0; i < ccount; ++i) {
-        frame.children.push_back(read_frame(r));
+        frame.children.push_back(read_frame(r, depth + 1));
     }
     return frame;
 }

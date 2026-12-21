@@ -567,6 +567,64 @@ void test_worldfolder_and_rgba() {
     g_passed++;
 }
 
+// Files made to hurt the reader: each one must be refused, not crash it or eat the memory.
+void test_hostile_files() {
+    auto be32 = [](std::vector<uint8_t>& out, uint32_t v) {
+        for (int shift = 24; shift >= 0; shift -= 8) out.push_back(static_cast<uint8_t>(v >> shift));
+    };
+    // A PNG that ends inside a chunk header, whose length says to read far past the end.
+    {
+        vchat::png8::IndexedImage tiny;
+        tiny.width = tiny.height = 1;
+        tiny.pixels = {0};
+        tiny.palette = {{0, 255, 0}};
+        const auto good = vchat::png8::write(tiny);
+        for (size_t keep = 8; keep < good.size(); ++keep) {
+            std::vector<uint8_t> cut(good.begin(), good.begin() + static_cast<std::ptrdiff_t>(keep));
+            CHECK_THROWS(vchat::png8::read(cut));
+            CHECK_THROWS(vchat::png8::read_rgba(cut));
+        }
+        std::vector<uint8_t> bad(good.begin(), good.begin() + 33);   // the signature and IHDR
+        be32(bad, 0x7FFFFFF0u);
+        bad.insert(bad.end(), {'I', 'D', 'A', 'T'});
+        CHECK_THROWS(vchat::png8::read(bad));
+    }
+    // Pictures that claim to be enormous.
+    {
+        const std::vector<uint8_t> gif = {
+            'G', 'I', 'F', '8', '9', 'a', 0xFF, 0xFF, 0xFF, 0xFF, 0x80, 0, 0, 0, 0, 0, 255, 255, 255,
+            0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0, 0x3B};
+        CHECK_THROWS(vchat::gif::read(gif));
+        CHECK_THROWS(vchat::check_picture_size(65535, 65535));
+        CHECK_THROWS(vchat::check_picture_size(0xFFFFFFFFu, 0xFFFFFFFFu));
+        vchat::check_picture_size(8192, 8192);
+    }
+    // A GIF whose picture is empty.
+    {
+        const std::vector<uint8_t> gif = {
+            'G', 'I', 'F', '8', '9', 'a', 1, 0, 1, 0, 0x80, 0, 0, 0, 0, 0, 255, 255, 255,
+            0x2C, 0, 0, 0, 0, 0, 0, 0, 0, 0x40, 2, 0, 0x3B};
+        const auto g = vchat::gif::read(gif);
+        CHECK_EQ(g.image.pixels.size(), size_t(1));
+    }
+    // Frames nested without end, and one level inside the limit.
+    {
+        auto nested = [](int depth) {
+            vchat::wdb::World w = sample_world();
+            w.root = vchat::wdb::Frame{};
+            vchat::wdb::Frame* at = &w.root;
+            for (int i = 1; i < depth; ++i) {
+                at->children.resize(1);
+                at = &at->children[0];
+            }
+            return w.to_bytes();
+        };
+        (void)vchat::wdb::read(nested(vchat::kMaxFrameDepth));
+        CHECK_THROWS(vchat::wdb::read(nested(vchat::kMaxFrameDepth + 1)));
+    }
+    g_passed++;
+}
+
 void test_originals_if_set() {
     const char* env_root = std::getenv("OPENVCHAT_ORIGINALS");
     if (!env_root || !*env_root) {
@@ -578,7 +636,7 @@ void test_originals_if_set() {
     size_t timeline_checks = 0;
     const auto expected_timeline = vchat::avatar::timeline_bytes();
 
-    for (const auto& entry : fs::recursive_directory_iterator(root)) {
+    for (const auto& entry : fs::recursive_directory_iterator(root, fs::directory_options::follow_directory_symlink)) {
         if (!entry.is_regular_file()) continue;
         const std::string p = entry.path().string();
         const std::string name = vchat::ascii_lower(entry.path().filename().string());
@@ -655,6 +713,7 @@ int main() {
     test_gif();
     test_chatproto();
     test_worldfolder_and_rgba();
+    test_hostile_files();
     test_originals_if_set();
 
     std::cout << "libvchat tests: " << g_passed << " suites passed, " << g_failed << " failed\n";

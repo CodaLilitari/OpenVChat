@@ -13,7 +13,7 @@ import zlib
 from dataclasses import dataclass
 
 from . import gif, png8
-from ._binary import FormatError
+from ._binary import FormatError, inflate
 
 GREEN = (0, 255, 0)
 
@@ -206,7 +206,7 @@ def read_png(data):
     header, palette, trns, idat = None, [], None, bytearray()
     for kind, body in png8._chunks(bytes(data)):
         if kind == "IHDR":
-            header = struct.unpack(">IIBBBBB", body)
+            header = png8.unpack_header(body)
         elif kind == "PLTE":
             palette = [tuple(body[i:i + 3]) for i in range(0, len(body) - 2, 3)]
         elif kind == "tRNS":
@@ -219,9 +219,15 @@ def read_png(data):
     if colour_type not in _CHANNELS or depth not in (1, 2, 4, 8, 16):
         raise FormatError(f"unsupported PNG (bit depth {depth}, colour type {colour_type})")
     channels = _CHANNELS[colour_type]
-    raw = zlib.decompress(bytes(idat))
-    out = Image.blank(width, height)
     passes = _ADAM7 if interlace else ((0, 0, 1, 1),)
+    needed = 0                               # what the filtered rows of every pass add up to
+    for x0, y0, dx, dy in passes:
+        pw, ph = max(0, (width - x0 + dx - 1) // dx), max(0, (height - y0 + dy - 1) // dy)
+        needed += ph * (1 + (pw * channels * depth + 7) // 8) if pw else 0
+    raw = inflate(idat, needed)
+    if len(raw) < needed:
+        raise FormatError("the image data is cut short")
+    out = Image.blank(width, height)
     pos = 0
     grey_scale = 255 // ((1 << depth) - 1) if colour_type in (0, 4) and depth < 8 else 1
     key = None

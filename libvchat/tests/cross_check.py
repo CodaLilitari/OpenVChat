@@ -121,7 +121,7 @@ def check_originals(tool):
     counts = {"wdb": 0, "pal": 0, "hotlinks": 0, "avatar": 0, "gif": 0, "vwp": 0}
     with tempfile.TemporaryDirectory() as tmp:
         out_path = os.path.join(tmp, "rt.bin")
-        for folder, _, names in os.walk(root):
+        for folder, _, names in os.walk(root, followlinks=True):
             for name in sorted(names):
                 path = os.path.join(folder, name)
                 low = name.lower()
@@ -164,6 +164,7 @@ def check_originals(tool):
                     assert out[0] == f"{py_g.width} {py_g.height} {len(py_g.palette)} {tr}", f"gif hdr mismatch: {path}"
                     assert out[1] == f"{fnv64(bytes(py_g.pixels))} {fnv64(pal_bytes)}", f"gif px mismatch: {path}"
                     counts["gif"] += 1
+    assert counts["wdb"] or counts["avatar"], f"no V-Chat files under OPENVCHAT_ORIGINALS={root}"
     print(f"cross_check: synthetic + originals PASS {counts}")
 
 

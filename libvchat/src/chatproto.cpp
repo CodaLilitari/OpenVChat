@@ -49,7 +49,7 @@ std::vector<uint8_t> private_keystream(const std::string& nick,
     auto feed = [&](const uint8_t* bytes, size_t len) {
         for (size_t i = 0; i < len; ++i) {
             const int32_t sb = static_cast<int8_t>(bytes[i]);
-            state = static_cast<uint32_t>(static_cast<int32_t>(state) + sb);
+            state += static_cast<uint32_t>(sb);
         }
     };
     feed(reinterpret_cast<const uint8_t*>(nick.data()), nick.size());

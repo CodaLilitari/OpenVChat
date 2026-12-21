@@ -1,10 +1,33 @@
 """Little-endian readers and writers shared by the format modules."""
 import math
 import struct
+import zlib
 
 
 class FormatError(ValueError):
     """The data does not follow the format."""
+
+
+# Worlds and avatars come from strangers, so nothing in a file may ask for more than it can
+# plausibly need. V-Chat's largest texture has 1.2 million pixels and its deepest world nests
+# 7 frames; these limits sit far above that and leave room for HD packs (8192 x 8192).
+MAX_PICTURE_PIXELS = 1 << 26
+MAX_FRAME_DEPTH = 64
+
+
+def check_picture_size(width, height):
+    if width * height > MAX_PICTURE_PIXELS:
+        raise FormatError(f"a picture of {width} x {height} is larger than this reader accepts")
+
+
+def inflate(data, limit):
+    """Decompresses at most limit bytes: a small file must not be able to fill the memory."""
+    if limit <= 0:
+        return b""
+    try:
+        return zlib.decompressobj().decompress(bytes(data), limit)
+    except zlib.error as error:
+        raise FormatError(f"the image data is damaged: {error}")
 
 
 class F32(float):

@@ -8,7 +8,7 @@ import zlib
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
-from ._binary import FormatError
+from ._binary import FormatError, check_picture_size, inflate
 
 SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
@@ -56,6 +56,15 @@ def _chunks(data):
     raise FormatError("the PNG has no IEND chunk")
 
 
+def unpack_header(body):
+    """The IHDR fields, once the size they claim is one we would hold."""
+    if len(body) != 13:
+        raise FormatError("the PNG's IHDR chunk has the wrong length")
+    header = struct.unpack(">IIBBBBB", body)
+    check_picture_size(header[0], header[1])
+    return header
+
+
 def _paeth(a, b, c):
     p = a + b - c
     pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
@@ -70,7 +79,7 @@ def read(data) -> IndexedImage:
     for kind, body in _chunks(bytes(data)):
         kinds.append(kind)
         if kind == "IHDR":
-            header = struct.unpack(">IIBBBBB", body)
+            header = unpack_header(body)
         elif kind == "PLTE":
             if len(body) % 3:
                 raise FormatError("the palette's length is not a multiple of 3")
@@ -86,8 +95,8 @@ def read(data) -> IndexedImage:
         raise FormatError(f"not an 8-bit palette image (bit depth {depth}, colour type {colour_type})")
     if interlace:
         raise FormatError("interlaced PNGs are not supported")
-    raw = zlib.decompress(bytes(idat))
     stride = width + 1
+    raw = inflate(idat, stride * height)
     if len(raw) < stride * height:
         raise FormatError("the image data is cut short")
     pixels = bytearray(width * height)
