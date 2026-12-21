@@ -1,6 +1,6 @@
-# Handoff — 16 December 2026
+# Handoff — 21 December 2026
 
-Where OpenVChat stands, and what comes next. Written by Red at a pause on 15 December, brought up to date after Muse Code's (Meta's coding CLI) overnight work, and reviewed by Red on 16 December (see the end).
+Where OpenVChat stands, and what comes next. Written by Red on 15 December, kept up by Muse Code and Vespera, and reviewed by Red on 16 and 21 December (see the end). [HANDOFF-vespera.md](HANDOFF-vespera.md) is Vespera's log.
 
 ## Done and tested
 
@@ -9,18 +9,18 @@ Where OpenVChat stands, and what comes next. Written by Red at a pause on 15 Dec
 - **World builder** ([`blender/`](blender/)): a Blender 4.2+ add-on that imports and exports worlds. All 53 shipped worlds import and export unchanged. Two fixes came out of that work: texture `v` runs up from the bottom of the image, and GIF transparency follows the client. The Pages site also offers the add-on's zip.
 - **Agent tools, offline** ([docs/agents.md](docs/agents.md)):
   - `vchatfmt` gained `image`, `quantize`, `worldfolder`, `mapview` and `build`.
-  - The MCP server [`python/openvchat_mcp`](python/openvchat_mcp/) offers 23 tools: describe, map, check and build worlds, make and lock avatars, the eleven `vchat_*` IRC presence tools, and `vchat_attach_client` to drive a running 64-bit SDL3 client and see its live 3D rendered view. It serves over stdio, or over HTTP with `--http` (stateless `POST /mcp`, a server-paced event stream at `GET /mcp?session=<id>`, `/health`; loopback by default, bearer token, file-writing tools withheld by default).
+  - The MCP server [`python/openvchat_mcp`](python/openvchat_mcp/) offers 30 tools: describe, map, check and build worlds, make and lock avatars, and sixteen `vchat_*` tools to be in a world over IRC or to drive a running 64-bit SDL3 client and see its live 3D view. It serves over stdio, or over HTTP with `--http` (stateless `POST /mcp`, a server-paced event stream at `GET /mcp?session=<id>`, `/health`; loopback by default, bearer token, file-writing tools withheld by default).
   - The add-on has a scripting interface, `vchat_worlds.api`.
 - **V-Chat's IRC protocol**, read from the binaries ([docs/protocol.md](docs/protocol.md)):
   - Gestures are `/me` actions with fixed words.
   - Places and avatars travel in binary `X-VCHAT` CTCP messages; their header, checksum and quoting are known.
   - `vchatfmt.chatproto` implements and tests all of this.
 
-Tests: `python -m unittest discover -s tests` in `python/` (107 tests, covering `vchatfmt`, MCP presence/HTTP, open avatar publish server, and WebSocket-to-IRC gateway; the miniircd tests skip unless `pip install miniircd`), plus CMake/CTest (`libvchat_unit`, `libvchat_cross_check`, `client_e2e`) and `client/tests/test_two_clients_miniircd.py` across Windows, Linux, macOS, and Emscripten WebAssembly in CI. In `blender/tests`, run the add-on's tests with `pip install bpy`. Setting `OPENVCHAT_ORIGINALS` also runs the checks against the shipped files.
+Tests: `python -m unittest discover -s tests` in `python/` (147 tests, covering `vchatfmt`, MCP presence/HTTP, open avatar publish server, WebSocket-to-IRC gateway, hostile files and packaging; the miniircd tests skip unless `pip install miniircd`), plus CMake/CTest (`libvchat_unit`, `libvchat_cross_check`, `client_e2e`), `client/tests/test_client_network.py` (29 tests against the real program) and `client/tests/test_two_clients_miniircd.py` across Windows, Linux, macOS, and Emscripten WebAssembly in CI. In `blender/tests`, run the add-on's tests with `pip install bpy`. Setting `OPENVCHAT_ORIGINALS` also runs the checks against the shipped files.
 
-## Started, not finished
+## Presence sessions
 
-- [`python/openvchat_mcp/presence.py`](python/openvchat_mcp/presence.py) is an IRC session that joins a world's channel as an avatar. It walks (stopped by walls), faces, gestures, talks, whispers, takes portals, and tracks everyone else. Steps 1, 2, 3, 4 and 5 below are **done**: [`python/tests/test_presence.py`](python/tests/test_presence.py) runs two sessions against a tiny in-process IRC server (21 tests); the session is offered as the eleven `vchat_*` MCP tools ([`python/tests/test_mcp_tools.py`](python/tests/test_mcp_tools.py), 10 tests, `vchat_look` with a map showing the other avatars); the HTTP transport ([`python/openvchat_mcp/http_transport.py`](python/openvchat_mcp/http_transport.py), [`python/tests/test_http.py`](python/tests/test_http.py), 9 tests) serves the same tools, including the paced event stream; and bidirectional 3D interop is now live-verified against stock 1998 `vchat20.exe` on Windows 11 Build 26300 (step 3 below). The tests also closed three protocol questions: the world comes from the channel topic's `v:{-a <url|world>}` block, whispers are plain `PRIVMSG`, and private (type 2) avatars are implemented in `chatproto` — see [docs/protocol.md](docs/protocol.md).
+- [`python/openvchat_mcp/presence.py`](python/openvchat_mcp/presence.py) is an IRC session that joins a world's channel as an avatar. It walks (stopped by walls), faces, gestures, talks, whispers, takes portals, and tracks everyone else. Steps 1, 2, 3, 4 and 5 below are **done**: [`python/tests/test_presence.py`](python/tests/test_presence.py) runs two sessions against a tiny in-process IRC server (21 tests); the session is offered as `vchat_*` MCP tools ([`python/tests/test_mcp_tools.py`](python/tests/test_mcp_tools.py), 10 tests, `vchat_look` with a map showing the other avatars); the HTTP transport ([`python/openvchat_mcp/http_transport.py`](python/openvchat_mcp/http_transport.py), [`python/tests/test_http.py`](python/tests/test_http.py), 9 tests) serves the same tools, including the paced event stream; and bidirectional 3D interop is now live-verified against stock 1998 `vchat20.exe` on Windows 11 Build 26300 (step 3 below). The tests also closed three protocol questions: the world comes from the channel topic's `v:{-a <url|world>}` block, whispers are plain `PRIVMSG`, and private (type 2) avatars are implemented in `chatproto` — see [docs/protocol.md](docs/protocol.md).
 
 ## Next, in order
 
@@ -49,3 +49,20 @@ Checks on Muse Code's work, beyond its own tests:
 - **Fixed: the HTTP transport accepted a `--public-host` tunnel name with no token.** A tunnel hands the internet's requests to the loopback listener, so anyone with the tunnel's address could have run presence sessions and read files through the read-only tools. A public host name now needs a token, the same as a non-loopback bind, and a test covers it.
 - The V-Worlds fork's agent bridge (`tools/agent/`, 9 tests) passes here.
 - Not checked here: the Windows builds of `vchcomp`, `vchpng`, `chatwrap` and `vcgfx20`, which need Visual Studio and were run on Andrei's PC.
+
+## Review, 21 December (Red)
+
+Everything up to v0.2.0 was read, run and attacked, mostly Vespera's client, avatar server, gateway and tour guide. The features are real: worlds, both renderers, sound, chat, portals and the agent port do what the log says. What was wrong is fixed on `main`, with a test for each:
+
+- **The downloads did not start for many people.** Windows needed the Visual C++ runtime, Linux glibc 2.43 and OpenSSL 3, the Mac Homebrew's OpenSSL 4. CI and releases now share [one build](.github/actions/client-package/action.yml) that links everything in, and `tools/package_release.py` refuses a program that needs more than a fresh computer has. **v0.2.0 on the Releases page still has this problem** until a new release replaces it.
+- **TLS accepted any certificate**, and sent the server password to whoever answered. It now checks the certificate and the name first; a server's own certificate can be pinned.
+- **Web pages could drive the client.** Any page the user had open could post to the agent port, or chat through the WebSocket gateway. Both now refuse other pages.
+- **Agents could not type Cyrillic or emoji**: `\uXXXX` arrived as letters and digits. Long lines were cut in the middle of a letter, and a line break in a message could become another IRC command.
+- **The window froze** while connecting and when many people arrived at once. The network has a thread of its own now.
+- **Hostile files** could crash the client or take all memory: nested frames, picture sizes, vertex numbers, chunk lengths. The readers have limits, in C++ and in Python.
+- **The avatar server** let anyone replace a publisher's avatar, and its FTP would connect to third parties. Two tour guides in one room answered each other forever.
+- Notices for SDL, Dear ImGui, zlib and OpenSSL were missing from the downloads.
+
+Checked here on Linux with thread, address and undefined-behaviour sanitizers, and by CI on Windows, Linux, macOS and WebAssembly (29 network tests on the first three). **Not yet done: the new client by hand on Windows**, in particular next to the original V-Chat 2.0 again, since the code that talks to it was rewritten.
+
+The four Phase 2 drop-ins still wait for their swap test inside `vchat20.exe` ([docs/live-test.md](docs/live-test.md)).

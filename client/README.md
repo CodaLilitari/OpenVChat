@@ -2,6 +2,18 @@
 
 Standalone 64-bit multi-platform V-Chat 2.0 client built on `libvchat` and SDL3 (Lanes B & C).
 
+## Downloads
+
+[Releases](https://github.com/CodaLilitari/OpenVChat/releases) have a zip for each system, and an installer for Windows. `SHA256SUMS.txt` lists their checksums. Everything the programs use is linked in, so they start on a computer with nothing else installed:
+
+| System | Needs |
+| --- | --- |
+| Windows | Windows 10 or 11, 64-bit |
+| Linux | x86-64 with glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 and later |
+| Mac | Apple silicon, macOS 14 or newer |
+
+The programs are not signed. Windows SmartScreen says so once: **More info**, then **Run anyway**. macOS refuses until you allow it under **System Settings → Privacy & Security**, or run `xattr -d com.apple.quarantine openvchat-client`.
+
 ## Architecture
 
 - **Windowing, Input, Audio:** SDL3 (resizable High-DPI windows, keyboard, mouse look & object picking, gamepad support, and SDL3 multi-stream WAV mixing driven by each world's `Sounds/sound.htm` MediaGraph).
@@ -12,9 +24,9 @@ Standalone 64-bit multi-platform V-Chat 2.0 client built on `libvchat` and SDL3 
 - **Renderer Interface (`IRenderer`) with two backends** (switchable live with `F2` or `--renderer classic|modern`):
   - **Classic (`ClassicRenderer`):** Software rasterizer faithful to V-Chat 2.0 (`vcgfx20.dll`): nearest-neighbor texture sampling, `world.pal` 256-colour quantization, and all four `.wdb` drawing qualities (`0` wireframe, `1` unlit, `2` flat-shaded lit, `3+` Gouraud-shaded lit).
   - **Modern (`ModernRenderer`):** **SDL3 GPU API** (`SDL_GPUDevice`, SPIR-V on Vulkan / SM 5.1 DXBC on Direct3D 12 / MSL on Metal) with linear filtering, MSAA (up to 4×), hardware depth buffer, High-DPI scaling, and optional 32-bit RGBA PNG HD texture & avatar pack overrides (`--hd-pack <dir>`) that fall back cleanly to the user's original V-Chat GIF/PNG assets.
-- **Networking (`IrcSession`):** Full C++17 port of V-Chat 2.0's IRC protocol (`X-VCHAT` places, public & scrambled private `.vwp` avatars with `pwChecksum`, dual-level CTCP quoting, `/me` gesture actions, adaptive 1000–8000 ms place pacing with `PING`/`PONG` RTT, channel topic `v:{-a <url|world>}` auto-world loading including `world.adf` URLs — live-verified interoperating with real 1998 `vchat20.exe` in [../docs/live-test.md](../docs/live-test.md)), plus optional **IRC over TLS** (port 6697 via OpenSSL), **UTF-8 / CP1252 dual-compatible chat**, and **Emscripten WebSocket transport** via [`tools/ws_irc_gateway.py`](../tools/ws_irc_gateway.py).
+- **Networking (`IrcSession`):** Full C++17 port of V-Chat 2.0's IRC protocol (`X-VCHAT` places, public & scrambled private `.vwp` avatars with `pwChecksum`, dual-level CTCP quoting, `/me` gesture actions, adaptive 1000–8000 ms place pacing with `PING`/`PONG` RTT, channel topic `v:{-a <url|world>}` auto-world loading including `world.adf` URLs — live-verified interoperating with real 1998 `vchat20.exe` in [../docs/live-test.md](../docs/live-test.md)), plus **IRC over TLS** (see below), **UTF-8 / CP1252 dual-compatible chat**, and **Emscripten WebSocket transport** via [`tools/ws_irc_gateway.py`](../tools/ws_irc_gateway.py).
 - **Accessibility (`AccessibilityManager`):** Cross-platform async text-to-speech (`--tts`: Windows SAPI, macOS `say`, Linux `spd-say`/`espeak-ng`, browser Web Speech API + ARIA `aria-live="polite"`), gesture narration in text (`"Alice waves."`, etc., on by default), arrival/world announcements, optional `--sr-transcript <file>` UTF-8 screen-reader feed, high-contrast theme (`--high-contrast`), UI font scaling (`--ui-scale`), and an Accessible Transcript window.
-- **Agent Hooks (Lane C, `--agent-port <port>`):** Loopback-only (`127.0.0.1`) HTTP/JSON control & vision server (`GET /state`, `GET /frame.png`, `POST /cmd`) with optional `--agent-token`. OpenVChat's Python MCP server (`vchat_attach_client`) attaches to a running client so AI collaborators share the exact world and **see the client's live 3D rendered view** alongside the top-down map and accessible transcript.
+- **Agent Hooks (Lane C, `--agent-port <port>`):** Loopback-only (`127.0.0.1`) HTTP/JSON control & vision server (`GET /state`, `GET /frame.png`, `POST /cmd`) with an optional token (`OPENVCHAT_AGENT_TOKEN` or `--agent-token`). Requests from web pages and under foreign host names are refused; [../docs/agents.md](../docs/agents.md) has the rules. OpenVChat's Python MCP server (`vchat_attach_client`) attaches to a running client so AI collaborators share the exact world and **see the client's live 3D rendered view** alongside the top-down map and accessible transcript.
 
 ## Build & Run
 
@@ -27,6 +39,26 @@ ctest --test-dir build -C Release --output-on-failure
 ./build/client/openvchat-client --vchat-root "/path/to/V-Chat" --world Lobby --renderer modern --tts
 ```
 
+`openvchat-client --help` lists every option.
+
+The tests beside the client: `client_e2e` (part of `ctest`), `client/tests/test_client_network.py <client>` (the real program against rude servers, false certificates and pushy callers) and `client/tests/test_two_clients_miniircd.py <client>` (two of them in one room; `pip install miniircd`).
+
+## Connecting
+
+- **Your name** is `Guest` and four digits until you choose one.
+- **TLS** (`--tls`, port 6697) checks that the server's certificate is vouched for by an authority your computer trusts and carries the server's name, before anything is sent. A server with a certificate of its own can still be used: the client shows the certificate's SHA-256, and you can trust exactly that one, with the button in the Connect window or `--tls-pin <sha256>`. It is saved as `trusted_certificate` in `openvchat.ini`.
+- **Portals** take you once the other channel lets you in. If it does not, you stay where you are.
+- **Worlds** named by a channel's topic or a portal are opened from your V-Chat folder by name only, and links open only web pages and mail addresses.
+
+| In the chat box | |
+| --- | --- |
+| `/me waves` | an action; V-Chat's own words play gestures |
+| `/w name text` or `/msg name text` | a whisper |
+| `/join #channel` | another channel |
+| `/nick name` | another name |
+| `/world name` | another world, on your side only |
+| `/gesture wave` | a gesture |
+
 ## Browser Build (Emscripten / WebAssembly) & WebSocket IRC Gateway
 
 ```bash
@@ -38,6 +70,8 @@ cmake --build build-web --parallel
 python tools/ws_irc_gateway.py --host 127.0.0.1 --port 8081 --irc-host 127.0.0.1 --irc-port 6667
 ```
 
+Browsers let any page open a WebSocket to your own computer, so the gateway answers only pages that are served from this computer. If the client is on a web site, name it: `--origin https://example.org` (repeat for more, `*` for any).
+
 ## Open Avatar Publish Server
 
 `python/openvchat_avatar_server` implements V-Chat 2.0's exact HTTP+FTP avatar publish handshake (`?InitializeUpload`, `?Publish?`, anonymous FTP `STOR`, `?UploadComplete?`, `avatars.lst`, plus modern `POST /api/publish`) so both real V-Chat 2.0 and OpenVChat clients can publish and share custom `.png`/`.vwp` avatars:
@@ -45,6 +79,8 @@ python tools/ws_irc_gateway.py --host 127.0.0.1 --port 8081 --irc-host 127.0.0.1
 ```bash
 PYTHONPATH=python python -m openvchat_avatar_server --data-dir ./avatar_store --http-port 8080 --ftp-port 2121
 ```
+
+An avatar published under a publisher's name and password can be replaced only by that publisher. Anyone may add a new avatar, but nobody may replace one without a publisher unless the server runs with `--allow-open-replace`; `--staging` holds every upload for a look first. Files must open as V-Chat avatars and be at most 2 MB. Uploads from web pages elsewhere need `--allow-origin`.
 
 ## Controls (rebindable in Settings)
 

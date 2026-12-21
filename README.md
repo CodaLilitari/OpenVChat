@@ -2,6 +2,12 @@
 
 A reverse-engineering and reimplementation project for **Microsoft V-Chat 2.0** (Virtual Worlds Group, Microsoft Research, 1995–2001), in the spirit of [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2) and [OpenOutwars](https://github.com/CodaLilitari/OpenOutwars). It covers the client and its two content tools, Avatar Wizard and V-Chat Author, and documents the file formats they share.
 
+## Download
+
+[Releases](https://github.com/CodaLilitari/OpenVChat/releases) have the client for Windows 10 and newer (a zip, or an installer that needs no administrator), Linux (Ubuntu 22.04, Debian 12 and anything newer) and Macs with Apple silicon (macOS 14 and newer), and a version for browsers. You need your own V-Chat files; the client asks for them the first time. Releases after v0.2.0 need nothing else installed. v0.2.0 itself does: the Visual C++ runtime on Windows, OpenSSL 3 and a very new glibc on Linux, Homebrew's OpenSSL on a Mac.
+
+The programs are not signed, so Windows and macOS warn you the first time; [client/README.md](client/README.md#downloads) says what to do.
+
 ## Project status
 
 **The standalone 64-bit SDL3 client (`openvchat-client`), `libvchat`, open avatar publish server, MCP agent hooks, and Blender/web content tools are built, CI-tested across Windows, Linux, macOS, and WebAssembly, and live-verified on Windows 11 Build 26300 — including full bidirectional 3D avatar, movement, gesture, chat, and whisper interoperability with the real 1998 Microsoft `vchat20.exe` (2.0.0.220) client ([docs/live-test.md](docs/live-test.md)). Phase 2 drop-in DLLs for the original 32-bit client (`vchathlp.dll`, `vchcomp.dll`, `vchpng.dll`, `chatwrap.dll`, and the `vcgfx20.dll` skeleton) are in [`src/`](src/) and await drop-in swap testing inside `vchat20.exe`.**
@@ -12,7 +18,7 @@ A reverse-engineering and reimplementation project for **Microsoft V-Chat 2.0** 
 - **Analysis:** Ghidra 12.2 has analyzed the four V-Chat-specific modules: 2,840 functions, not counting import thunks and exception-unwind stubs. It has also analyzed Avatar Wizard 2.0 (301 functions) and V-Chat Author 1.1 (596). The symbol maps are in [`symbols/`](symbols/).
 - **Formats:** avatars, private avatars, gestures and worlds are written up in [docs/formats.md](docs/formats.md). The `.wdb` description reads all 53 world files we have to their last byte.
 - **Format libraries:** [`python/vchatfmt`](python/) (pure Python) and [`libvchat`](libvchat/) (portable 64-bit C++17) read and write those formats. Every shipped world, avatar, hotlink file and palette round-trips byte for byte through both. Private-avatar `.vwp` encoding matches the original `vchathlp.dll` in emulation.
-- **Standalone 64-bit client (`openvchat-client`):** [`client/`](client/) is a 64-bit SDL3 client (Windows, Linux, macOS, and browser WebAssembly via Emscripten) that reads your own V-Chat files, plays `Sounds/sound.htm` WAV graphs, speaks V-Chat's IRC protocol (including optional TLS on port 6697, UTF-8/cp1252 chat, and a zero-dependency WebSocket-to-IRC gateway in [`tools/ws_irc_gateway.py`](tools/ws_irc_gateway.py)), offers cross-platform TTS, screen-reader transcript, high-contrast/scaling UI and text gesture narration, and renders worlds with either a **Classic** backend (nearest sampling, `world.pal`, `.wdb` drawing qualities) or a **Modern** SDL3 GPU backend (Vulkan, Direct3D 12, Metal, MSAA, linear filtering, High-DPI, optional 32-bit HD PNG texture/avatar packs). CI builds portable zips for Windows, Linux, macOS, and WebAssembly plus a per-user Windows NSIS installer (`OpenVChat-Setup-x64.exe`).
+- **Standalone 64-bit client (`openvchat-client`):** [`client/`](client/) is a 64-bit SDL3 client (Windows, Linux, macOS, and browser WebAssembly via Emscripten) that reads your own V-Chat files, plays `Sounds/sound.htm` WAV graphs, speaks V-Chat's IRC protocol (including TLS with checked certificates on port 6697, UTF-8/cp1252 chat, and a zero-dependency WebSocket-to-IRC gateway in [`tools/ws_irc_gateway.py`](tools/ws_irc_gateway.py)), offers cross-platform TTS, screen-reader transcript, high-contrast/scaling UI and text gesture narration, and renders worlds with either a **Classic** backend (nearest sampling, `world.pal`, `.wdb` drawing qualities) or a **Modern** SDL3 GPU backend (Vulkan, Direct3D 12, Metal, MSAA, linear filtering, High-DPI, optional 32-bit HD PNG texture/avatar packs). CI builds portable zips for Windows, Linux, macOS, and WebAssembly plus a per-user Windows NSIS installer (`OpenVChat-Setup-x64.exe`).
 - **Open avatar publish server:** [`python/openvchat_avatar_server/`](python/openvchat_avatar_server/) speaks V-Chat 2.0's exact HTTP+FTP avatar publishing handshake (`Result=0..12`, LCG cookie/signature, E-hex encoding, `avatars.lst` catalog, staging/moderation, and `.png`/`.vwp` validation) alongside a modern `POST /api/publish` REST endpoint, replacing Microsoft's retired publish servers.
 - **World builder:** a [Blender add-on](blender/) opens V-Chat worlds and makes new ones. All 53 shipped worlds come back unchanged when imported and exported again.
 - **For AI agents:** an [MCP server](docs/agents.md) (30 tools) lets agents describe, map, check and build worlds (including domes, spheres, pyramids, rings, arches, lights, procedural textures and WAV soundscapes), generate 20-frame expressive avatars (`make_character_avatar`), join worlds over IRC, and attach directly to a running 64-bit SDL3 client (`vchat_attach_client`, `vchat_set_renderer`, `vchat_load_world`, `vchat_camera`, `vchat_screenshot`) to drive it and see what it renders in 3D. See [`examples/build_starlight_observatory.py`](examples/build_starlight_observatory.py) for an end-to-end agent-built world and avatar. V-Chat's own IRC messages for places, avatars and gestures are decoded ([docs/protocol.md](docs/protocol.md)). [HANDOFF.md](HANDOFF.md) says where things stand.
@@ -95,7 +101,7 @@ A third track opens the worlds to AI agents ([docs/agents.md](docs/agents.md)):
 | --- | --- | --- |
 | 1. Agent tools | An MCP server to describe, map, check and build worlds and make avatars, and a scripting interface for the Blender add-on | done ([`python/openvchat_mcp/`](python/openvchat_mcp/)) |
 | 2. Protocol | V-Chat's IRC messages for places, avatars and gestures | **done & live-verified** against real 1998 `vchat20.exe`, including `world.adf` URL topics and live-captured wire regression tests ([docs/protocol.md](docs/protocol.md)) |
-| 3. Presence | Agents join worlds as avatars that V-Chat users see | **done** — works against real IRC servers (`miniircd`), stock 1998 `vchat20.exe`, and running 64-bit SDL3 clients; offered as twelve `vchat_*` tools (including `vchat_attach_client` with live 3D rendered views), over stdio or HTTP |
+| 3. Presence | Agents join worlds as avatars that V-Chat users see | **done** — works against real IRC servers (`miniircd`), stock 1998 `vchat20.exe`, and running 64-bit SDL3 clients; offered as sixteen `vchat_*` tools (including `vchat_attach_client` with live 3D rendered views), over stdio or HTTP |
 | 4. Live test | An agent / OpenVChat client and the real V-Chat 2.0 client in one channel | **done** — live-verified on Windows 11 Build 26300: bidirectional 3D avatar visibility, movement, wave gesture, chat, and whispers with 0 crashes ([docs/live-test.md](docs/live-test.md)) |
 | 5. V-Worlds | The same hooks for the V-Worlds fork | **done & live-verified** in [vworlds-revival-pub](https://github.com/CodaLilitari/vworlds-revival-pub) (`tools/agent/`, `scripts/agent_smoke.vbs`, live two-client `OnTell` speech delivery, plus 64-bit SDL3, Edge WebView2, and QuickJS-ng) |
 
@@ -134,13 +140,14 @@ blender/vchat_worlds/        Blender add-on: import V-Chat worlds and export Ble
 blender/tests/               its tests, including a round trip of every world you have
 tools/build_blender_addon.py builds the add-on's installable zip
 tools/ws_irc_gateway.py      zero-dependency RFC 6455 WebSocket-to-IRC/TLS gateway for the WebAssembly client
-tools/package_release.py     builds portable release zips for Windows, Linux, macOS, and WebAssembly
+tools/package_release.py     builds portable release zips, and refuses programs that need more than a fresh computer has
 tools/installer/openvchat.nsi per-user Windows x64 NSIS installer script (OpenVChat-Setup-x64.exe)
 src/vchathlp/                Phase 2 drop-in for vchathlp.dll (plain C, six ordinal exports)
 src/vchcomp/                 Phase 2 drop-in for vchcomp.dll (era-correct zlib 1.0.4 rebuild)
 src/vchpng/                  Phase 2 drop-in for vchpng.dll (era-correct libpng 0.95 rebuild)
 src/chatwrap/                Phase 2 chatwrap.dll: the client's 61 imports, exact mangling, plain IRC and IRCX
 src/vcgfx20/                 Phase 2 vcgfx20.dll skeleton: the original's five exports; renders nothing yet
+THIRD-PARTY-NOTICES.txt      licenses of the software inside the downloads (SDL, Dear ImGui, zlib, OpenSSL)
 libvchat/                    Portable 64-bit C++17 format and IRC protocol library (CMake, Windows/Linux/macOS/Wasm)
 client/                      64-bit SDL3 standalone client (openvchat-client: Classic + Modern SDL3 GPU renderers, sound.htm WAV audio, Dear ImGui UI, TTS/accessibility, Emscripten web build, loopback agent bridge)
 ```
