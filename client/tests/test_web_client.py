@@ -171,6 +171,17 @@ class BrowserTests(unittest.TestCase):
         chrome.send("Input.insertText", {"text": "日本"})
         self.sends(page, irc, "日本")
 
+        # A letter and an emoji before the client draws again, as on a slow computer: they stay in order.
+        page.evaluate("""() => {
+            const field = document.activeElement;
+            for (const [type, code] of [['keydown', 88], ['keypress', 120], ['keyup', 88]])
+                field.dispatchEvent(new KeyboardEvent(type, {
+                    key: 'x', code: 'KeyX', keyCode: code, charCode: type == 'keypress' ? code : 0, bubbles: true}));
+            field.value = '🖤';
+            field.dispatchEvent(new InputEvent('input'));
+        }""")
+        self.sends(page, irc, "x🖤")
+
         keys.type("copy me ", delay=30)
         keys.insert_text("🖤")
         self.frames(page)

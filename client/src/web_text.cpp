@@ -4,16 +4,23 @@
 
 #if defined(__EMSCRIPTEN__) && defined(OPENVCHAT_HAS_IMGUI)
 
+#include <SDL3/SDL_events.h>
 #include <SDL3/SDL_keyboard.h>
 #include <emscripten.h>
 #include <imgui.h>
 #include <imgui_internal.h>
 
 #include <deque>
+#include <memory>
 
 namespace {
 
 std::deque<std::string> arrived;        // what the page's field got and ImGui has not taken yet
+
+Uint32 typed_event() {
+    static const Uint32 type = SDL_RegisterEvents(1);
+    return type;
+}
 
 void hold(bool ctrl, bool shift, bool alt, bool super) {
     ImGuiIO& io = ImGui::GetIO();
@@ -25,17 +32,14 @@ void hold(bool ctrl, bool shift, bool alt, bool super) {
 
 } // namespace
 
-// All of it is pasted, as with Ctrl+V: letters one by one ImGui would ignore while Ctrl is held, and it
-// still is when somebody has just pressed that.
+// The keys wait in SDL's queue for the next frame, which can take a while on a slow computer. This waits
+// with them, or it would come before the letters that were typed first.
 extern "C" EMSCRIPTEN_KEEPALIVE void openvchat_typed(const char* utf8) {
-    ImGuiIO& io = ImGui::GetIO();
-    if (!io.WantTextInput) return;
-    arrived.emplace_back(utf8);
-    hold(true, false, false, false);
-    io.AddKeyEvent(ImGuiKey_V, true);
-    io.AddKeyEvent(ImGuiKey_V, false);
-    const SDL_Keymod held = SDL_GetModState();
-    hold(held & SDL_KMOD_CTRL, held & SDL_KMOD_SHIFT, held & SDL_KMOD_ALT, held & SDL_KMOD_GUI);
+    auto text = std::make_unique<std::string>(utf8);
+    SDL_Event event{};
+    event.type = typed_event();
+    event.user.data1 = text.get();
+    if (SDL_PushEvent(&event)) text.release();
 }
 
 EM_JS_DEPS(web_text, "$ccall,$UTF8ToString");
@@ -91,6 +95,22 @@ void begin() {
         if (!arrived.empty()) arrived.pop_front();
         return now.c_str();
     };
+}
+
+// All of it is pasted, as with Ctrl+V: letters one by one ImGui would ignore while Ctrl is held, and it
+// still is when somebody has just pressed that.
+bool take(const SDL_Event& event) {
+    if (event.type != typed_event()) return false;
+    const std::unique_ptr<std::string> text(static_cast<std::string*>(event.user.data1));
+    ImGuiIO& io = ImGui::GetIO();
+    if (!io.WantTextInput) return true;
+    arrived.push_back(*text);
+    hold(true, false, false, false);
+    io.AddKeyEvent(ImGuiKey_V, true);
+    io.AddKeyEvent(ImGuiKey_V, false);
+    const SDL_Keymod held = SDL_GetModState();
+    hold(held & SDL_KMOD_CTRL, held & SDL_KMOD_SHIFT, held & SDL_KMOD_ALT, held & SDL_KMOD_GUI);
+    return true;
 }
 
 void follow() {

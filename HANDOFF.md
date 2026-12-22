@@ -87,4 +87,6 @@ Not yet done by hand: any of this on Windows or a Mac (CI runs the tests there a
 
 - **Pushing a tag `v*` builds and publishes a release** in both repositories. Its text comes from `docs/releases/<tag>.md`, and there is no release without one. `gh workflow run release.yml` (in the fork `build-release.yml`) builds the same packages without publishing them.
 - **The V-Worlds fork** had setup programs that never worked for a normal user, a new 3D library that drew no names and could crash when people came and went, and a server that hung after a world had emptied about thirty times or let nobody in any more after about 150 quick callers. All of that is fixed for its v0.10.0; its `FORK.md` has the details.
+- **OpenVChat v0.3.0 and V-Worlds v0.10.0 were published on 22 December.** Then every download was fetched from its release page and used on fresh machines: V-Worlds' six on Windows Server 2022 and 2025 (the base of Windows 11), installed and tried by the live test; OpenVChat's on both of these, Ubuntu 22.04 and 24.04, Debian 12 and in Chrome.
+- **Since v0.3.0, `main` has one fix:** in the browser version, an emoji or pasted text could come before a letter that was typed just before it, if the computer was slow.
 - **The working files on Andrei's PC** (Microsoft's originals, test builds, reports) are in `D:\OpenVChat-work`. They used to be in `Downloads`.

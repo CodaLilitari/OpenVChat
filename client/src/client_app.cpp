@@ -6,6 +6,7 @@
 #include "vchat/avatar.hpp"
 #include "vchat/chatproto.hpp"
 #include "vchat/letters.hpp"
+#include "web_text.hpp"
 
 #ifdef OPENVCHAT_HAS_IMGUI
 #  include <imgui.h>
@@ -645,6 +646,9 @@ void ClientApp::handle_sdl_events(bool& running) {
     while (SDL_PollEvent(&ev)) {
 #ifdef OPENVCHAT_HAS_IMGUI
         if (ImGui::GetCurrentContext()) {
+#ifdef __EMSCRIPTEN__
+            if (web_text::take(ev)) continue;
+#endif
             ImGui_ImplSDL3_ProcessEvent(&ev);
         }
 #endif
