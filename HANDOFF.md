@@ -86,5 +86,5 @@ Not yet done by hand: any of this on Windows or a Mac (CI runs the tests there a
 ## Releases, 22 December (Red)
 
 - **Pushing a tag `v*` builds and publishes a release** in both repositories. Its text comes from `docs/releases/<tag>.md`, and there is no release without one. `gh workflow run release.yml` (in the fork `build-release.yml`) builds the same packages without publishing them.
-- **The V-Worlds fork** had setup programs that never worked for a normal user, a new 3D library that drew no names and could crash when people came and went, and a server that hung after a world had emptied about thirty times. All of that is fixed for its v0.10.0; its `FORK.md` has the details.
+- **The V-Worlds fork** had setup programs that never worked for a normal user, a new 3D library that drew no names and could crash when people came and went, and a server that hung after a world had emptied about thirty times or let nobody in any more after about 150 quick callers. All of that is fixed for its v0.10.0; its `FORK.md` has the details.
 - **The working files on Andrei's PC** (Microsoft's originals, test builds, reports) are in `D:\OpenVChat-work`. They used to be in `Downloads`.
