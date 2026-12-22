@@ -2,6 +2,7 @@
 // Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
 #include "accessibility.hpp"
 
+#include "emoji.hpp"
 #include "text.hpp"
 #include "vchat/binary.hpp"
 
@@ -47,6 +48,41 @@ std::string sanitize_for_speech(const std::string& words) {
     if (!out.empty() && out[0] == '-') out.insert(out.begin(), ' ');
     return out;
 }
+
+#if defined(_WIN32) || defined(__APPLE__)
+// The computer's usual voice skips letters that its language does not have, so others need one of their own.
+struct Voice {
+    const char* language;
+    const wchar_t* windows;
+    const char* mac;
+};
+constexpr Voice kVoices[] = {
+    {"ru", L"Language=419", "Milena"}, {"uk", L"Language=422", "Lesya"}, {"be", L"Language=419", "Milena"},
+    {"el", L"Language=408", "Melina"}, {"he", L"Language=40D", "Carmit"}, {"ar", L"Language=401", "Majed"},
+    {"hi", L"Language=439", "Lekha"}, {"th", L"Language=41E", "Kanya"}, {"ja", L"Language=411", "Kyoko"},
+    {"zh", L"Language=804", "Tingting"}, {"ko", L"Language=412", "Yuna"}};
+
+const Voice* voice_for(const std::string& text) {
+    const std::string language = text::language(text);
+    for (const auto& v : kVoices) {
+        if (language == v.language) return &v;
+    }
+    return nullptr;
+}
+#endif
+
+#if !defined(__EMSCRIPTEN__) && !defined(_WIN32)
+bool run_and_wait(std::vector<const char*> words) {
+    words.push_back(nullptr);
+    const pid_t pid = fork();
+    if (pid == 0) {
+        execvp(words[0], const_cast<char* const*>(words.data()));
+        _exit(127);
+    }
+    int status = 0;
+    return pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+#endif
 
 } // namespace
 
@@ -140,7 +176,7 @@ void AccessibilityManager::announce(const std::string& category,
                 speak_queue_.clear();
             }
             if (speak_queue_.size() < 16) {
-                speak_queue_.push_back(clean);
+                speak_queue_.push_back(emoji::spoken(clean));
             }
         }
     }
@@ -156,7 +192,7 @@ void AccessibilityManager::announce(const std::string& category,
 
 #ifdef __EMSCRIPTEN__
     if (should_speak) {
-        speak_blocking(clean);
+        speak_blocking(emoji::spoken(clean));
     }
 #else
     if (should_speak) {
@@ -270,10 +306,12 @@ void AccessibilityManager::speak_blocking(const std::string& text) {
         if (typeof window !== 'undefined' && window.speechSynthesis) {
             try {
                 var u = new SpeechSynthesisUtterance(UTF8ToString($0));
+                var language = UTF8ToString($1);
+                if (language) u.lang = language;
                 window.speechSynthesis.speak(u);
             } catch (e) {}
         }
-    }, text.c_str());
+    }, text.c_str(), text::language(text).c_str());
 #elif defined(_WIN32)
     ISpVoice* voice = nullptr;
     if (SUCCEEDED(CoCreateInstance(CLSID_SpVoice, nullptr, CLSCTX_ALL,
@@ -283,38 +321,43 @@ void AccessibilityManager::speak_blocking(const std::string& text) {
         if (wlen > 0) {
             std::wstring wtext(static_cast<size_t>(wlen), L'\0');
             MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, wtext.data(), wlen);
+            ISpObjectTokenCategory* voices = nullptr;
+            const Voice* wanted = voice_for(text);
+            if (wanted && SUCCEEDED(CoCreateInstance(__uuidof(SpObjectTokenCategory), nullptr, CLSCTX_ALL,
+                                                     __uuidof(ISpObjectTokenCategory),
+                                                     reinterpret_cast<void**>(&voices))) && voices) {
+                IEnumSpObjectTokens* fitting = nullptr;
+                ISpObjectToken* one = nullptr;
+                if (SUCCEEDED(voices->SetId(SPCAT_VOICES, FALSE)) &&
+                    SUCCEEDED(voices->EnumTokens(wanted->windows, nullptr, &fitting)) && fitting) {
+                    if (fitting->Next(1, &one, nullptr) == S_OK && one) {
+                        voice->SetVoice(one);
+                        one->Release();
+                    }
+                    fitting->Release();
+                }
+                voices->Release();
+            }
             voice->Speak(wtext.c_str(), SPF_IS_NOT_XML, nullptr);
         }
         voice->Release();
     }
 #elif defined(__APPLE__)
-    pid_t pid = fork();
-    if (pid == 0) {
-        execlp("say", "say", text.c_str(), static_cast<char*>(nullptr));
-        _exit(127);
-    } else if (pid > 0) {
-        int status = 0;
-        waitpid(pid, &status, 0);
-    }
+    const Voice* wanted = voice_for(text);
+    if (!wanted || !run_and_wait({"say", "-v", wanted->mac, text.c_str()})) run_and_wait({"say", text.c_str()});
 #else
-    // Linux: try Speech Dispatcher (Orca/standard desktop screen reader), then espeak-ng / espeak.
-    const char* const candidates[][4] = {
-        {"spd-say", "--wait", text.c_str(), nullptr},
-        {"espeak-ng", text.c_str(), nullptr, nullptr},
-        {"espeak", text.c_str(), nullptr, nullptr},
+    // Linux: Speech Dispatcher (Orca and the desktop's own screen reader), then espeak.
+    const std::string language = text::language(text);
+    const char* in = language.empty() ? "en" : language.c_str();
+    const std::vector<std::vector<const char*>> ways = {
+        {"spd-say", "--wait", "--language", in, text.c_str()},
+        {"espeak-ng", "-v", in, text.c_str()},
+        {"espeak", "-v", in, text.c_str()},
     };
-    for (const auto& argv : candidates) {
-        pid_t pid = fork();
-        if (pid == 0) {
-            execvp(argv[0], const_cast<char* const*>(argv));
-            _exit(127);
-        } else if (pid > 0) {
-            int status = 0;
-            waitpid(pid, &status, 0);
-            if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
-                break;
-            }
-        }
+    for (size_t i = 0; i < ways.size(); ++i) {
+        std::vector<const char*> way = ways[i];
+        if (language.empty()) way.erase(way.end() - 3, way.end() - 1);      // the voice the user has chosen
+        if (run_and_wait(way)) break;
     }
 #endif
 }

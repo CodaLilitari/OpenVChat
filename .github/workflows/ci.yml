@@ -39,6 +39,13 @@ jobs:
         with:
           name: openvchat-portable-${{ matrix.slug }}
           path: dist/*
+      - name: Upload pictures of the client's window
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: window-pictures-${{ matrix.slug }}
+          path: build/client/pictures/*.bmp
+          if-no-files-found: ignore
 
   python-tests:
     name: Python vchatfmt & MCP tests

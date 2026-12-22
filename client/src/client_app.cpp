@@ -5,6 +5,7 @@
 #include "text.hpp"
 #include "vchat/avatar.hpp"
 #include "vchat/chatproto.hpp"
+#include "vchat/letters.hpp"
 
 #ifdef OPENVCHAT_HAS_IMGUI
 #  include <imgui.h>
@@ -42,7 +43,7 @@ constexpr float kPi = 3.14159265358979323846f;
 constexpr auto kTravelTime = std::chrono::seconds(10);
 
 bool same(const std::string& a, const std::string& b) {
-    return vchat::ascii_lower(a) == vchat::ascii_lower(b);
+    return vchat::letters::lower(a) == vchat::letters::lower(b);
 }
 
 void refuse(AgentReply& reply, int status, const std::string& problem) {
@@ -106,14 +107,31 @@ ClientApp::~ClientApp() {
 
 bool ClientApp::create_window_for_mode(RendererMode mode, std::string* err_out) {
     if (cfg_.headless) return true;
-    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN;
     (void)mode;
     window_ = SDL_CreateWindow("OpenVChat (64-bit SDL3)", cfg_.width, cfg_.height, flags);
     if (!window_) {
         if (err_out) *err_out = std::string("SDL_CreateWindow failed: ") + SDL_GetError();
         return false;
     }
+    // The usual size is meant for an ordinary screen; on one with small pixels the window needs more of them.
+    SDL_Rect room{};
+    if (const float larger = display_scale(); larger > 1.05f && !cfg_.exact_size &&
+            SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window_), &room)) {
+        SDL_SetWindowSize(window_, std::min(static_cast<int>(static_cast<float>(cfg_.width) * larger), room.w * 9 / 10),
+                          std::min(static_cast<int>(static_cast<float>(cfg_.height) * larger), room.h * 9 / 10));
+        SDL_SetWindowPosition(window_, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    }
+    SDL_ShowWindow(window_);
+    SDL_SyncWindow(window_);
     return true;
+}
+
+float ClientApp::display_scale() const {
+    // Windows measures a window in pixels, a Mac in points of two; what remains is what the user set.
+    const float density = window_ ? SDL_GetWindowPixelDensity(window_) : 0.0f;
+    const float scale = density > 0.0f ? SDL_GetWindowDisplayScale(window_) / density : 0.0f;
+    return scale > 0.0f ? scale : 1.0f;
 }
 
 void ClientApp::destroy_window() {
@@ -377,6 +395,7 @@ IrcSession::ConnectParams ClientApp::connect_params() const {
     cp.channel = cfg_.channel;
     cp.worlds_root = cfg_.vchat_root;
     cp.utf8_chat = cfg_.utf8_chat;
+    cp.code_page = cfg_.code_page;
     return cp;
 }
 
@@ -569,7 +588,7 @@ void ClientApp::activate_hotlink(int hotlink_idx) {
         if (!irc_.is_connected() || link.channel.empty() ||
             (irc_.is_joined() && same(irc_.channel(), link.channel))) {
             arrive(travel);
-        } else if (irc_.start_join(link.channel, &travel_problem_)) {
+        } else if (irc_.start_join(link.channel, &travel_problem_, scene_.channel_bytes(static_cast<size_t>(hotlink_idx)))) {
             travel_ = travel;                   // see sync_irc_events
         } else {
             irc_.note("refused", travel_problem_);
@@ -644,7 +663,9 @@ void ClientApp::handle_sdl_events(bool& running) {
             case SDL_EVENT_KEY_DOWN:
                 if (!ui_.wants_keyboard() && !ev.key.repeat) {
                     const SDL_Scancode sc = ev.key.scancode;
-                    if (sc == cfg_.keys.toggle_camera) {
+                    if (sc == cfg_.keys.focus_chat || sc == SDL_SCANCODE_KP_ENTER) {
+                        ui_.focus_chat();
+                    } else if (sc == cfg_.keys.toggle_camera) {
                         overview_mode_ = !overview_mode_;
                     } else if (sc == cfg_.keys.toggle_renderer) {
                         const RendererMode next = (cfg_.renderer == RendererMode::Classic)
@@ -1025,6 +1046,7 @@ void ClientApp::handle_agent_command(const std::string& body_json, AgentReply& r
         cp.nick = cmd->string("nick", cp.nick);
         cp.avatar = cmd->string("avatar", cp.avatar);
         cp.channel = cmd->string("channel");
+        cp.code_page = static_cast<int>(cmd->number("code_page").value_or(cp.code_page));
         if (!irc_.start_connect(cp, &problem)) return refuse(reply, 400, problem);
         reply.more = [this](AgentReply& r) {
             if (irc_.phase() == IrcSession::Phase::Connecting) return false;
@@ -1143,6 +1165,7 @@ bool ClientApp::step_frame(float dt_seconds) {
             refresh_world_list();
             refresh_asset_inventory();
         };
+        cb.on_save_settings = [this]() { persist_config_if_interactive(); };
         cb.on_browse_vchat_folder = [this]() { open_folder_dialog(1); };
         cb.on_browse_hd_pack_folder = [this]() { open_folder_dialog(2); };
         cb.on_import_vchat_archive = [this]() { open_archive_dialog(); };
@@ -1171,7 +1194,7 @@ bool ClientApp::step_frame(float dt_seconds) {
 
         draw_data = ui_.build_frame(cfg_, scene_, irc_, renderer_->backend_name(),
                                     hovered_status_, discovered_worlds_, chat_log_,
-                                    a11y_.recent(60), asset_setup_, overview_mode_, cb);
+                                    a11y_.recent(60), asset_setup_, overview_mode_, display_scale(), cb);
 
         const auto billboards = build_billboards();
         renderer_->render_frame(scene_, active_camera(), billboards, elapsed_, draw_data);

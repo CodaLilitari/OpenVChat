@@ -63,7 +63,26 @@ if(NOT EMSCRIPTEN)
     find_package(OpenSSL QUIET)
 endif()
 
+# Emoji come with the program, so that everyone sees the same ones: assets/emoji.bin as eight-byte numbers.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS assets/emoji.bin)
+file(SIZE ${CMAKE_CURRENT_SOURCE_DIR}/assets/emoji.bin EMOJI_SIZE)
+file(READ assets/emoji.bin EMOJI HEX)
+string(REGEX REPLACE "(..)(..)(..)(..)(..)(..)(..)(..)" "0x\\8\\7\\6\\5\\4\\3\\2\\1,\n" EMOJI "${EMOJI}00000000000000")
+string(REGEX REPLACE "\n0*$" "\n" EMOJI "${EMOJI}")
+file(CONFIGURE OUTPUT emoji_file.cpp CONTENT "// Made from client/assets/emoji.bin by client/CMakeLists.txt.
+#include <cstddef>
+extern const unsigned long long kEmojiFile[];
+extern const size_t kEmojiFileSize;
+const unsigned long long kEmojiFile[] = {
+@EMOJI@};
+const size_t kEmojiFileSize = @EMOJI_SIZE@;
+" @ONLY)
+
 add_library(openvchat_client_core STATIC
+    ${CMAKE_CURRENT_BINARY_DIR}/emoji_file.cpp
+    src/emoji.cpp
+    src/fonts.cpp
+    src/ui_emoji.cpp
     src/accessibility.cpp
     src/config.cpp
     src/originals_setup.cpp
@@ -152,4 +171,17 @@ if(OPENVCHAT_BUILD_TESTS AND BUILD_TESTING AND NOT EMSCRIPTEN)
         target_compile_options(test_client_e2e PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     add_test(NAME client_e2e COMMAND test_client_e2e)
+
+    if(OPENVCHAT_CLIENT_IMGUI)
+        add_executable(test_client_ui tests/test_client_ui.cpp)
+        target_link_libraries(test_client_ui PRIVATE openvchat_client_core)
+        if(MSVC)
+            target_compile_options(test_client_ui PRIVATE /W4 /permissive- /utf-8)
+            target_compile_definitions(test_client_ui PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+        else()
+            target_compile_options(test_client_ui PRIVATE -Wall -Wextra -Wpedantic)
+        endif()
+        file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/pictures)
+        add_test(NAME client_ui COMMAND test_client_ui ${CMAKE_CURRENT_BINARY_DIR}/pictures)
+    endif()
 endif()

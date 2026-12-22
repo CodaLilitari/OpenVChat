@@ -2,6 +2,8 @@
 // Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
 #include "vchat/vwp.hpp"
 
+#include "vchat/letters.hpp"
+
 #include <cstring>
 #include <random>
 
@@ -104,9 +106,10 @@ Key random_key() {
 }
 
 std::vector<uint8_t> encode(const uint8_t* png_data, size_t png_size,
-                            const std::string& password,
+                            const std::string& password_as_text,
                             std::optional<Key> key_opt,
                             bool allow_spaces) {
+    const std::string password = letters::write(password_as_text, false);
     if (password.empty() || password.size() > kMaxPassword) {
         throw FormatError("a password must be 1 to " + std::to_string(kMaxPassword) + " characters long");
     }
@@ -143,9 +146,8 @@ std::vector<uint8_t> encode(const uint8_t* png_data, size_t png_size,
         throw FormatError("the image is too small for the layout; private avatars are meant for whole PNG files");
     }
 
-    std::vector<uint8_t> png_seed(password.size() + 1);
-    std::memcpy(png_seed.data(), password.data(), password.size());
-    png_seed[password.size()] = key[4];
+    std::vector<uint8_t> png_seed(password.begin(), password.end());
+    png_seed.push_back(key[4]);
     Keystream png_stream(png_seed.data(), png_seed.size());
 
     std::vector<uint8_t> out(total);
@@ -172,12 +174,11 @@ std::vector<uint8_t> encode(const std::vector<uint8_t>& png,
 
 DecodedVwp decode(const uint8_t* data, size_t size, std::optional<std::string> password) {
     const KeyBlock kb = parse_key_block(data, size);
-    if (password.has_value() && *password != kb.secret) {
+    if (password.has_value() && !letters::spells(kb.secret, *password)) {
         throw FormatError("wrong password");
     }
-    std::vector<uint8_t> png_seed(kb.secret.size() + 1);
-    std::memcpy(png_seed.data(), kb.secret.data(), kb.secret.size());
-    png_seed[kb.secret.size()] = kb.key[4];
+    std::vector<uint8_t> png_seed(kb.secret.begin(), kb.secret.end());
+    png_seed.push_back(kb.key[4]);
     Keystream stream(png_seed.data(), png_seed.size());
 
     const size_t end = kb.where + 7 + kb.secret.size();

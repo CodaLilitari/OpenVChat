@@ -15,7 +15,9 @@ Worlds:   --vchat-root FOLDER      your V-Chat files (Worlds, Shared, ...)
 Chat:     --server HOST            connect when it starts
           --port N  --tls          6667, or 6697 with TLS
           --tls-pin SHA256         accept exactly this certificate of --server
-          --password WORD  --nick NAME  --channel #NAME  --avatar FILE  --avatar-password WORD
+          --password WORD  --nick NAME  --channel #NAME  --avatar FILE
+          --code-page N            the alphabet of people on the original V-Chat, if it is
+                                   neither Western nor Cyrillic: 874 or 1250 to 1258
 Picture:  --renderer classic|modern  --no-palette  --msaa 1|2|4  --width N  --height N
 Sound:    --mute  --tts
 Reading:  --high-contrast  --ui-scale N  --no-announce-gestures  --sr-transcript FILE

@@ -86,8 +86,8 @@ public:
     const std::optional<palette::Palette>& world_palette() const { return palette_; }
     const std::optional<std::string>& about() const { return about_; }
 
-    std::optional<std::string> resolve_texture(const std::string& filename) const;
-    std::optional<std::string> resolve_sound(const std::string& filename) const;
+    std::optional<std::string> resolve_texture(const std::string& spelled) const;
+    std::optional<std::string> resolve_sound(const std::string& spelled) const;
     std::vector<WorldFrame> frames() const;
     std::optional<Bounds> frame_bounds(const wdb::Frame& frame, const std::array<double, 16>& m) const;
     Bounds bounds() const;

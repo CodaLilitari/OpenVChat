@@ -127,7 +127,10 @@ public:
     const std::vector<DrawBatch>& batches() const { return batches_; }
     const std::vector<SceneFrameRuntime>& frames() const { return frames_; }
     const std::vector<SceneLight>& lights() const { return lights_; }
+    // For people: UTF-8, whatever the file has.
     const std::vector<vchat::hotlinks::Hotlink>& hotlinks() const { return hotlinks_; }
+    // A portal's channel as the file has it. Servers know bytes, not letters, so this is what to join.
+    const std::string& channel_bytes(size_t hotlink) const { return channel_bytes_[hotlink]; }
     uint64_t upload_generation() const { return upload_gen_; }
 
     // Helper: quantize RGB to world.pal (or pass through if no valid world.pal).
@@ -160,6 +163,7 @@ private:
     std::vector<DrawBatch> batches_;
     std::vector<SceneLight> lights_;
     std::vector<vchat::hotlinks::Hotlink> hotlinks_;
+    std::vector<std::string> channel_bytes_;
     std::unordered_map<std::string, AvatarSheet> avatars_;
     uint64_t upload_gen_ = 0;
     float elapsed_time_ = 0.0f;

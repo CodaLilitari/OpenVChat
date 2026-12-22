@@ -7,7 +7,10 @@
 #include "irc_session.hpp"
 #include "originals_setup.hpp"
 #include "scene.hpp"
+#include "ui_emoji.hpp"
 
+#include <array>
+#include <deque>
 #include <functional>
 #include <string>
 #include <vector>
@@ -37,6 +40,7 @@ struct UiCallbacks {
     std::function<void(const std::string& channel)> on_join_channel;
     std::function<void(RendererMode mode)> on_switch_renderer;
     std::function<void()> on_options_changed;
+    std::function<void()> on_save_settings;             // only write them down
     std::function<void()> on_toggle_camera;
     std::function<void()> on_browse_vchat_folder;
     std::function<void()> on_browse_hd_pack_folder;
@@ -68,18 +72,35 @@ public:
                             const std::vector<AccessibleAnnouncement>& a11y_log,
                             const AssetSetupUiState& asset_setup,
                             bool overview_camera,
+                            float display_scale,        // 1.0 on an ordinary screen, 3.0 at 300 %
                             const UiCallbacks& cb);
 
     void resync_paths(const ClientConfig& cfg);
     void open_asset_setup() { show_asset_setup_ = true; }
+    void focus_chat() { focus_chat_ = true; }
 
 private:
+#ifdef OPENVCHAT_HAS_IMGUI
+    // The chat as it is shown, kept so that emoji and broken letters are looked for only once.
+    struct Line {
+        uint64_t seq = 0;
+        std::string text;
+        std::string words;                              // for copying
+        std::array<float, 4> colour{};                  // none: the usual one
+        bool quiet = false;
+    };
+    void update_lines(const std::vector<ClientEvent>& chat_log);
+
+    std::deque<Line> lines_;
+    EmojiField chat_input_;
+    EmojiField whisper_input_;
+    EmojiPicker chat_emoji_;
+    EmojiPicker whisper_emoji_;
+#endif
     bool initialized_ = false;
     bool headless_ = false;
     std::string layout_file_;               // where the windows are; ImGui keeps only a pointer to it
-    char chat_input_[512]{};
-    char whisper_target_[64]{};
-    char whisper_input_[256]{};
+    std::string whisper_target_;
     char server_buf_[128]{};
     char nick_buf_[64]{};
     char channel_buf_[128]{};
@@ -94,6 +115,8 @@ private:
     bool show_asset_setup_ = false;
     bool auto_opened_setup_ = false;
     bool applied_high_contrast_ = false;
+    float applied_scale_ = 0.0f;
+    bool focus_chat_ = false;
     int rebinding_slot_ = -1;
 };
 

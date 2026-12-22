@@ -39,7 +39,7 @@ def free_port():
 
 
 def make_worlds(root):
-    """Lobby, with a portal to Den, a portal nobody may use, and links good and bad; and Den."""
+    """Lobby, with a portal to Den, a portal nobody may use, and links good and bad; Den; and a world in Russian."""
     portal = {"kind": "portal", "server": "127.0.0.1", "size": [1.6, 2.6]}
     lobby = {"entry": {"at": [0, 1.6, -4], "facing": 0}, "things": [
         {"kind": "floor", "name": "floor", "size": [16, 16], "surface": "#64788c"},
@@ -59,6 +59,18 @@ def make_worlds(root):
         if link.object == "program":
             link.address = "file:///C:/Windows/System32/calc.exe"
     hotlinks.save(links, path)
+    observatory = os.path.join(root, "Worlds", "Обсерватория")
+    build.build_world({"entry": {"at": [0, 1.6, -4], "facing": 0}, "things": [
+        {"kind": "floor", "name": "Пол", "size": [16, 16], "surface": "#202040"},
+        {**portal, "name": "portal01", "at": [5, 0, 5], "channel": "#Кафе", "description": "В кафе"},
+        {"kind": "panel", "name": "Карта 🖤", "at": [0, 0, 5], "size": [1, 1], "surface": "#ffffff",
+         "link": {"url": "https://example.org/", "description": "Карта звёзд"}}]}, observatory, root)
+    # As somebody's original V-Chat Author on a Russian Windows would have it: the channel in CP1251 too.
+    path = os.path.join(observatory, "Data", "hotlinks.txt")
+    with open(path, "rb") as f:
+        text = f.read()
+    with open(path, "wb") as f:
+        f.write(text.replace("#Кафе".encode(), "#Кафе".encode("cp1251")))
 
 
 class Irc:
@@ -340,6 +352,73 @@ class ChatTests(unittest.TestCase):
         self.irc.send(b":Mallory!u@h PRIVMSG " + CHANNEL.encode() + " :déjà vu".encode("cp1252"))
         client.event("said", "Здравствуйте 🖤")
         client.event("said", "déjà vu")
+
+    def test_cyrillic_of_1998(self):
+        """The original V-Chat on a Russian Windows writes CP1251, and can read nothing else."""
+        client = self.join()
+        here = CHANNEL.encode()
+        self.irc.send(b":Ivan!u@h PRIVMSG " + here + b" :" + "Привет всем!".encode("cp1251"))
+        self.irc.send(b":Ivan!u@h PRIVMSG " + here + b" :" + "Я".encode("cp1251"))      # by itself it could be ß
+        self.irc.send(b":Ivan!u@h PRIVMSG Pip :\x01ACTION " + "машет".encode("cp1251") + b"\x01")
+        for kind, words in (("said", "Привет всем!"), ("said", "Я"), ("action", "машет")):
+            client.event(kind, words)
+        client.do("say", text="Привет, Иван!")
+        client.do("say", text="я")
+        client.do("say", text="Привет 🖤")
+        client.do("say", text="café")
+        self.assertEqual(self.said(4), ["Привет, Иван!".encode("cp1251"), "я".encode("cp1251"), "Привет 🖤".encode(),
+                                        "café".encode("cp1252")])
+        # Once somebody here writes UTF-8, nobody is left out by it.
+        self.irc.send(b":Olga!u@h PRIVMSG " + here + " :И тебе привет".encode())
+        client.event("said", "И тебе привет")
+        client.do("say", text="Всем")
+        self.assertEqual(self.said(5)[-1], "Всем".encode())
+
+    def test_a_chosen_alphabet(self):
+        client = self.join("--code-page", "1253")
+        self.irc.send(b":Eleni!u@h PRIVMSG " + CHANNEL.encode() + b" :" + "Καλημέρα".encode("cp1253"))
+        client.event("said", "Καλημέρα")
+        client.do("say", text="Καλημέρα κι από εμένα")
+        client.do("say", text="Привет")
+        self.assertEqual(self.said(2), ["Καλημέρα κι από εμένα".encode("cp1253"), "Привет".encode()])
+
+    def test_where_everyone_has_the_original(self):
+        """Then emoji become what people wrote before there were any."""
+        settings = tempfile.NamedTemporaryFile("w", suffix=".ini", delete=False)
+        self.addCleanup(os.unlink, settings.name)
+        settings.write("utf8_chat=0\n")
+        settings.close()
+        client = self.join("--config", settings.name)
+        client.do("say", text="🙂 ❤️ 🖤 👩‍🚀 café Я")
+        self.assertEqual(self.said(1), [":) <3 :black_heart: :woman_astronaut: café ?".encode("cp1252")])
+
+    def test_a_world_in_russian(self):
+        client = self.join(world="Обсерватория")
+        state = client.state()
+        self.assertEqual(state["world"], "Обсерватория")
+        self.assertEqual([(p["object"], p["leads_to"]) for p in state["portals"]], [("portal01", "#Кафе")])
+        # The channel's name in the file is where the others are, so it is what we ask for, byte for byte.
+        old = "#Кафе".encode("cp1251")
+        self.assertEqual(client.do("portal", name="portal01")[1]["channel"], "#Кафе")
+        self.assertEqual(self.irc.sent(b"JOIN")[-1], b"JOIN " + old)
+        self.assertEqual(client.do("say", text="тут")[0], 200)
+        self.said(1, target=old)
+        # A topic names a world as web addresses do, and the original in small letters.
+        self.irc.send(b":irc 332 Pip " + old + b" :v:{-a http://example.org/worlds/lobby/world.adf}")
+        client.wait(lambda s: s["world"] == "Lobby")
+        for name in ("%D0%BE%D0%B1%D1%81%D0%B5%D1%80%D0%B2%D0%B0%D1%82%D0%BE%D1%80%D0%B8%D1%8F".encode(), "ОБСЕРВАТОРИЯ".encode("cp1251")):
+            self.irc.send(b":irc 332 Pip " + old + b" :v:{-a http://example.org/worlds/" + name + b"/world.adf}")
+            client.wait(lambda s: s["world"] == "Обсерватория")
+            self.irc.send(b":irc 332 Pip " + old + b" :v:{-a http://example.org/worlds/den/world.adf}")
+            client.wait(lambda s: s["world"] == "Den")
+
+    def test_avatars_with_any_name(self):
+        client = self.join("--avatar", "Медведь.png")
+        self.irc.wait(lambda: any("Медведь.png".encode("cp1251") in line for line in self.irc.sent(b"PRIVMSG")))
+        for nick, name in ((b"Mallory", "Кошка.png"), (b"Mallory", "🖤.png")):
+            note = chatproto.encode_avatar(chatproto.AvatarNote(name))
+            self.irc.send(b":" + nick + b"!u@h PRIVMSG " + CHANNEL.encode() + b" :" + chatproto.ctcp(chatproto.CTCP_TAG, note))
+            client.wait(lambda s: any(p.get("avatar") == name for p in s["people"]))
 
     def test_long_words_arrive_whole(self):
         client = self.join()

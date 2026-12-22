@@ -1,5 +1,6 @@
 add_executable(test_libvchat test_libvchat.cpp)
 target_link_libraries(test_libvchat PRIVATE OpenVChat::vchat)
+target_compile_definitions(test_libvchat PRIVATE LETTERS_FILE="${CMAKE_CURRENT_SOURCE_DIR}/letters.txt")
 if(MSVC)
     target_compile_options(test_libvchat PRIVATE /W4 /permissive- /utf-8)
     target_compile_definitions(test_libvchat PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)

@@ -1,0 +1,92 @@
+# Text and the bytes that stand for it, for libvchat's and vchatfmt's letters.
+#
+#   read   code page (0: automatic)   1 if people around write Cyrillic   bytes   text
+#   write  bytes                      text
+
+# Cyrillic, recognised by itself
+read 0 0 cff0e8e2e5f2 Привет
+read 0 0 e4e0 да
+read 0 0 ede5f2 нет
+read 0 0 e5f9b8 ещё
+read 0 0 ceca ОК
+read 0 0 d1d1d1d0 СССР
+read 0 0 f2fb20e3e4e53f ты где?
+read 0 0 c7e4f0e0e2f1f2e2f3e9f2e52c20eae0ea20e4e5ebe03f Здравствуйте, как дела?
+read 0 0 eceeb820e8ecff20c0ede4f0e5e9 моё имя Андрей
+read 0 0 57696e646f777320fdf2ee20ede520e2f1b8 Windows это не всё
+read 0 0 c4eee1f0fbe920e4e5edfc21205649502deaeeecede0f2e020b931 Добрый день! VIP-комната №1
+read 0 0 d3eaf0e0bfede0 Україна
+read 0 0 bfe6e0ea їжак
+read 0 0 b320f2e820f2e5e63f і ти теж?
+read 0 0 e5e4e5f8fc едешь
+read 0 0 c1e5ebe0f0f3f1fc209720a2f7eef0e0 Беларусь — ўчора
+read 0 0 8af3e1e0e220e8209fe5ef Љубав и џеп
+read 0 0 abcbeee1e1e8bb20852093e4e094 «Лобби» … “да”
+# Western text stays Western
+read 0 0 636166e9 café
+read 0 0 e974e9 été
+read 0 0 c02063f474e9 À côté
+read 0 0 64e96ae02076752c206e61ef766520636166e9 déjà vu, naïve café
+read 0 0 dc6265726772f6df65 Übergröße
+read 0 0 c761207661 Ça va
+read 0 0 c954c9 ÉTÉ
+read 0 0 5365f16f7220d1 Señor Ñ
+read 0 0 a14f6ce921 ¡Olé!
+read 0 0 bf5175e92074616c3f ¿Qué tal?
+read 0 0 53e36f204a6fe36f São João
+read 0 0 4368e274656175206492597175656d Château d’Yquem
+read 0 0 9371756f746564942096207465787485 “quoted” – text…
+read 0 0 353020a32c2032302080 50 £, 20 €
+read 0 0 6db220bd20ba m² ½ º
+read 0 0 70e520f66e på ön
+read 0 0 8c75767265 Œuvre
+read 0 0 dff8df ßøß
+read 0 0 e5e4f6 åäö
+read 0 0 e4f6fc äöü
+read 0 0 e6f8e5 æøå
+read 0 0 c6d8c5 ÆØÅ
+read 0 0 df ß
+read 0 0 e8 è
+# Too short to tell: it depends on who else is there
+read 0 0 df ß
+read 0 1 df Я
+read 0 0 e2 â
+read 0 1 e2 в
+read 0 0 fde9 ýé
+read 0 1 fde9 эй
+read 0 0 e4e5e4 äåä
+read 0 1 e4e5e4 дед
+read 0 1 636166e9 café
+# A code page that somebody chose
+read 1250 0 5a61bff3b3e62067ea9c6cb9206a619ff1 Zażółć gęślą jaźń
+read 1251 0 cff0e8e2e5f2 Привет
+read 1253 0 cae1ebe7ecddf1e120eafcf3ece5 Καλημέρα κόσμε
+read 1254 0 49fefd6b20e76f6b2067fc7a656c Işık çok güzel
+read 1255 0 f9ece5ed20f2e5eced שלום עולם
+read 1256 0 e3d1cdc8c720c8c7e1dac7e1e3 مرحبا بالعالم
+read 1257 0 c0fe756f6c617320697220fee0736973 Ąžuolas ir žąsis
+read 874 0 cac7d1cab4d5a4c3d1ba สวัสดีครับ
+read 1252 0 53747261df65 Straße
+# UTF-8 is UTF-8, whatever was chosen
+read 0 0 d09fd180d0b8d0b2d0b5d18220f09f96a4 Привет 🖤
+read 1251 1 d09fd180d0b8d0b2d0b5d18220f09f96a4 Привет 🖤
+read 0 0 636166c3a9 café
+read 1251 1 636166c3a9 café
+read 0 0 e38193e38293e381abe381a1e381af こんにちは
+read 1251 1 e38193e38293e381abe381a1e381af こんにちは
+read 0 0 f09f91a9e2808df09f9a80f09f87baf09f87a6 👩‍🚀🇺🇦
+read 1251 1 f09f91a9e2808df09f9a80f09f87baf09f87a6 👩‍🚀🇺🇦
+# Names in files
+write 4c6f626279 Lobby
+write 436166e9 Café
+write cbeee1e1e8 Лобби
+write c4e2e5f0fc2031 Дверь 1
+write afe6e0f7eeea Їжачок
+write d0af Я
+write d197d197 її
+write c380c389c388 ÀÉÈ
+write d09ad0bed0bcd0bdd0b0d182d0b020f09f96a4 Комната 🖤
+write ce95cebbcebbceacceb4ceb1 Ελλάδα
+write e5a4a7e58e85 大厅
+write 436166c3a920d09fd180d0b8d0b2d0b5d182 Café Привет
+write 93cbeee1e1e894 “Лобби”

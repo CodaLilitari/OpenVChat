@@ -7,6 +7,7 @@
 #include "vchat/chatproto.hpp"
 #include "vchat/gif.hpp"
 #include "vchat/hotlinks.hpp"
+#include "vchat/letters.hpp"
 #include "vchat/palette.hpp"
 #include "vchat/png8.hpp"
 #include "vchat/vwp.hpp"

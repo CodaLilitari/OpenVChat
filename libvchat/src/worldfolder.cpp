@@ -2,6 +2,8 @@
 // Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
 #include "vchat/worldfolder.hpp"
 
+#include "vchat/letters.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -36,10 +38,10 @@ std::optional<std::string> find_child_ci(const std::string& dir, const std::stri
     if (!fs::is_directory(dir, ec)) {
         return std::nullopt;
     }
-    const std::string target = ascii_lower(name);
+    const std::string target = letters::lower(name);
     for (const auto& entry : fs::directory_iterator(dir, ec)) {
         if (ec) break;
-        if (ascii_lower(entry.path().filename().string()) == target) {
+        if (letters::lower(entry.path().filename().string()) == target) {
             return entry.path().string();
         }
     }
@@ -112,7 +114,7 @@ std::vector<std::string> find_worlds(const std::string& root, size_t limit) {
 }
 
 std::optional<std::string> find_world_by_name(const std::string& root, const std::string& world_name) {
-    const std::string target = ascii_lower(world_name);
+    const std::string target = letters::lower(world_name);
     for (const char* sub : {"Worlds", "NewWorlds"}) {
         if (auto dir = find_child_ci(root, sub)) {
             if (auto w = find_child_ci(*dir, world_name)) {
@@ -124,7 +126,7 @@ std::optional<std::string> find_world_by_name(const std::string& root, const std
         }
     }
     for (const auto& wpath : find_worlds(root)) {
-        if (ascii_lower(fs::path(wpath).filename().string()) == target) {
+        if (letters::lower(fs::path(wpath).filename().string()) == target) {
             return wpath;
         }
     }
@@ -276,12 +278,14 @@ WorldFolder::WorldFolder(const std::string& path) {
             while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back()))) {
                 text.pop_back();
             }
-            about_ = std::move(text);
+            about_ = letters::read(text);
         } catch (const FormatError&) {}
     }
 }
 
-std::optional<std::string> WorldFolder::resolve_texture(const std::string& filename) const {
+// World files spell file names in the alphabet of the computer they were made on; folders are UTF-8.
+std::optional<std::string> WorldFolder::resolve_texture(const std::string& spelled) const {
+    const std::string filename = letters::read(spelled);
     if (filename.empty()) return std::nullopt;
     for (const auto& dir : images_dirs_) {
         if (auto f = find_child_ci(dir, filename)) {
@@ -291,7 +295,8 @@ std::optional<std::string> WorldFolder::resolve_texture(const std::string& filen
     return std::nullopt;
 }
 
-std::optional<std::string> WorldFolder::resolve_sound(const std::string& filename) const {
+std::optional<std::string> WorldFolder::resolve_sound(const std::string& spelled) const {
+    const std::string filename = letters::read(spelled);
     if (filename.empty()) return std::nullopt;
     for (const auto& dir : sounds_dirs_) {
         if (auto f = find_child_ci(dir, filename)) {

@@ -83,9 +83,7 @@ std::optional<std::string> gesture_action(const std::string& name);
 // Extract world name from channel topic's `v:{-a <world> ...}` block (vchat20.exe 0x00414cff).
 std::optional<std::string> topic_world(const std::string& topic);
 
-// UTF-8 <-> CP1252 helpers for modern chat interoperability with classic V-Chat 2.0 clients.
-std::string cp1252_to_utf8(const std::string& cp1252);
-std::string utf8_to_cp1252(const std::string& utf8);
+// For other letters see letters.hpp.
 bool is_valid_utf8(const std::string& s);
 
 } // namespace vchat::chatproto

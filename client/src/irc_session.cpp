@@ -6,6 +6,7 @@
 #include "text.hpp"
 #include "tls_stream.hpp"
 #include "vchat/binary.hpp"
+#include "vchat/letters.hpp"
 
 #ifdef __EMSCRIPTEN__
 #  include <emscripten/websocket.h>
@@ -114,6 +115,8 @@ struct IrcSession::Impl {
     std::string untrusted;
     bool joined = false;
     int nick_tries = 0;
+    bool old_cyrillic = false;                  // someone here writes Cyrillic as Windows did in 1998
+    bool new_cyrillic = false;                  // someone here writes it in UTF-8
     // Names as the server spells them, by how we show them: servers know bytes, not letters.
     std::unordered_map<std::string, std::string> spelled;
     std::unordered_map<std::string, RemoteMember> members;
@@ -163,7 +166,7 @@ struct IrcSession::Impl {
     // ---- Names and events -----------------------------------------------------------------------
 
     std::string shown(const std::string& bytes) {           // mu held
-        const std::string out = text::from_wire(bytes);
+        const std::string out = text::from_wire(bytes, {params.code_page});
         if (std::any_of(bytes.begin(), bytes.end(), [](char c) { return (c & 0x80) != 0; })) {
             if (spelled.size() >= kMaxNames) spelled.clear();
             spelled[out] = bytes;
@@ -174,7 +177,21 @@ struct IrcSession::Impl {
     std::string as_spelled(const std::string& name) const { // mu held
         const auto it = spelled.find(name);
         if (it != spelled.end()) return it->second;
-        return params.utf8_chat ? name : text::to_wire(name, false);
+        return params.utf8_chat ? name : text::to_wire(name, {params.code_page, false});
+    }
+
+    // Chat is written the way most of the room can read it; see text::WireLetters.
+    text::WireLetters wire_letters() const {                // mu held
+        return {params.code_page, params.utf8_chat, old_cyrillic && !new_cyrillic};
+    }
+
+    std::string heard(const std::string& bytes) {           // mu held
+        if (!chatproto::is_valid_utf8(bytes)) {
+            old_cyrillic = old_cyrillic || (params.code_page == 0 && vchat::letters::looks_cyrillic(bytes) > 0);
+        } else if (std::any_of(bytes.begin(), bytes.end(), [](char c) { return (c & 0xFC) == 0xD0; })) {
+            new_cyrillic = true;                            // U+0400 to U+04FF
+        }
+        return text::from_wire(bytes, {params.code_page, true, old_cyrillic});
     }
 
     void event(ClientEvent ev) {
@@ -256,18 +273,20 @@ struct IrcSession::Impl {
     void announce(const std::string& to) {                  // to: a name as spelled, or empty for the channel
         std::string target, file, my_nick, my_channel;
         chatproto::Place place;
+        int code_page = 0;
         {
             std::lock_guard<std::mutex> lk(mu);
             if (!joined) return;
             my_channel = as_spelled(channel);
             my_nick = as_spelled(nick);
             target = to.empty() ? my_channel : to;
+            code_page = params.code_page;
             file = avatar;
             place = me;
         }
         if (!file.empty()) {
             chatproto::AvatarNote note;
-            note.file = text::to_wire(file, false);
+            note.file = code_page ? text::to_wire(file, {code_page}) : vchat::letters::write(file);
             note.extra = avatar_extra(file);
             note.is_private = ends_with_vwp(file);
             send_vchat(target, chatproto::encode_avatar(note, my_nick, my_channel), false);
@@ -616,6 +635,8 @@ bool IrcSession::start_connect(const ConnectParams& params_in, std::string* err_
         d.last_refusal.clear();
         d.untrusted.clear();
         d.joined = false;
+        d.old_cyrillic = false;
+        d.new_cyrillic = false;
         d.members.clear();
         d.spelled.clear();
         d.place_interval_ms = 1000;
@@ -748,7 +769,7 @@ void IrcSession::pump() {
 #endif
 }
 
-bool IrcSession::start_join(const std::string& channel_in, std::string* err_out) {
+bool IrcSession::start_join(const std::string& channel_in, std::string* err_out, const std::string& spelled) {
     std::string name = channel_in, key;
     const size_t space = name.find(' ');
     if (space != std::string::npos) {
@@ -772,6 +793,7 @@ bool IrcSession::start_join(const std::string& channel_in, std::string* err_out)
             impl_->wanted_channel.clear();
             return true;
         }
+        if (!spelled.empty() && spelled != name && text::is_irc_word(spelled)) impl_->spelled[name] = spelled;
         impl_->wanted_channel = name;
         impl_->wanted_key = key;
         online = impl_->phase == Phase::Online;
@@ -814,17 +836,17 @@ void IrcSession::leave_channel() {
 
 bool IrcSession::say(const std::string& words_in) {
     std::string target, my_nick, my_channel;
-    bool utf8 = true;
+    text::WireLetters letters;
     {
         std::lock_guard<std::mutex> lk(impl_->mu);
         if (!impl_->joined) return false;
         target = impl_->as_spelled(impl_->channel);
         my_nick = impl_->nick;
         my_channel = impl_->channel;
-        utf8 = impl_->params.utf8_chat;
+        letters = impl_->wire_letters();
     }
     const std::string words = text::one_line(text::valid_utf8(words_in));
-    const auto pieces = text::split_for_wire(words, utf8, Impl::room_for_words(my_nick, target));
+    const auto pieces = text::split_for_wire(words, letters, Impl::room_for_words(my_nick, target));
     if (pieces.empty()) return false;
     for (const auto& piece : pieces) {
         if (!impl_->send_in_turn("PRIVMSG " + target + " :" + piece, true)) return false;
@@ -841,16 +863,16 @@ bool IrcSession::say(const std::string& words_in) {
 bool IrcSession::whisper(const std::string& target_nick, const std::string& words_in) {
     if (!text::is_irc_word(target_nick) || is_channel(target_nick)) return false;
     std::string target, my_nick;
-    bool utf8 = true;
+    text::WireLetters letters;
     {
         std::lock_guard<std::mutex> lk(impl_->mu);
         if (impl_->phase != Phase::Online) return false;
         target = impl_->as_spelled(target_nick);
         my_nick = impl_->nick;
-        utf8 = impl_->params.utf8_chat;
+        letters = impl_->wire_letters();
     }
     const std::string words = text::one_line(text::valid_utf8(words_in));
-    const auto pieces = text::split_for_wire(words, utf8, Impl::room_for_words(my_nick, target));
+    const auto pieces = text::split_for_wire(words, letters, Impl::room_for_words(my_nick, target));
     if (pieces.empty()) return false;
     for (const auto& piece : pieces) {
         if (!impl_->send_in_turn("PRIVMSG " + target + " :" + piece, true)) return false;
@@ -884,16 +906,16 @@ bool IrcSession::send_gesture(const std::string& gesture_name) {
 
 bool IrcSession::send_action(const std::string& action_text) {
     std::string target, my_nick;
-    bool utf8 = true;
+    text::WireLetters letters;
     {
         std::lock_guard<std::mutex> lk(impl_->mu);
         if (!impl_->joined) return false;
         target = impl_->as_spelled(impl_->channel);
         my_nick = impl_->nick;
-        utf8 = impl_->params.utf8_chat;
+        letters = impl_->wire_letters();
     }
     const std::string words = text::one_line(text::valid_utf8(action_text));
-    const auto pieces = text::split_for_wire(words, utf8, Impl::room_for_words(my_nick, target) - 9);
+    const auto pieces = text::split_for_wire(words, letters, Impl::room_for_words(my_nick, target) - 9);
     if (pieces.empty()) return false;
     for (const auto& piece : pieces) {
         if (!impl_->send_in_turn("PRIVMSG " + target + " :\x01" "ACTION " + piece + "\x01", true)) return false;
@@ -969,6 +991,7 @@ void IrcSession::Impl::we_joined(const std::string& channel_bytes) {
         std::lock_guard<std::mutex> lk(mu);
         now_in = shown(channel_bytes);
         if (joined && !same(channel, now_in)) old_channel = as_spelled(channel);
+        if (!same(channel, now_in)) old_cyrillic = new_cyrillic = false;
         channel = now_in;
         joined = true;
         members.clear();                                    // the server names everyone next
@@ -1228,13 +1251,17 @@ void IrcSession::Impl::handle_message(const std::string& sender_bytes, const std
                     m.place = *place;
                 } else if (const auto* av = std::get_if<chatproto::AvatarNote>(&*note)) {
                     m.avatar_private = av->is_private;
-                    if (!av->file.empty()) m.avatar_file = text::from_wire(av->file);
+                    if (!av->file.empty()) m.avatar_file = text::from_wire(av->file, {params.code_page});
                     else if (av->is_private) m.avatar_file = "Default.png";
                 }
             }
             if (!appeared.kind.empty()) event(std::move(appeared));
         } else if (ctcp->tag == "ACTION") {
-            const std::string words = text::from_wire(bytes_of(ctcp->data));
+            std::string words;
+            {
+                std::lock_guard<std::mutex> lk(mu);
+                words = heard(bytes_of(ctcp->data));
+            }
             const auto& known = chatproto::kGestureActions;
             const bool is_gesture = std::any_of(known.begin(), known.end(), [&](const char* g) { return words == g; });
             ClientEvent ev;
@@ -1272,8 +1299,11 @@ void IrcSession::Impl::handle_message(const std::string& sender_bytes, const std
     ClientEvent ev;
     ev.kind = is_notice ? "notice" : to_me ? "whisper" : "said";
     ev.who = is_notice && sender.empty() ? server_name : sender;
-    ev.text = text::from_wire(body);
-    if (!to_me) ev.channel = text::from_wire(target_bytes);
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        ev.text = is_notice ? text::from_wire(body, {params.code_page}) : heard(body);
+        if (!to_me) ev.channel = channel;
+    }
     event(std::move(ev));
 }
 

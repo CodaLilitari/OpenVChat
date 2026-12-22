@@ -66,7 +66,8 @@ public:
         std::string worlds_root;
         std::string realname = "OpenVChat SDL3 Client";
         std::string channel;                    // joined once the server has welcomed us
-        bool utf8_chat = true;
+        bool utf8_chat = true;                  // see text::WireLetters
+        int code_page = 0;
         int timeout_ms = 15000;
     };
 
@@ -80,8 +81,9 @@ public:
     void disconnect(const std::string& quit_msg = "Leaving");
 
     // Asks for another channel ("#name" or "#name key"); the old one is left once the new one lets
-    // us in. A "joined" or "refused" event follows.
-    bool start_join(const std::string& channel, std::string* err_out = nullptr);
+    // us in. A "joined" or "refused" event follows. `spelled` is the same name as bytes, if it comes
+    // from a file that has it in an old alphabet.
+    bool start_join(const std::string& channel, std::string* err_out = nullptr, const std::string& spelled = {});
     // The same, but waits for the outcome.
     bool join(const std::string& channel, int timeout_ms = 10000, std::string* err_out = nullptr);
     void leave_channel();

@@ -1,6 +1,7 @@
-// OpenVChat libvchat — V-Chat 2.0 IRC protocol (X-VCHAT, CTCP quoting, gestures, topic world, CP1252/UTF-8).
+// OpenVChat libvchat — V-Chat 2.0 IRC protocol (X-VCHAT, CTCP quoting, gestures, topic world).
 // Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
 #include "vchat/chatproto.hpp"
+#include "vchat/letters.hpp"
 #include "vchat/vwp.hpp"
 
 #include <algorithm>
@@ -98,30 +99,26 @@ std::optional<AvatarNote> parse_avatar_fields(const uint8_t* body, size_t len, b
     return note;
 }
 
-// Windows-1252 code points for bytes 0x80..0x9F.
-constexpr uint32_t kCp1252High[32] = {
-    0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
-    0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
-    0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
-    0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178
-};
-
-void append_utf8(std::string& out, uint32_t cp) {
-    if (cp < 0x80u) {
-        out.push_back(static_cast<char>(cp));
-    } else if (cp < 0x800u) {
-        out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
-        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-    } else if (cp < 0x10000u) {
-        out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
-        out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
-        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-    } else {
-        out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
-        out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
-        out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
-        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+// A folder's name as web addresses write it: %D0%9B%D0%BE%D0%B1%D0%B1%D0%B8 for Лобби.
+std::string unescaped(const std::string& s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); ++i) {
+        const auto digit = [&](size_t at) {
+            const char c = at < s.size() ? s[at] : ' ';
+            return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        };
+        const int high = s[i] == '%' ? digit(i + 1) : -1, low = high < 0 ? -1 : digit(i + 2);
+        if (low < 0) {
+            out.push_back(s[i]);
+            continue;
+        }
+        const int c = high * 16 + low;
+        if (c < 0x20 || c == '/' || c == '\\' || c == ':') return s;       // a name, not a way elsewhere
+        out.push_back(static_cast<char>(c));
+        i += 2;
     }
+    return letters::read(out);
 }
 
 } // namespace
@@ -474,28 +471,13 @@ std::optional<std::string> topic_world(const std::string& topic) {
                 parts.pop_back();
             }
             if (scheme != std::string::npos || world.find('/') != std::string::npos || world.find('\\') != std::string::npos) {
-                if (!parts.empty()) return parts.back();
+                if (!parts.empty()) return unescaped(parts.back());
                 return std::nullopt;
             }
             return world;
         }
     }
     return std::nullopt;
-}
-
-std::string cp1252_to_utf8(const std::string& cp1252) {
-    std::string out;
-    out.reserve(cp1252.size() * 2);
-    for (unsigned char b : cp1252) {
-        if (b < 0x80u) {
-            out.push_back(static_cast<char>(b));
-        } else if (b < 0xA0u) {
-            append_utf8(out, kCp1252High[b - 0x80u]);
-        } else {
-            append_utf8(out, b);
-        }
-    }
-    return out;
 }
 
 bool is_valid_utf8(const std::string& s) {
@@ -527,52 +509,6 @@ bool is_valid_utf8(const std::string& s) {
         }
     }
     return true;
-}
-
-std::string utf8_to_cp1252(const std::string& utf8) {
-    std::string out;
-    out.reserve(utf8.size());
-    const auto* p = reinterpret_cast<const uint8_t*>(utf8.data());
-    size_t i = 0;
-    while (i < utf8.size()) {
-        uint32_t cp = '?';
-        const uint8_t c = p[i];
-        if (c < 0x80u) {
-            cp = c;
-            ++i;
-        } else if ((c & 0xE0u) == 0xC0u && i + 1 < utf8.size() && (p[i + 1] & 0xC0u) == 0x80u) {
-            cp = ((c & 0x1Fu) << 6) | (p[i + 1] & 0x3Fu);
-            i += 2;
-        } else if ((c & 0xF0u) == 0xE0u && i + 2 < utf8.size() &&
-                   (p[i + 1] & 0xC0u) == 0x80u && (p[i + 2] & 0xC0u) == 0x80u) {
-            cp = ((c & 0x0Fu) << 12) | ((p[i + 1] & 0x3Fu) << 6) | (p[i + 2] & 0x3Fu);
-            i += 3;
-        } else if ((c & 0xF8u) == 0xF0u && i + 3 < utf8.size() &&
-                   (p[i + 1] & 0xC0u) == 0x80u && (p[i + 2] & 0xC0u) == 0x80u && (p[i + 3] & 0xC0u) == 0x80u) {
-            cp = ((c & 0x07u) << 18) | ((p[i + 1] & 0x3Fu) << 12) |
-                 ((p[i + 2] & 0x3Fu) << 6) | (p[i + 3] & 0x3Fu);
-            i += 4;
-        } else {
-            ++i;
-        }
-
-        if (cp < 0x80u || (cp >= 0xA0u && cp <= 0xFFu)) {
-            out.push_back(static_cast<char>(cp));
-        } else {
-            bool matched = false;
-            for (size_t k = 0; k < 32; ++k) {
-                if (kCp1252High[k] == cp) {
-                    out.push_back(static_cast<char>(0x80u + k));
-                    matched = true;
-                    break;
-                }
-            }
-            if (!matched) {
-                out.push_back('?');
-            }
-        }
-    }
-    return out;
 }
 
 } // namespace vchat::chatproto

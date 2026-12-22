@@ -11,6 +11,7 @@ add_library(vchat STATIC
     src/avatar.cpp
     src/palette.cpp
     src/hotlinks.cpp
+    src/letters.cpp
     src/chatproto.cpp
     src/worldfolder.cpp
 )

@@ -1,8 +1,10 @@
-// OpenVChat SDL3 Client — text that crosses the network: UTF-8, CP1252, chat lines and JSON.
+// OpenVChat SDL3 Client — text that crosses the network: letters, chat lines and JSON.
 // Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
 #include "text.hpp"
 
+#include "emoji.hpp"
 #include "vchat/chatproto.hpp"
+#include "vchat/letters.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -10,6 +12,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 
 namespace openvchat::text {
 
@@ -23,24 +26,6 @@ size_t letter_at(const std::string& s, size_t i) {
     const size_t n = lead < 0x80u ? 1 : (lead >> 5) == 6u ? 2 : (lead >> 4) == 14u ? 3 : (lead >> 3) == 30u ? 4 : 0;
     if (n == 0 || i + n > s.size()) return 0;
     return n == 1 || vchat::chatproto::is_valid_utf8(s.substr(i, n)) ? n : 0;
-}
-
-void append_code_point(std::string& out, uint32_t cp) {
-    if (cp < 0x80u) {
-        out.push_back(static_cast<char>(cp));
-    } else if (cp < 0x800u) {
-        out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
-        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-    } else if (cp < 0x10000u) {
-        out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
-        out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
-        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-    } else {
-        out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
-        out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
-        out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
-        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-    }
 }
 
 class JsonReader {
@@ -171,7 +156,7 @@ private:
                         }
                     }
                     if (cp >= 0xD800u && cp < 0xE000u) cp = 0xFFFDu;     // half a letter
-                    append_code_point(out, cp);
+                    append_letter(out, cp);
                     break;
                 }
                 default: return false;
@@ -185,6 +170,43 @@ private:
 };
 
 } // namespace
+
+void append_letter(std::string& out, char32_t letter) {
+    const auto cp = static_cast<uint32_t>(letter);
+    if (cp < 0x80u) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp < 0x800u) {
+        out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
+        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+    } else if (cp < 0x10000u) {
+        out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
+        out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+    } else {
+        out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
+        out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
+        out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+    }
+}
+
+std::u32string letters(const std::string& s) {
+    std::u32string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size();) {
+        const size_t n = letter_at(s, i);
+        if (n < 2) {                                        // one byte, or none that makes sense
+            out.push_back(n == 1 ? static_cast<char32_t>(s[i]) : U'\uFFFD');
+            ++i;
+            continue;
+        }
+        char32_t cp = static_cast<unsigned char>(s[i]) & (0x7Fu >> n);
+        for (size_t k = 1; k < n; ++k) cp = cp << 6 | (static_cast<unsigned char>(s[i + k]) & 0x3Fu);
+        out.push_back(cp);
+        i += n;
+    }
+    return out;
+}
 
 std::string valid_utf8(const std::string& s) {
     if (vchat::chatproto::is_valid_utf8(s)) return s;
@@ -209,21 +231,35 @@ std::string cut(const std::string& utf8, size_t max_bytes) {
     return utf8.substr(0, end);
 }
 
-std::string to_wire(const std::string& utf8, bool allow_utf8) {
-    std::string narrow = vchat::chatproto::utf8_to_cp1252(utf8);
-    const bool lossless = vchat::chatproto::cp1252_to_utf8(narrow) == utf8;
-    const bool misread = narrow != utf8 && vchat::chatproto::is_valid_utf8(narrow);
-    return allow_utf8 && (!lossless || misread) ? utf8 : narrow;
+std::string to_wire(const std::string& utf8, const WireLetters& l) {
+    const auto old_way = [&](int page) -> std::optional<std::string> {
+        auto bytes = vchat::letters::encode(utf8, page);
+        if (bytes && from_wire(*bytes, l) != utf8) bytes.reset();       // it would be read as something else
+        return bytes;
+    };
+    const int page = l.code_page ? l.code_page : vchat::letters::kWestern;
+    if (const auto bytes = old_way(page)) return *bytes;
+    if (!l.code_page && l.cyrillic) {
+        if (const auto bytes = old_way(vchat::letters::kCyrillic)) return *bytes;
+    }
+    if (l.utf8) return utf8;
+    std::string out;
+    for (const char32_t letter : text::letters(emoji::as_smileys(utf8))) {
+        std::string one;
+        append_letter(one, letter);
+        out += vchat::letters::encode(one, page).value_or("?");
+    }
+    return out;
 }
 
-std::string from_wire(const std::string& bytes) {
-    return vchat::chatproto::is_valid_utf8(bytes) ? bytes : vchat::chatproto::cp1252_to_utf8(bytes);
+std::string from_wire(const std::string& bytes, const WireLetters& l) {
+    return vchat::letters::read(bytes, l.code_page, l.cyrillic);
 }
 
-std::vector<std::string> split_for_wire(const std::string& utf8_in, bool allow_utf8, size_t max_bytes) {
+std::vector<std::string> split_for_wire(const std::string& utf8_in, const WireLetters& l, size_t max_bytes) {
     // The whole line is written one way, so that a reader never sees it change halfway.
     const std::string utf8 = valid_utf8(utf8_in);
-    const std::string wire = to_wire(utf8, allow_utf8);
+    const std::string wire = to_wire(utf8, l);
     const bool multibyte = wire == utf8;
     const size_t limit = std::max<size_t>(max_bytes, 4);
     std::vector<std::string> out;
@@ -242,6 +278,25 @@ std::vector<std::string> split_for_wire(const std::string& utf8_in, bool allow_u
     }
     if (start < wire.size()) out.push_back(wire.substr(start));
     return out;
+}
+
+std::string language(const std::string& utf8) {
+    struct Script { char32_t first, last; const char* language; };
+    static constexpr Script kScripts[] = {
+        {0x0370, 0x03FF, "el"}, {0x0400, 0x052F, "ru"}, {0x0590, 0x05FF, "he"}, {0x0600, 0x06FF, "ar"},
+        {0x0900, 0x097F, "hi"}, {0x0E00, 0x0E7F, "th"}, {0x3040, 0x30FF, "ja"}, {0x4E00, 0x9FFF, "zh"},
+        {0xAC00, 0xD7A3, "ko"}};
+    size_t counts[std::size(kScripts)] = {}, most = 0;
+    bool ukrainian = false, belarusian = false;
+    for (const char32_t c : letters(utf8)) {
+        for (size_t i = 0; i < std::size(kScripts); ++i) counts[i] += c >= kScripts[i].first && c <= kScripts[i].last;
+        ukrainian = ukrainian || c == U'ї' || c == U'є' || c == U'ґ' || c == U'Ї' || c == U'Є' || c == U'Ґ';
+        belarusian = belarusian || c == U'ў' || c == U'Ў';
+    }
+    for (size_t i = 1; i < std::size(kScripts); ++i) most = counts[i] > counts[most] ? i : most;
+    if (counts[most] == 0) return "";
+    if (counts[6] > 0) return "ja";                     // Japanese has Chinese letters too
+    return most == 1 && belarusian ? "be" : most == 1 && ukrainian ? "uk" : kScripts[most].language;
 }
 
 std::string one_line(const std::string& s) {

@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -503,10 +504,47 @@ void test_chatproto() {
     CHECK_EQ(heading_from_bearing(180.0), uint8_t(192));
     CHECK_EQ(heading_from_bearing(270.0), uint8_t(128));
 
-    // UTF-8 <-> CP1252
-    const std::string euro_utf8 = "Cost: \xE2\x82\xAC" "10 — café";
-    const std::string euro_cp = utf8_to_cp1252(euro_utf8);
-    CHECK_EQ(cp1252_to_utf8(euro_cp), euro_utf8);
+    // Worlds with names in other languages, as web addresses write them
+    CHECK_EQ(topic_world("v:{-a http://example.org/worlds/%D0%9B%D0%BE%D0%B1%D0%B1%D0%B8/world.adf}").value_or(""), "Лобби");
+    CHECK_EQ(topic_world("v:{-a http://example.org/worlds/%CB%EE%E1%E1%E8/world.adf}").value_or(""), "Лобби");
+    CHECK_EQ(topic_world("v:{-a http://example.org/worlds/..%2F..%2Fetc/world.adf}").value_or(""), "..%2F..%2Fetc");
+    CHECK_EQ(topic_world("v:{-a http://example.org/worlds/100%/world.adf}").value_or(""), "100%");
+    g_passed++;
+}
+
+void test_letters() {
+    using namespace vchat::letters;
+    std::ifstream file(LETTERS_FILE, std::ios::binary);
+    CHECK(file.is_open());
+    int cases = 0;
+    for (std::string line; std::getline(file, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        std::istringstream in(line);
+        std::string what, hex, text;
+        int page = 0, around = 0;
+        in >> what;
+        if (what == "read") in >> page >> around;
+        in >> hex;
+        std::getline(in >> std::ws, text);
+        const auto raw = from_hex(hex);
+        const std::string bytes(raw.begin(), raw.end());
+        const std::string got = what == "read" ? read(bytes, page, around != 0) : write(text);
+        if (got != (what == "read" ? text : bytes)) fail(line.c_str(), LETTERS_FILE, 0, "got " + got);
+        if (what == "write" && read(bytes) != text) fail(line.c_str(), LETTERS_FILE, 0, "reads as " + read(bytes));
+        ++cases;
+    }
+    CHECK(cases > 60);
+    // Every byte is something in every alphabet, and goes back to itself.
+    for (const int page : {874, 1250, 1251, 1252, 1253, 1254, 1255, 1256, 1257, 1258}) {
+        std::string all;
+        for (int b = 1; b < 256; ++b) all.push_back(static_cast<char>(b));
+        CHECK(known(page));
+        CHECK_EQ(encode(decode(all, page), page).value_or(""), all);
+    }
+    CHECK(!known(1259) && !encode("a", 1259).has_value());
+    CHECK(!encode("Привет", kWestern).has_value());
+    CHECK(!encode("\xFF", kWestern).has_value());
     g_passed++;
 }
 
@@ -712,6 +750,7 @@ int main() {
     test_hotlinks();
     test_gif();
     test_chatproto();
+    test_letters();
     test_worldfolder_and_rgba();
     test_hostile_files();
     test_originals_if_set();

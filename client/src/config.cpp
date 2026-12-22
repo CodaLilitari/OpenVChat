@@ -6,6 +6,7 @@
 #include "originals_setup.hpp"
 #include "text.hpp"
 #include "vchat/binary.hpp"
+#include "vchat/letters.hpp"
 
 #include <SDL3/SDL_keyboard.h>
 
@@ -39,6 +40,12 @@ std::string server_key(const std::string& host, int port) {
 std::string scancode_name(SDL_Scancode sc) {
     const char* n = SDL_GetScancodeName(sc);
     return (n && *n) ? std::string(n) : "Unknown";
+}
+
+// "auto", "1251" or "cp1251"
+int parse_code_page(const std::string& name) {
+    const int page = std::atoi(name.c_str() + (vchat::ascii_lower(name).rfind("cp", 0) == 0 ? 2 : 0));
+    return vchat::letters::known(page) ? page : 0;
 }
 
 } // namespace
@@ -99,10 +106,16 @@ ClientConfig ClientConfig::from_args(int argc, char** argv) {
             cfg.nick = next_arg(i);
         } else if (arg == "--channel") {
             cfg.channel = next_arg(i);
+        } else if (arg == "--code-page") {
+            const std::string page = next_arg(i);
+            cfg.code_page = parse_code_page(page);
+            if (cfg.code_page == 0 && page != "auto") {
+                std::cerr << "openvchat-client: there is no code page " << page << "; it is auto, 874 or 1250 to 1258\n";
+            }
         } else if (arg == "--avatar") {
             cfg.avatar = next_arg(i);
         } else if (arg == "--avatar-password") {
-            cfg.avatar_password = next_arg(i);
+            (void)next_arg(i);                  // no longer needed: the file itself has the password
         } else if (arg == "--renderer") {
             const std::string m = vchat::ascii_lower(next_arg(i));
             cfg.renderer = (m == "classic") ? RendererMode::Classic : RendererMode::Modern;
@@ -112,8 +125,10 @@ ClientConfig ClientConfig::from_args(int argc, char** argv) {
             cfg.msaa_samples = std::atoi(next_arg(i).c_str());
         } else if (arg == "--width") {
             cfg.width = std::atoi(next_arg(i).c_str());
+            cfg.exact_size = true;
         } else if (arg == "--height") {
             cfg.height = std::atoi(next_arg(i).c_str());
+            cfg.exact_size = true;
         } else if (arg == "--mute") {
             cfg.muted = true;
         } else if (arg == "--agent-port") {
@@ -183,6 +198,12 @@ bool ClientConfig::load_ini(const std::string& path) {
         else if (k == "master_volume") master_volume = std::strtof(v.c_str(), nullptr);
         else if (k == "muted") muted = (v == "1" || v == "true");
         else if (k == "utf8_chat") utf8_chat = (v != "0" && v != "false");
+        else if (k == "code_page") code_page = parse_code_page(v);
+        else if (k == "emoji_tone") emoji_tone = std::clamp(std::atoi(v.c_str()), 0, 5);
+        else if (k == "recent_emoji") {
+            std::istringstream all(text::valid_utf8(v));
+            for (std::string one; all >> one && recent_emoji.size() < 50;) recent_emoji.push_back(one);
+        }
         else if (k == "key_move_forward") keys.move_forward = parse_scancode(v, keys.move_forward);
         else if (k == "key_move_backward") keys.move_backward = parse_scancode(v, keys.move_backward);
         else if (k == "key_turn_left") keys.turn_left = parse_scancode(v, keys.turn_left);
@@ -225,6 +246,8 @@ bool ClientConfig::save_ini(const std::string& path) const {
         << "master_volume=" << master_volume << "\n"
         << "muted=" << (muted ? 1 : 0) << "\n"
         << "utf8_chat=" << (utf8_chat ? 1 : 0) << "\n"
+        << "code_page=" << code_page << "\n"
+        << "emoji_tone=" << emoji_tone << "\n"
         << "key_move_forward=" << scancode_name(keys.move_forward) << "\n"
         << "key_move_backward=" << scancode_name(keys.move_backward) << "\n"
         << "key_turn_left=" << scancode_name(keys.turn_left) << "\n"
@@ -241,6 +264,11 @@ bool ClientConfig::save_ini(const std::string& path) const {
         << "a11y_high_contrast=" << (accessibility.high_contrast ? 1 : 0) << "\n"
         << "a11y_ui_scale=" << accessibility.ui_scale << "\n";
     for (const auto& c : trusted_certificates) out << "trusted_certificate=" << c << "\n";
+    if (!recent_emoji.empty()) {
+        out << "recent_emoji=";
+        for (const auto& e : recent_emoji) out << e << ' ';
+        out << "\n";
+    }
     return true;
 }
 

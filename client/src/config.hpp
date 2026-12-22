@@ -52,14 +52,17 @@ struct ClientConfig {
     std::string nick;                 // empty until someone chooses one: then a guest name is made up
     std::string channel = "#V-ChatLobby";
     std::string avatar = "Default.png";
-    std::string avatar_password;      // For .vwp private avatars
-    bool utf8_chat = true;            // Send UTF-8 when safe, else CP1252 compat
+    bool utf8_chat = true;            // false: only letters that the original V-Chat can show
+    int code_page = 0;                // the original V-Chat's alphabet here, such as 1251; 0: see vchat/letters.hpp
+    int emoji_tone = 0;               // the picker's skin tone: 0 yellow, 1 light to 5 dark
+    std::vector<std::string> recent_emoji;          // the latest first
 
     RendererMode renderer = RendererMode::Modern;
     bool classic_palette = true;      // Apply world.pal quantization in Classic backend
     int msaa_samples = 4;             // 1, 2, or 4 in Modern SDL3 GPU backend
     int width = 1280;
     int height = 720;
+    bool exact_size = false;          // asked for on the command line, so not adapted to the screen
     float master_volume = 0.75f;
     bool muted = false;
 

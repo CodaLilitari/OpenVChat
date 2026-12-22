@@ -84,6 +84,9 @@ runs:
       run: |
         PYTHON="$(command -v python3 || command -v python)"
         "$PYTHON" -m pip install --quiet miniircd
+        if [ "$RUNNER_OS" = Linux ]; then       # the container has no fonts at all
+          $(command -v sudo || true) apt-get install -y -qq --no-install-recommends fonts-dejavu-core fonts-droid-fallback
+        fi
         ctest --test-dir build -C Release --output-on-failure
         "$PYTHON" client/tests/test_client_network.py "$CLIENT"
         "$PYTHON" client/tests/test_two_clients_miniircd.py "$CLIENT"

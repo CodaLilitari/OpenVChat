@@ -64,6 +64,7 @@ public:
 
 private:
     bool create_window_for_mode(RendererMode mode, std::string* err_out);
+    float display_scale() const;
     void destroy_window();
     void refresh_world_list();
     void refresh_asset_inventory();

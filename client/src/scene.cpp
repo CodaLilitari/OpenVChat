@@ -2,6 +2,8 @@
 // Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
 #include "scene.hpp"
 
+#include "vchat/letters.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -318,6 +320,13 @@ bool WorldScene::load(const std::string& world_path,
     std::unordered_map<std::string, int> hotlink_by_obj;
     for (size_t i = 0; i < hotlinks_.size(); ++i) {
         hotlink_by_obj[vchat::ascii_lower(hotlinks_[i].object)] = static_cast<int>(i);
+    }
+    channel_bytes_.clear();
+    for (auto& link : hotlinks_) {
+        channel_bytes_.push_back(link.channel);
+        for (std::string* s : {&link.object, &link.address, &link.server, &link.channel, &link.description}) {
+            *s = vchat::letters::read(*s);
+        }
     }
 
     // Flatten frame hierarchy preserving parent indices and local transforms.
