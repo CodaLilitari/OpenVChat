@@ -8,6 +8,7 @@ libvchat/tests/letters.txt has examples that both have to get right.
     letters.write("Привет")                        # the same bytes: CP1251, as a Russian Windows has it
     letters.write("Привет 🖤")                     # UTF-8, since no old alphabet has everything in it
 """
+import sys
 
 AUTOMATIC = 0           # tell CP1252 and CP1251 apart by what is written
 WESTERN = 1252
@@ -125,3 +126,15 @@ def write(text: str, read_back: bool = True) -> bytes:
         if data is not None and (not read_back or read(data) == text):
             return data
     return text.encode("utf-8", "replace")
+
+
+def print_every_letter():
+    """For command line programs. When their output goes to a file or another program, Windows gives Python
+    an old alphabet for it, and print() stops with an error at the first letter that is not in that."""
+    for stream in (sys.stdout, sys.stderr):
+        if not hasattr(stream, "reconfigure") or (stream.encoding or "").lower().startswith("utf"):
+            continue
+        if stream.isatty():
+            stream.reconfigure(errors="backslashreplace")
+        else:
+            stream.reconfigure(encoding="utf-8")

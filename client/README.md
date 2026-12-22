@@ -24,7 +24,7 @@ The programs are not signed. Windows SmartScreen says so once: **More info**, th
 - **Renderer Interface (`IRenderer`) with two backends** (switchable live with `F2` or `--renderer classic|modern`):
   - **Classic (`ClassicRenderer`):** Software rasterizer faithful to V-Chat 2.0 (`vcgfx20.dll`): nearest-neighbor texture sampling, `world.pal` 256-colour quantization, and all four `.wdb` drawing qualities (`0` wireframe, `1` unlit, `2` flat-shaded lit, `3+` Gouraud-shaded lit).
   - **Modern (`ModernRenderer`):** **SDL3 GPU API** (`SDL_GPUDevice`, SPIR-V on Vulkan / SM 5.1 DXBC on Direct3D 12 / MSL on Metal) with linear filtering, MSAA (up to 4×), hardware depth buffer, High-DPI scaling, and optional 32-bit RGBA PNG HD texture & avatar pack overrides (`--hd-pack <dir>`) that fall back cleanly to the user's original V-Chat GIF/PNG assets.
-- **Networking (`IrcSession`):** Full C++17 port of V-Chat 2.0's IRC protocol (`X-VCHAT` places, public & scrambled private `.vwp` avatars with `pwChecksum`, dual-level CTCP quoting, `/me` gesture actions, adaptive 1000–8000 ms place pacing with `PING`/`PONG` RTT, channel topic `v:{-a <url|world>}` auto-world loading including `world.adf` URLs — live-verified interoperating with real 1998 `vchat20.exe` in [../docs/live-test.md](../docs/live-test.md)), plus **IRC over TLS** (see below), **UTF-8 / CP1252 dual-compatible chat**, and **Emscripten WebSocket transport** via [`tools/ws_irc_gateway.py`](../tools/ws_irc_gateway.py).
+- **Networking (`IrcSession`):** Full C++17 port of V-Chat 2.0's IRC protocol (`X-VCHAT` places, public & scrambled private `.vwp` avatars with `pwChecksum`, dual-level CTCP quoting, `/me` gesture actions, adaptive 1000–8000 ms place pacing with `PING`/`PONG` RTT, channel topic `v:{-a <url|world>}` auto-world loading including `world.adf` URLs — live-verified interoperating with real 1998 `vchat20.exe` in [../docs/live-test.md](../docs/live-test.md)), plus **IRC over TLS** and **chat in every language** (both below), and **Emscripten WebSocket transport** via [`tools/ws_irc_gateway.py`](../tools/ws_irc_gateway.py).
 - **Accessibility (`AccessibilityManager`):** Cross-platform async text-to-speech (`--tts`: Windows SAPI, macOS `say`, Linux `spd-say`/`espeak-ng`, browser Web Speech API + ARIA `aria-live="polite"`), gesture narration in text (`"Alice waves."`, etc., on by default), arrival/world announcements, optional `--sr-transcript <file>` UTF-8 screen-reader feed, high-contrast theme (`--high-contrast`), UI font scaling (`--ui-scale`), and an Accessible Transcript window.
 - **Agent Hooks (Lane C, `--agent-port <port>`):** Loopback-only (`127.0.0.1`) HTTP/JSON control & vision server (`GET /state`, `GET /frame.png`, `POST /cmd`) with an optional token (`OPENVCHAT_AGENT_TOKEN` or `--agent-token`). Requests from web pages and under foreign host names are refused; [../docs/agents.md](../docs/agents.md) has the rules. OpenVChat's Python MCP server (`vchat_attach_client`) attaches to a running client so AI collaborators share the exact world and **see the client's live 3D rendered view** alongside the top-down map and accessible transcript.
 
@@ -41,7 +41,12 @@ ctest --test-dir build -C Release --output-on-failure
 
 `openvchat-client --help` lists every option.
 
-The tests beside the client: `client_e2e` (part of `ctest`), `client/tests/test_client_network.py <client>` (the real program against rude servers, false certificates and pushy callers) and `client/tests/test_two_clients_miniircd.py <client>` (two of them in one room; `pip install miniircd`).
+The tests beside the client:
+
+- `client_e2e` and `client_ui`, part of `ctest`. The second types, picks emoji and draws the panels without a window, and saves pictures of them in `build/client/pictures`; CI keeps those from Windows, Linux and macOS.
+- `client/tests/test_client_network.py <client>`: the real program against rude servers, false certificates and pushy callers.
+- `client/tests/test_two_clients_miniircd.py <client>`: two of them in one room (`pip install miniircd`).
+- `client/tests/test_web_client.py <folder of the browser build>`: the browser version in Chrome (`pip install playwright`).
 
 ## Connecting
 
@@ -58,6 +63,17 @@ The tests beside the client: `client_e2e` (part of `ctest`), `client/tests/test_
 | `/nick name` | another name |
 | `/world name` | another world, on your side only |
 | `/gesture wave` | a gesture |
+| `:black_heart:` | 🖤, as you type |
+
+A right click on a line copies it.
+
+## Languages and emoji
+
+- **Letters** of every language are shown for which the computer has a font. They are looked for when somebody first writes in them, so for a moment there may be `�`. Hebrew and Arabic still run from left to right, which is the wrong way, and Hindi's letters are not joined.
+- **Emoji** are drawn by the client itself, so they are the same on every system. The 🙂 button has all of them, with a search in English, Russian and Ukrainian (Enter takes the first), five skin tones, and the last ones used.
+- **People on the original V-Chat** write one byte a letter, in the alphabet of their Windows, and nothing says which one that is. The client tells Western and Cyrillic apart by what is written. It answers in letters they can read, as far as there are any: Windows-1252 where the text fits; Windows-1251 for Cyrillic, if somebody in the room writes that and nobody writes it in UTF-8; UTF-8 otherwise. For Greek, Central European, Turkish and other alphabets, choose *Old letters* under **Network → Connect / Channel**, or start with `--code-page 1253`. If *Everyone here uses the original V-Chat* is on, emoji go out as `:)` or `:black_heart:`.
+- **Names** of worlds, avatars, channels and people, and avatars' passwords, may be in any language too ([docs/formats.md](../docs/formats.md#letters)).
+- **Speech** (`--tts`) says "black heart" for 🖤, and picks a voice for the language if the computer has one.
 
 ## Browser Build (Emscripten / WebAssembly) & WebSocket IRC Gateway
 
@@ -69,6 +85,8 @@ cmake --build build-web --parallel
 # Run local WebSocket-to-IRC gateway pointing to your IRC server:
 python tools/ws_irc_gateway.py --host 127.0.0.1 --port 8081 --irc-host 127.0.0.1 --irc-port 6667
 ```
+
+Serve the folder with `index.html` (`python -m http.server --directory build-web/client`), open the page, choose your V-Chat folder with the button at the top, and connect to `127.0.0.1`, port 8081. The files stay in the browser. The world is drawn by the processor there, so a small window is faster than a large one.
 
 Browsers let any page open a WebSocket to your own computer, so the gateway answers only pages that are served from this computer. If the client is on a web site, name it: `--origin https://example.org` (repeat for more, `*` for any).
 
@@ -91,10 +109,13 @@ An avatar published under a publisher's name and password can be replaced only b
 | Strafe left / right | `Q` / `E` |
 | Fly up / down (within world height limits) | `PageUp` / `PageDown` |
 | Look around / click hotlink or portal | Right-drag mouse / Left-click |
+| Type in the chat | `Enter` |
 | Toggle Avatar ↔ Overview (`camera1`) camera | `Tab` |
 | Switch Classic ↔ Modern renderer live | `F2` |
 | Gestures (Wave, Happy, Flirt, Shrug, Sad, Angry, Silly) | `1`–`7` |
 | Gamepad | Left stick move/strafe, Right stick turn/pitch |
+
+After a click on a panel, the arrows, `PageUp`, `PageDown` and `Tab` move about in it, until you click on the world again; letters and `Enter` go on working as above. The window follows the screen's scaling (150 %, Retina and so on); `--ui-scale` or the slider in **Renderer → Settings & Controls** makes it larger still.
 
 ## V-Chat 2.0 Files Setup GUI (Shared Across All OpenVChat Tools)
 

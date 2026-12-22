@@ -43,7 +43,7 @@ for p in (PYTHON_DIR, EXAMPLES_DIR):
 
 from openvchat_mcp import __version__, presence, tools as mcp_tools  # noqa: E402
 from openvchat_mcp.server import Server  # noqa: E402
-from vchatfmt import originals  # noqa: E402
+from vchatfmt import letters, originals  # noqa: E402
 
 
 TOUR_STOPS: list[tuple[str, str, str]] = [
@@ -626,6 +626,7 @@ def run_local_demo(out_root: str | Path | None = None, *, verbose: bool = True) 
 
 
 def main(argv=None) -> int:
+    letters.print_every_letter()
     ap = argparse.ArgumentParser(description="Autonomous Vespera tour-guide agent for StarlightObservatory.")
     ap.add_argument("--demo", action="store_true", help="Run a self-contained two-agent local demo and exit.")
     ap.add_argument("--server", default="127.0.0.1", help="IRC server host (default: 127.0.0.1).")

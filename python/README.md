@@ -18,6 +18,7 @@
 | `mapview` | — | Draws a top-down map of a world |
 | `build` | world folders | Builds a world from a plain description, with no 3D tools |
 | `chatproto` | — | V-Chat's IRC messages for places, avatars and gestures ([protocol.md](../docs/protocol.md)) |
+| `letters` | — | Text in UTF-8 and in the code pages of 1998: which one it is, and which one to write ([protocol.md](../docs/protocol.md#letters)) |
 
 [`openvchat_mcp`](openvchat_mcp/) serves these to AI agents over the Model Context Protocol; see [docs/agents.md](../docs/agents.md).
 

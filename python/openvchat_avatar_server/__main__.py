@@ -8,10 +8,13 @@ import sys
 import threading
 from pathlib import Path
 
+from vchatfmt import letters
+
 from .server import AvatarServer, AvatarServerConfig
 
 
 def main(argv=None) -> int:
+    letters.print_every_letter()
     ap = argparse.ArgumentParser(
         prog="openvchat_avatar_server",
         description="OpenVChat Avatar Publish & Download Server (V-Chat 2.0 compatible)",

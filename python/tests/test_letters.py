@@ -1,6 +1,8 @@
 """Old alphabets and UTF-8: the same examples as libvchat's test."""
 
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -85,6 +87,15 @@ class Files(unittest.TestCase):
             self.assertIn("#ТЕАТР".encode(codec), path.read_bytes())
             theatre.channel = "#Кафе"
             self.assertEqual(theatre.spelled_channel(), "#Кафе".encode())
+
+    def test_command_line(self):
+        """With its output in a file or a pipe, on a Western Windows."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "hotlinks.txt")
+            hotlinks.save([hotlinks.Hotlink("Звезда", hotlinks.WEB_LINK, "https://example.org/", description="Карта 🖤")], path)
+            done = subprocess.run([sys.executable, "-m", "vchatfmt", "info", path], capture_output=True, check=True,
+                                  cwd=EXAMPLES.parents[2] / "python", env={**os.environ, "PYTHONIOENCODING": "cp1252"})
+            self.assertIn("звезда: web link".encode(), done.stdout)
 
     def test_passwords(self):
         png = os.urandom(400)

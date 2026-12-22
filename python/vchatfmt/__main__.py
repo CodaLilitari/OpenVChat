@@ -3,7 +3,7 @@ import argparse
 import os
 import sys
 
-from . import avatar, hotlinks, obj, originals, palette, png8, vwp, wdb
+from . import avatar, hotlinks, letters, obj, originals, palette, png8, vwp, wdb
 from ._binary import FormatError
 
 
@@ -194,6 +194,7 @@ def cmd_setup(args):
 
 
 def main(argv=None):
+    letters.print_every_letter()
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     if raw_argv and raw_argv[0] == "setup":
         return cmd_setup(argparse.Namespace(setup_args=raw_argv[1:]))

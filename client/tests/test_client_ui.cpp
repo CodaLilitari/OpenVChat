@@ -95,6 +95,20 @@ void test_language() {
     CHECK_IS(text::language("Just English 🖤"), std::string(""));
 }
 
+void test_wire() {
+    const text::WireLetters usual{}, with_cyrillic{0, true, true}, only_old{0, false, false}, greek{1253, true, false};
+    CHECK_IS(text::to_wire("café", usual), std::string("caf\xE9"));
+    for (const char* words : {"Привет", "🖤", "日本", "Привет, café"}) CHECK_IS(text::to_wire(words, usual), std::string(words));
+    CHECK_IS(text::to_wire("Привет", with_cyrillic), std::string("\xCF\xF0\xE8\xE2\xE5\xF2"));
+    CHECK_IS(text::to_wire("Привет 🖤", with_cyrillic), std::string("Привет 🖤"));
+    // Where nobody reads UTF-8, as much as there are letters for.
+    CHECK_IS(text::to_wire("да 🖤", only_old), std::string("\xE4\xE0 :black_heart:"));
+    CHECK_IS(text::to_wire("да, Zoë", only_old), std::string("\xE4\xE0, Zo?"));
+    CHECK_IS(text::to_wire("ça 日本", only_old), std::string("\xE7" "a ??"));
+    CHECK_IS(text::to_wire("Καλημέρα", greek), std::string("\xCA\xE1\xEB\xE7\xEC\xDD\xF1\xE1"));
+    CHECK_IS(text::from_wire("\xCA\xE1\xEB\xE7\xEC\xDD\xF1\xE1", greek), std::string("Καλημέρα"));
+}
+
 // A window's worth of pixels, and what a person does to it.
 struct Screen {
     int w, h;
@@ -355,6 +369,7 @@ int main(int argc, char** argv) {
     }
     test_emoji();
     test_language();
+    test_wire();
     test_field_and_picker(pictures);
     test_window(pictures, "window.bmp", 1.0f, 1.0f);
     test_window(pictures, "window_large.bmp", 2.5f, 1.0f);          // Windows at 250 %

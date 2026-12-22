@@ -24,6 +24,18 @@ Gestures are CTCP `ACTION`s with fixed words. A V-Chat client that sees one of t
 
 Any other `ACTION` shows as an action in the chat log.
 
+## Letters
+
+Nothing in these messages says how letters are written. `vchat20.exe` and `chatwrap.dll` are built with MFC's single-byte library (`MFC42.DLL`), so they pass bytes on, and Windows shows them in the code page of its language: 1252 in the West, 1251 where Cyrillic is written. Two original clients in different countries see each other's letters as nonsense. Today's IRC programs use UTF-8.
+
+OpenVChat ([`letters.cpp`](../libvchat/src/letters.cpp) and [`letters.py`](../python/vchatfmt/letters.py), with [one list of examples](../libvchat/tests/letters.txt) for both) reads and writes like this:
+
+- **Reading.** Valid UTF-8 is UTF-8; text in the old code pages is that only by rare accident. Otherwise it goes by the words. `Привет` in CP1251 is `Ïðèâåò` in CP1252: letters with accents only, capitals where a word has them, and most of them letters that are common in Russian. `café` has one among plain letters. Where the words do not tell, what the same room wrote before decides, and CP1252 if there was nothing.
+- **Writing.** CP1252 if the text fits and would be read back the same; else CP1251, if somebody in the room writes that and nobody writes Cyrillic in UTF-8; else UTF-8.
+- **Names.** Servers compare bytes, not letters, so nicknames and channels are sent the way they came. A portal joins its channel by the bytes in `hotlinks.txt`. The keystream of private avatars is seeded with the same bytes.
+
+An agent or client can be told another code page (874, 1250 to 1258) for rooms where people use Greek, Central European, Thai or other old letters.
+
 ## X-VCHAT messages
 
 Places and avatars are CTCP messages tagged `X-VCHAT`, followed by a space and binary data. The client reads them at `0x0041895a`. Every message starts with four bytes:

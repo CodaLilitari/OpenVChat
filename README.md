@@ -18,7 +18,7 @@ The programs are not signed, so Windows and macOS warn you the first time; [clie
 - **Analysis:** Ghidra 12.2 has analyzed the four V-Chat-specific modules: 2,840 functions, not counting import thunks and exception-unwind stubs. It has also analyzed Avatar Wizard 2.0 (301 functions) and V-Chat Author 1.1 (596). The symbol maps are in [`symbols/`](symbols/).
 - **Formats:** avatars, private avatars, gestures and worlds are written up in [docs/formats.md](docs/formats.md). The `.wdb` description reads all 53 world files we have to their last byte.
 - **Format libraries:** [`python/vchatfmt`](python/) (pure Python) and [`libvchat`](libvchat/) (portable 64-bit C++17) read and write those formats. Every shipped world, avatar, hotlink file and palette round-trips byte for byte through both. Private-avatar `.vwp` encoding matches the original `vchathlp.dll` in emulation.
-- **Standalone 64-bit client (`openvchat-client`):** [`client/`](client/) is a 64-bit SDL3 client (Windows, Linux, macOS, and browser WebAssembly via Emscripten) that reads your own V-Chat files, plays `Sounds/sound.htm` WAV graphs, speaks V-Chat's IRC protocol (including TLS with checked certificates on port 6697, UTF-8/cp1252 chat, and a zero-dependency WebSocket-to-IRC gateway in [`tools/ws_irc_gateway.py`](tools/ws_irc_gateway.py)), offers cross-platform TTS, screen-reader transcript, high-contrast/scaling UI and text gesture narration, and renders worlds with either a **Classic** backend (nearest sampling, `world.pal`, `.wdb` drawing qualities) or a **Modern** SDL3 GPU backend (Vulkan, Direct3D 12, Metal, MSAA, linear filtering, High-DPI, optional 32-bit HD PNG texture/avatar packs). CI builds portable zips for Windows, Linux, macOS, and WebAssembly plus a per-user Windows NSIS installer (`OpenVChat-Setup-x64.exe`).
+- **Standalone 64-bit client (`openvchat-client`):** [`client/`](client/) is a 64-bit SDL3 client (Windows, Linux, macOS, and browser WebAssembly via Emscripten) that reads your own V-Chat files, plays `Sounds/sound.htm` WAV graphs, speaks V-Chat's IRC protocol (including TLS with checked certificates on port 6697, and a zero-dependency WebSocket-to-IRC gateway in [`tools/ws_irc_gateway.py`](tools/ws_irc_gateway.py)), chats [in every language, with emoji in colour](client/README.md#languages-and-emoji), also with people whose original V-Chat writes in Windows-1252 or Windows-1251, offers cross-platform TTS, screen-reader transcript, high-contrast/scaling UI and text gesture narration, and renders worlds with either a **Classic** backend (nearest sampling, `world.pal`, `.wdb` drawing qualities) or a **Modern** SDL3 GPU backend (Vulkan, Direct3D 12, Metal, MSAA, linear filtering, High-DPI, optional 32-bit HD PNG texture/avatar packs). CI builds portable zips for Windows, Linux, macOS, and WebAssembly plus a per-user Windows NSIS installer (`OpenVChat-Setup-x64.exe`).
 - **Open avatar publish server:** [`python/openvchat_avatar_server/`](python/openvchat_avatar_server/) speaks V-Chat 2.0's exact HTTP+FTP avatar publishing handshake (`Result=0..12`, LCG cookie/signature, E-hex encoding, `avatars.lst` catalog, staging/moderation, and `.png`/`.vwp` validation) alongside a modern `POST /api/publish` REST endpoint, replacing Microsoft's retired publish servers.
 - **World builder:** a [Blender add-on](blender/) opens V-Chat worlds and makes new ones. All 53 shipped worlds come back unchanged when imported and exported again.
 - **For AI agents:** an [MCP server](docs/agents.md) (30 tools) lets agents describe, map, check and build worlds (including domes, spheres, pyramids, rings, arches, lights, procedural textures and WAV soundscapes), generate 20-frame expressive avatars (`make_character_avatar`), join worlds over IRC, and attach directly to a running 64-bit SDL3 client (`vchat_attach_client`, `vchat_set_renderer`, `vchat_load_world`, `vchat_camera`, `vchat_screenshot`) to drive it and see what it renders in 3D. See [`examples/build_starlight_observatory.py`](examples/build_starlight_observatory.py) for an end-to-end agent-built world and avatar. V-Chat's own IRC messages for places, avatars and gestures are decoded ([docs/protocol.md](docs/protocol.md)). [HANDOFF.md](HANDOFF.md) says where things stand.
@@ -140,6 +140,7 @@ blender/vchat_worlds/        Blender add-on: import V-Chat worlds and export Ble
 blender/tests/               its tests, including a round trip of every world you have
 tools/build_blender_addon.py builds the add-on's installable zip
 tools/ws_irc_gateway.py      zero-dependency RFC 6455 WebSocket-to-IRC/TLS gateway for the WebAssembly client
+tools/build_emoji.py         makes client/assets/emoji.bin from Twemoji and Emojibase, for new Unicode versions
 tools/package_release.py     builds portable release zips, and refuses programs that need more than a fresh computer has
 tools/installer/openvchat.nsi per-user Windows x64 NSIS installer script (OpenVChat-Setup-x64.exe)
 src/vchathlp/                Phase 2 drop-in for vchathlp.dll (plain C, six ordinal exports)
@@ -147,7 +148,7 @@ src/vchcomp/                 Phase 2 drop-in for vchcomp.dll (era-correct zlib 1
 src/vchpng/                  Phase 2 drop-in for vchpng.dll (era-correct libpng 0.95 rebuild)
 src/chatwrap/                Phase 2 chatwrap.dll: the client's 61 imports, exact mangling, plain IRC and IRCX
 src/vcgfx20/                 Phase 2 vcgfx20.dll skeleton: the original's five exports; renders nothing yet
-THIRD-PARTY-NOTICES.txt      licenses of the software inside the downloads (SDL, Dear ImGui, zlib, OpenSSL)
+THIRD-PARTY-NOTICES.txt      licenses of what else is inside the downloads (SDL, Dear ImGui, Twemoji, Emojibase, zlib, OpenSSL)
 libvchat/                    Portable 64-bit C++17 format and IRC protocol library (CMake, Windows/Linux/macOS/Wasm)
 client/                      64-bit SDL3 standalone client (openvchat-client: Classic + Modern SDL3 GPU renderers, sound.htm WAV audio, Dear ImGui UI, TTS/accessibility, Emscripten web build, loopback agent bridge)
 ```
@@ -161,6 +162,8 @@ One part of the V-Worlds source does concern V-Chat: `vwgcache/readwdb.cpp` read
 ## Credits
 
 OpenVChat is developed by Andrei Kiralv with AI collaborators, credited by name in [NOTICE](NOTICE).
+
+The client's emoji are [Twemoji](https://github.com/jdecked/twemoji)'s drawings, by Twitter and its contributors, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Their names come from [Emojibase](https://emojibase.dev) and Unicode's CLDR.
 
 Microsoft V-Chat was developed by the Virtual Worlds Group at Microsoft Research and distributed by Microsoft from 1995 to 2001. This project is not affiliated with or endorsed by Microsoft. All trademarks belong to their owners.
 

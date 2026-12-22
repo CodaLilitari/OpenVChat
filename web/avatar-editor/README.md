@@ -10,7 +10,7 @@ What it does:
 - **Frames:** all twenty, grouped as views, idles, gestures and sillies, in the order the file uses.
 - **Edit:** copy and paste frames, copy a frame into every empty one, flip, invert and mosaic, as Avatar Wizard does. It also keys out a background colour, in one frame or every frame, and has an eraser, a paint brush and undo.
 - **Preview:** every gesture with V-Chat 2.0's own timings, idles every 8 seconds as in Avatar Wizard's preview, and the back view. Keys 1 to 7 play the gestures that Ctrl+1 to 7 play in Avatar Wizard.
-- **Save:** a public `.png` or a private `.vwp` with a password. Colours are kept exactly when there are 255 or fewer; otherwise they are reduced, with optional dithering, or mapped onto a world's palette (`.pal`). Pure green is the transparent colour, as in V-Chat.
+- **Save:** a public `.png` or a private `.vwp` with a password, which may be in any language, as may the file's name. Colours are kept exactly when there are 255 or fewer; otherwise they are reduced, with optional dithering, or mapped onto a world's palette (`.pal`). Pure green is the transparent colour, as in V-Chat.
 - **Keeps your work** in the browser between visits.
 
 It opens with Pip, a sample character drawn for this editor in code. No V-Chat art is included.

@@ -282,8 +282,9 @@ def main(argv):
         return 1
     here = os.path.dirname(os.path.abspath(__file__))
     sys.path.insert(0, os.path.join(here, "..", "python"))
-    from vchatfmt import originals, vwp
+    from vchatfmt import letters, originals, vwp
 
+    letters.print_every_letter()
     dll_arg = argv[0]
     avatar_args = argv[1:]
     if dll_arg.lower() == "auto" or dll_arg.lower().endswith((".png", ".vwp")):

@@ -95,7 +95,7 @@ The key block:
 
 - **Key block:** seed the keystream from the five key bytes taken as a string. Unscramble the two length bytes and then the password, each by XOR with the next keystream byte.
 - **PNG:** seed a fresh keystream from the password followed by the fifth key byte. XOR each PNG byte with the next keystream byte, in file order, skipping over the key block. The PNG is `S` − `P` − 8 bytes long.
-- **Password:** at least one character, with no spaces. It is stored in the file itself; the program compares what the user types with it. The scrambling hides the image from casual copying, but it is not encryption.
+- **Password:** at least one character, with no spaces. It is stored in the file itself, in the letters of the computer that made it (see [Letters](#letters)); the program compares what the user types with it. The scrambling hides the image from casual copying, but it is not encryption.
 
 None of the archives we have contain a real `.vwp`, so the layout was checked against V-Chat's own code instead. [`tools/vchathlp_emu.py`](../tools/vchathlp_emu.py) runs `vchathlp.dll` in a CPU emulator. For every shipped avatar:
 
@@ -109,6 +109,17 @@ Two more details from `vchathlp.dll`:
 
 - **Signature.** It derives a 16-bit signature from the key: seed a keystream from the five key bytes, skip two keystream bytes, and take the third × 256 + the fourth. Exports #1, #2 and #6 return it. What the client uses it for is not known yet.
 - **Small images.** The PNG must be long enough to reach the key block's offset. With a tiny image and a long password, the original encoder reads past the end of the image. Real avatars are far larger than that.
+
+## Letters
+
+The original programs keep one byte a letter, in the code page of the Windows they run on, and no file says which that was: 1252 in the West, 1251 where Cyrillic is written. OpenVChat's tools read a text as UTF-8 if it is valid UTF-8, and otherwise tell 1252 and 1251 apart by its words; [protocol.md](protocol.md#letters) says how. What they write:
+
+| Text | Written in |
+| --- | --- |
+| Names of objects, textures and links, addresses, descriptions, `about.txt` | the first of CP1252, CP1251 and UTF-8 from which the same text is read back. An original V-Chat shows the first two properly on a Windows of that language. |
+| Passwords of private avatars | the first of the same three that has the letters. Nobody has to read them back, only to type them again, so the tools accept a password if it gives the file's bytes in any of the old code pages or in UTF-8. The original `vchathlp.dll` accepts it if it gives them in the code page of its computer. |
+| Channels of portals | UTF-8 beyond English. To a server a channel is its bytes, so files that have them in an old code page keep them, and that is what is joined. |
+| Files and folders | whatever the computer uses. Names are compared without regard to capitals, beyond English too. |
 
 ## Worlds
 

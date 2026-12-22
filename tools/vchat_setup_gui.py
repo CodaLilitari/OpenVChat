@@ -29,7 +29,7 @@ for _cand in (_HERE.parents[1] / "python", _HERE.parent / "python", _HERE.parent
     if (_cand / "vchatfmt").is_dir() and str(_cand) not in sys.path:
         sys.path.insert(0, str(_cand))
 
-from vchatfmt import originals  # noqa: E402
+from vchatfmt import letters, originals  # noqa: E402
 
 
 def _find_nearby_client() -> Path | None:
@@ -505,6 +505,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    letters.print_every_letter()
     ap = build_parser()
     args = ap.parse_args(argv)
     cli_mode = any([args.detect, args.scan, args.import_path, args.json])

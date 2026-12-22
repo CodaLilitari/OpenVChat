@@ -51,6 +51,8 @@ Cameras other than the entry and overview cameras are left out.
 
 **Materials.** A material's first Image Texture node is its texture. Without one, its viewport display colour is the object's colour. Pixels less than half opaque become V-Chat's transparent green.
 
+**Languages.** Names, links and the about text may be in any language. The original V-Chat shows them if they are Western, or Cyrillic on a Russian Windows; OpenVChat shows them all.
+
 **Scene settings:** background colour, height limits (when there are no limit objects), ambient light, the about text (a Blender text), a folder of sounds to copy, a palette to copy, the texture format (GIF, as V-Chat's own worlds use, or 8-bit PNG), and the largest texture side.
 
 ## Export

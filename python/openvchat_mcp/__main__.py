@@ -11,6 +11,7 @@ if __package__ in (None, ""):        # run as a file: make the python folder imp
 from openvchat_mcp import __version__  # noqa: E402
 from openvchat_mcp.server import Server  # noqa: E402
 from openvchat_mcp.tools import MANAGER, TOOLS  # noqa: E402
+from vchatfmt import letters  # noqa: E402
 
 INSTRUCTIONS = """OpenVChat: Microsoft V-Chat 2.0's worlds and avatars, for agents.
 
@@ -27,6 +28,7 @@ INSTRUCTIONS = """OpenVChat: Microsoft V-Chat 2.0's worlds and avatars, for agen
 
 
 def main(argv=None):
+    letters.print_every_letter()
     parser = argparse.ArgumentParser(prog="python -m openvchat_mcp",
                                      description="OpenVChat's MCP server (stdio unless --http).")
     parser.add_argument("--http", type=int, metavar="PORT",

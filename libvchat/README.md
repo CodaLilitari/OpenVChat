@@ -11,7 +11,8 @@ Portable 64-bit C++17 library implementing Microsoft V-Chat 2.0's file formats a
 - `vchat/hotlinks.hpp` — `hotlinks.txt` (`URL` and `VCHAT` portal) strict parser and writer.
 - `vchat/gif.hpp` — GIF87a/GIF89a LZW reader (including interlacing and GCE transparency) and writer for world textures.
 - `vchat/png8.hpp` — 8-bit indexed PNG reader/writer (all 5 filters, CRC32, `pHYs`, `tRNS`) plus a general RGBA PNG decoder for optional 32-bit HD packs.
-- `vchat/chatproto.hpp` — `X-VCHAT` binary CTCP messages (Place, Public Avatar, Private Avatar keystream), double-level CTCP quoting, gesture `/me` actions, `v:{-a <world>}` topic parser, and CP1252 ↔ UTF-8 conversion.
+- `vchat/chatproto.hpp` — `X-VCHAT` binary CTCP messages (Place, Public Avatar, Private Avatar keystream), double-level CTCP quoting, gesture `/me` actions, and `v:{-a <world>}` topic parser.
+- `vchat/letters.hpp` — Text in UTF-8 and in Windows' code pages (874, 1250–1258): which one some bytes are in, and which one to write so that an original V-Chat can show it.
 - `vchat/worldfolder.hpp` — Case-insensitive world/avatar/texture folder discovery, world-space frame transforms, viewpoints (`avatar`/`camera1`), `ANIMffpp` parser, and 2D collision wall clipping.
 
 ## Build & test

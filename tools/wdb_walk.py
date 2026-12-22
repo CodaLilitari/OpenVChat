@@ -128,6 +128,8 @@ def walk(path):
 
 
 def main(paths):
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")       # file names in any language
     if not paths:
         print(__doc__.strip())
         return 1

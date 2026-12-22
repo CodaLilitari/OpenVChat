@@ -243,13 +243,24 @@ std::string to_wire(const std::string& utf8, const WireLetters& l) {
         if (const auto bytes = old_way(vchat::letters::kCyrillic)) return *bytes;
     }
     if (l.utf8) return utf8;
-    std::string out;
-    for (const char32_t letter : text::letters(emoji::as_smileys(utf8))) {
-        std::string one;
-        append_letter(one, letter);
-        out += vchat::letters::encode(one, page).value_or("?");
+    // The alphabet that loses the least of it, and question marks for the rest.
+    const std::u32string plain = text::letters(emoji::as_smileys(utf8));
+    std::string best;
+    size_t least = plain.size() + 1;
+    for (const int one_page : {page, l.code_page ? page : vchat::letters::kCyrillic}) {
+        std::string out;
+        size_t lost = 0;
+        for (const char32_t letter : plain) {
+            std::string one;
+            append_letter(one, letter);
+            const auto bytes = vchat::letters::encode(one, one_page);
+            out += bytes.value_or("?");
+            lost += !bytes;
+        }
+        if (lost < least) best = out;
+        least = std::min(least, lost);
     }
-    return out;
+    return best;
 }
 
 std::string from_wire(const std::string& bytes, const WireLetters& l) {

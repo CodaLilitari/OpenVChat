@@ -27,7 +27,7 @@ if str(PYTHON_DIR) not in sys.path:
 
 from openvchat_mcp import __version__, tools as mcp_tools  # noqa: E402
 from openvchat_mcp.server import Server  # noqa: E402
-from vchatfmt import originals  # noqa: E402
+from vchatfmt import letters, originals  # noqa: E402
 
 
 def _call(srv: Server, name: str, **arguments) -> dict:
@@ -334,6 +334,7 @@ def build_observatory_and_avatar(out_root: str | Path, server_host: str = "local
 
 
 def main(argv=None) -> int:
+    letters.print_every_letter()
     ap = argparse.ArgumentParser(description="Build StarlightObservatory world & Vespera avatar via OpenVChat MCP tools.")
     ap.add_argument("out_root", nargs="?", default=str(originals.default_extract_dir().parent / "demo"),
                     help="Root folder where Worlds/StarlightObservatory and Shared/Avatars/Vespera.png will be created.")
