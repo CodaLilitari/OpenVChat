@@ -171,12 +171,34 @@
     return () => { s = step(s); return s & 0xFF; };
   }
 
+  // The original V-Chat keeps one byte a letter, in the alphabet of its computer's language, and nothing
+  // says which. A new password goes into the first of these that has all its letters, or else UTF-8; one
+  // that is typed to open an avatar may be in any of them. python/vchatfmt/letters.py has the whole story.
+  const ALPHABETS = [1252, 1251, 1250, 1253, 1254, 1255, 1256, 1257, 1258, 874].map((n) => `windows-${n}`);
+
+  function inAlphabet(text, alphabet) {
+    const high = new TextDecoder(alphabet).decode(Uint8Array.from({ length: 128 }, (_, i) => 128 + i));
+    const out = [];
+    for (const ch of text) {
+      const code = ch.codePointAt(0), at = code < 128 ? code : high.indexOf(ch) + 128;
+      if (at < 128 && code >= 128) return null;
+      out.push(at);
+    }
+    return Uint8Array.from(out);
+  }
+
+  const same = (a, b) => a !== null && a.length === b.length && a.every((x, i) => x === b[i]);
+
   function passwordBytes(password) {
-    if (typeof password !== "string" || password.length < 1 || password.length > 64)
-      throw new Error("A password is 1 to 64 characters long.");
-    if (!/^[\x21-\x7E]+$/.test(password))
-      throw new Error("Use letters, digits and symbols only, with no spaces, as Avatar Wizard does.");
-    return Uint8Array.from(password, (ch) => ch.charCodeAt(0));
+    if (typeof password !== "string" || !password) throw new Error("A password is 1 to 64 characters long.");
+    if (/[\s\p{C}]/u.test(password)) throw new Error("Use letters, digits and symbols, with no spaces, as Avatar Wizard does.");
+    const bytes = inAlphabet(password, ALPHABETS[0]) ?? inAlphabet(password, ALPHABETS[1]) ?? new TextEncoder().encode(password);
+    if (bytes.length > 64) throw new Error("That password is too long for V-Chat.");
+    return bytes;
+  }
+
+  function opens(password, stored) {
+    return same(new TextEncoder().encode(password), stored) || ALPHABETS.some((a) => same(inAlphabet(password, a), stored));
   }
 
   /** The key Avatar Wizard and vchathlp.dll draw when GetTickCount() returns tick. */
@@ -233,8 +255,11 @@
   /** Returns {png, password}. Throws if the password is given and wrong. */
   function vwpDecode(data, password) {
     const { where, key, pw } = vwpKeyBlock(data);
-    const stored = String.fromCharCode(...pw);
-    if (password !== undefined && password !== stored) throw new Error("That is not this avatar's password.");
+    if (password !== undefined && !opens(password, pw)) throw new Error("That is not this avatar's password.");
+    let stored = password;
+    if (stored === undefined) {
+      try { stored = new TextDecoder("utf-8", { fatal: true }).decode(pw); } catch { stored = new TextDecoder(ALPHABETS[0]).decode(pw); }
+    }
     const seed = new Uint8Array(pw.length + 1);
     seed.set(pw);
     seed[pw.length] = key[4];
@@ -398,15 +423,17 @@
     const crc = crc32(data);
     const time = (when.getHours() << 11) | (when.getMinutes() << 5) | (when.getSeconds() >> 1);
     const date = ((Math.max(1980, when.getFullYear()) - 1980) << 9) | ((when.getMonth() + 1) << 5) | when.getDate();
+    const inUtf8 = 0x0800;                      // without it, other programs guess at the name's letters
     const local = new Uint8Array(30 + nameBytes.length);
     let v = new DataView(local.buffer);
-    v.setUint32(0, 0x04034b50, true); v.setUint16(4, 20, true); v.setUint16(10, time, true); v.setUint16(12, date, true);
+    v.setUint32(0, 0x04034b50, true); v.setUint16(4, 20, true); v.setUint16(6, inUtf8, true);
+    v.setUint16(10, time, true); v.setUint16(12, date, true);
     v.setUint32(14, crc, true); v.setUint32(18, data.length, true); v.setUint32(22, data.length, true);
     v.setUint16(26, nameBytes.length, true);
     local.set(nameBytes, 30);
     const central = new Uint8Array(46 + nameBytes.length);
     v = new DataView(central.buffer);
-    v.setUint32(0, 0x02014b50, true); v.setUint16(4, 20, true); v.setUint16(6, 20, true);
+    v.setUint32(0, 0x02014b50, true); v.setUint16(4, 20, true); v.setUint16(6, 20, true); v.setUint16(8, inUtf8, true);
     v.setUint16(12, time, true); v.setUint16(14, date, true); v.setUint32(16, crc, true);
     v.setUint32(20, data.length, true); v.setUint32(24, data.length, true); v.setUint16(28, nameBytes.length, true);
     central.set(nameBytes, 46);

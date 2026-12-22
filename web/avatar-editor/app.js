@@ -475,7 +475,7 @@
     $("saveForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const kind = radio("kind");
-      const name = ($("fname").value.trim().replace(/\.(png|vwp)$/i, "").replace(/[^\w .-]+/g, "") || "avatar").slice(0, 120);
+      const name = ($("fname").value.trim().replace(/\.(png|vwp)$/i, "").replace(/[^\p{L}\p{M}\p{N}\p{Extended_Pictographic}\u200D _.-]+/gu, "") || "avatar").slice(0, 80);
       try {
         if (radio("pal") === "world" && !S.pal) throw new Error("Load a world palette (.pal) first, or choose the best colours.");
         $("saveGo").disabled = true;

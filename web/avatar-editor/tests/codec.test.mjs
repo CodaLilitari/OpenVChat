@@ -30,7 +30,7 @@ test("private avatars match the original encoder", () => {
 
 test("private avatar rules", () => {
   const image = new Uint8Array(300).map((_, i) => i * 7);
-  for (const bad of ["", "x".repeat(65), "has space", "é"]) assert.throws(() => V.vwpEncode(image, bad));
+  for (const bad of ["", "x".repeat(65), "has space"]) assert.throws(() => V.vwpEncode(image, bad));
   const data = V.vwpEncode(image, "x".repeat(64));
   assert.deepEqual(V.vwpDecode(data).png, image);
   assert.throws(() => V.vwpEncode(new Uint8Array(4), "x".repeat(64)));
@@ -85,6 +85,20 @@ test("PNG round trip", async () => {
   assert.deepEqual(back.palette, q.palette);
 });
 
+test("passwords in any language", () => {
+  const stored = (data) => { let found; for (const p of ["пароль", "clé", "κωδικός", "🖤"]) try { V.vwpDecode(data, p); found = p; } catch { /* another */ } return found; };
+  for (const [password, bytes] of [["пароль", [0xEF, 0xE0, 0xF0, 0xEE, 0xEB, 0xFC]], ["clé", [0x63, 0x6C, 0xE9]], ["🖤", [0xF0, 0x9F, 0x96, 0xA4]]]) {
+    const data = V.vwpEncode(PAYLOAD, password, new Uint8Array([1, 2, 3, 4, 5]));
+    assert.equal(stored(data), password);
+    assert.throws(() => V.vwpDecode(data, password + "x"));
+    // What the original would find in the file, after the key and the length:
+    const where = Math.floor(data.length / 5), ks = V.keystream([1, 2, 3, 4, 5]);
+    ks(); ks();
+    assert.deepEqual([...data.subarray(where + 7, where + 7 + bytes.length)].map((b) => b ^ ks()), bytes);
+  }
+  for (const bad of ["", "two words", "a\u200bb", "я".repeat(65)]) assert.throws(() => V.vwpEncode(PAYLOAD, bad), String(bad));
+});
+
 test("ZIP of one file", () => {
   const data = new TextEncoder().encode("hello");
   const zip = V.zipOne("a.vwp", data, new Date(2026, 11, 15, 12, 0, 0));
@@ -92,6 +106,7 @@ test("ZIP of one file", () => {
   assert.equal(v.getUint32(0, true), 0x04034b50);
   assert.equal(v.getUint32(14, true), V.crc32(data));
   assert.equal(v.getUint32(zip.length - 22, true), 0x06054b50);
+  assert.equal(v.getUint16(6, true) & 0x0800, 0x0800);      // its name is UTF-8
 });
 
 test("gesture table", () => {
