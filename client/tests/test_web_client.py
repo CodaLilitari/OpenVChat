@@ -119,14 +119,19 @@ class BrowserTests(unittest.TestCase):
                 f.write(data)
         return data
 
+    def frames(self, page):
+        """Lets the page draw a few times. The client takes what is typed when it draws, which can take a while here."""
+        page.wait_for_timeout(200)
+        page.evaluate("new Promise((done) => { let n = 8; const next = () => (n-- ? requestAnimationFrame(next) : done()); next(); })")
+
     def sends(self, page, irc, words):
-        page.wait_for_timeout(400)
+        self.frames(page)
         page.keyboard.press("Enter")
         line = b"PRIVMSG " + CHANNEL.encode() + b" :" + words.encode()
         self.wait(lambda: any(sent == line for _, sent in irc.lines), page,
                   "%r did not arrive; what did: %r" % (words, [
                       sent.decode("utf-8", "replace") for _, sent in irc.lines if b"PRIVMSG" in sent and b"X-VCHAT" not in sent]))
-        page.wait_for_timeout(400)
+        self.frames(page)
 
     def test_chat(self):
         page, irc = self.connected()
@@ -141,7 +146,7 @@ class BrowserTests(unittest.TestCase):
             self.wait(lambda: self.said(page, "Friend says: " + words), page, "%r was not shown" % words)
 
         keys.press("Enter")                                 # to the chat
-        wait(500)
+        self.frames(page)
         keys.type("Hello :black_heart: ", delay=30)
         for letter, key in zip("Привет", ("KeyG", "KeyH", "KeyB", "KeyD", "KeyT", "KeyN")):     # a Russian keyboard
             chrome.send("Input.dispatchKeyEvent", {"type": "keyDown", "text": letter, "key": letter, "code": key})
@@ -150,37 +155,42 @@ class BrowserTests(unittest.TestCase):
         self.sends(page, irc, "Hello 🖤 Привет")
 
         keys.insert_text("👩‍🚀🇺🇦")                             # as the computer's emoji panel does
-        wait(400)
+        self.frames(page)
         keys.type(" ok", delay=30)
         self.sends(page, irc, "👩‍🚀🇺🇦 ok")
 
         page.evaluate("navigator.clipboard.writeText('вставка 🖤')")
         keys.type("a ", delay=30)
-        wait(300)
+        self.frames(page)
         keys.press("Control+V")
         self.sends(page, irc, "a вставка 🖤")
 
         chrome.send("Input.imeSetComposition", {"text": "にほん", "selectionStart": 3, "selectionEnd": 3})
-        wait(300)
+        self.frames(page)
         self.picture(page, "web_input_method")
         chrome.send("Input.insertText", {"text": "日本"})
         self.sends(page, irc, "日本")
 
         keys.type("copy me ", delay=30)
         keys.insert_text("🖤")
-        wait(400)
+        self.frames(page)
         keys.press("Control+A")
-        wait(200)
+        self.frames(page)
         keys.press("Control+X")
-        self.wait(lambda: page.evaluate("navigator.clipboard.readText()") == "copy me 🖤", page, "it was not copied")
+        copied = []
+
+        def cut():
+            copied[:] = [page.evaluate("navigator.clipboard.readText()")]
+            return copied == ["copy me 🖤"]
+        self.wait(cut, page, copied)                        # if it isn't, the list says what is there
 
         page.mouse.click(681, 705)                          # the emoji button, and the first black cat
-        wait(700)
+        self.frames(page)
         self.picture(page, "web_picker")
         keys.insert_text("чёрная кошка")
-        wait(500)
+        self.frames(page)
         keys.press("Enter")
-        wait(700)
+        self.frames(page)
         self.sends(page, irc, "🐈‍⬛")
 
         page.mouse.click(640, 300)                          # to the world: letters are not typed there
@@ -211,11 +221,11 @@ class BrowserTests(unittest.TestCase):
         self.wait(lambda: page.evaluate("document.getElementById('status').textContent").startswith("Read "), page,
                   "the files were not read")
         page.keyboard.press("Enter")
-        page.wait_for_timeout(500)
+        self.frames(page)
         page.keyboard.type("still here", delay=30)
-        page.wait_for_timeout(500)
+        self.frames(page)
         page.keyboard.press("Control+A")
-        page.wait_for_timeout(200)
+        self.frames(page)
         page.keyboard.press("Control+C")
         self.wait(lambda: page.evaluate("navigator.clipboard.readText()") == "still here", page, "the page has stopped")
 
