@@ -224,7 +224,11 @@ const Entry* entry_of(size_t sequence) {
 const std::vector<std::string>& groups() { return data().groups; }
 const std::vector<Entry>& list() { return data().list; }
 
-std::vector<size_t> search(const std::string& query) {
+std::vector<size_t> search(const std::string& typed) {
+    std::string query = typed;
+    for (const char* letter : {"ё", "Ё"}) {                 // tools/build_emoji.py has е instead
+        for (size_t at; (at = query.find(letter)) != std::string::npos;) query.replace(at, 2, "е");
+    }
     std::vector<std::string> wanted;
     for (size_t at = 0; at < query.size();) {
         const size_t end = std::min(query.find_first_of(" \t:_", at), query.size());

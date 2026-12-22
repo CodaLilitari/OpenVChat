@@ -268,9 +268,13 @@ uint64_t AccessibilityManager::total_announced() const {
 void AccessibilityManager::push_aria_live(const std::string& text) {
 #ifdef __EMSCRIPTEN__
     EM_ASM({
-        var el = document.getElementById('openvchat-sr-live');
-        if (el) {
-            el.textContent = UTF8ToString($0);
+        // One line each: of two in the same moment, the second must not take the place of the first.
+        var log = document.getElementById('openvchat-sr-live');
+        if (log) {
+            var line = document.createElement('p');
+            line.textContent = UTF8ToString($0);
+            log.append(line);
+            while (log.childElementCount > 50) log.firstElementChild.remove();
         }
     }, text.c_str());
 #else

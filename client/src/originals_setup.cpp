@@ -683,12 +683,6 @@ AssetInventory scan_vchat_assets(const std::string& vchat_root,
 AssetImportOutcome import_vchat_source(const std::string& source_path,
                                        const std::string& dest_dir_in) {
     AssetImportOutcome out;
-#ifdef __EMSCRIPTEN__
-    (void)source_path;
-    (void)dest_dir_in;
-    out.message = "Archive import is available on desktop builds; drag-and-drop world folders in the web build.";
-    return out;
-#else
     std::error_code ec;
     const fs::path src(source_path);
     if (!fs::exists(src, ec)) {
@@ -731,6 +725,10 @@ AssetImportOutcome import_vchat_source(const std::string& source_path,
         return out;
     }
 
+#ifdef __EMSCRIPTEN__
+    out.message = "The browser version opens folders only. Unpack the archive first, or use a desktop version.";
+    return out;
+#else
     // Case 2: Archive or installer (.zip, .exe, .cab)
     // Prefer bundled tools/vchat_setup_gui.py when Python is installed (handles every archive type uniformly).
     const std::string helper = find_setup_helper_script();

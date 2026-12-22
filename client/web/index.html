@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>OpenVChat — WebAssembly SDL3 Client</title>
+  <link rel="icon" href="data:," />
   <style>
     html, body {
       margin: 0; padding: 0; width: 100%; height: 100%;
@@ -19,9 +20,10 @@
     header label { cursor: pointer; background: #233349; padding: 4px 10px; border-radius: 4px; }
     header label:hover { background: #2d425e; }
     #status { margin-left: auto; color: #9db2cc; }
-    main { flex: 1; position: relative; display: flex; }
+    main { flex: 1; position: relative; }
     canvas#canvas {
-      width: 100%; height: 100%; display: block; outline: none;
+      /* out of the page's flow, or SDL's look at its size would make it as high as it is wide */
+      position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none;
     }
     .sr-only {
       position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
@@ -32,7 +34,7 @@
 <body>
   <header role="banner">
     <strong>OpenVChat Web</strong>
-    <label for="world-files">Load local V-Chat World folder
+    <label for="world-files">Open your V-Chat folder
       <input id="world-files" type="file" webkitdirectory multiple hidden />
     </label>
     <span>Connect via WebSocket IRC gateway (<code>tools/ws_irc_gateway.py</code>)</span>
@@ -40,7 +42,7 @@
   </header>
   <main role="main">
     <canvas id="canvas" tabindex="0" aria-label="OpenVChat 3D world viewport" oncontextmenu="event.preventDefault()"></canvas>
-    <div id="openvchat-sr-live" class="sr-only" aria-live="polite" aria-atomic="true" role="status"></div>
+    <div id="openvchat-sr-live" class="sr-only" role="log" aria-label="What happens in the world"></div>
   </main>
   <script>
     var statusEl = document.getElementById('status');
@@ -50,25 +52,28 @@
         statusEl.textContent = text || 'Ready';
       },
       onRuntimeInitialized: function() {
-        statusEl.textContent = 'Ready — drop or select your own V-Chat World folder';
-        try { Module.FS.mkdirTree('/vchat/Worlds'); } catch (e) {}
+        statusEl.textContent = 'Ready — open your V-Chat folder, or a folder with worlds';
       }
     };
+    // The V-Chat folder itself, its Worlds folder and a single world all end up in the same place.
     document.getElementById('world-files').addEventListener('change', async function(ev) {
       var files = Array.from(ev.target.files || []);
       if (!files.length || !Module.FS) return;
-      statusEl.textContent = 'Mounting ' + files.length + ' files into /vchat/Worlds…';
-      for (var f of files) {
-        var rel = (f.webkitRelativePath || f.name).replace(/^\/+/, '');
-        var full = '/vchat/Worlds/' + rel;
-        var dir = full.substring(0, full.lastIndexOf('/'));
-        try { Module.FS.mkdirTree(dir); } catch (e) {}
-        var buf = new Uint8Array(await f.arrayBuffer());
-        Module.FS.writeFile(full, buf);
+      var paths = files.map(function(f) { return (f.webkitRelativePath || f.name).split('/'); });
+      var whole = paths.some(function(p) { return p.length > 2 && p[1].toLowerCase() === 'worlds'; });
+      for (var i = 0; i < files.length; i += 100) {
+        statusEl.textContent = 'Reading file ' + (i + 1) + ' of ' + files.length + '…';
+        var some = await Promise.all(files.slice(i, i + 100).map(function(f) { return f.arrayBuffer(); }));
+        some.forEach(function(data, k) {
+          var path = paths[i + k];
+          path = whole ? path.slice(1)
+            : path[0].toLowerCase() === 'worlds' ? ['Worlds'].concat(path.slice(1)) : ['Worlds'].concat(path);
+          Module.FS.mkdirTree(['/vchat'].concat(path.slice(0, -1)).join('/'));
+          Module.FS.writeFile(['/vchat'].concat(path).join('/'), new Uint8Array(data));
+        });
       }
-      statusEl.textContent = 'Mounted ' + files.length + ' files — open Settings -> V-Chat Folder = /vchat';
-      var live = document.getElementById('openvchat-sr-live');
-      if (live) live.textContent = 'Mounted local world folder with ' + files.length + ' files.';
+      Module.ccall('openvchat_use_folder', null, ['string'], ['/vchat']);
+      statusEl.textContent = 'Read ' + files.length + ' files';
     });
   </script>
   {{{ SCRIPT }}}

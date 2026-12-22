@@ -288,10 +288,10 @@ struct Mapped {
     size_t size = 0;
 };
 
-Mapped map_file(const std::string& path) {
+Mapped map_file(const fs::path& path) {
     Mapped m;
 #ifdef _WIN32
-    const HANDLE file = CreateFileW(fs::path(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
                                     OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) return m;
     LARGE_INTEGER size{};
@@ -404,10 +404,20 @@ const char* const kGood[] = {
 };
 
 struct FontFile {
-    std::string path;
+    fs::path path;
+    std::string name;           // in small letters; what is not ASCII does not matter
     int rank = 0;               // small is good
     bool used = false;
 };
+
+std::string plain_name(const fs::path& path) {
+    const fs::path name = path.filename();
+    std::string out;
+    for (const auto c : name.native()) {
+        out.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c > 0 && c < 0x7F ? static_cast<char>(c) : '?');
+    }
+    return out;
+}
 
 std::vector<FontFile>& all_fonts() {
     static std::vector<FontFile> fonts = [] {
@@ -420,10 +430,7 @@ std::vector<FontFile>& all_fonts() {
             for (fs::recursive_directory_iterator it(real, fs::directory_options::skip_permission_denied, ec), end;
                  !ec && it != end && out.size() < 20000; it.increment(ec)) {
                 if (it.depth() > 6) it.disable_recursion_pending();
-                std::string name = it->path().filename().string();
-                std::transform(name.begin(), name.end(), name.begin(), [](char c) {
-                    return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
-                });
+                const std::string name = plain_name(it->path());
                 const std::string kind = name.size() > 4 ? name.substr(name.size() - 4) : "";
                 if (kind != ".ttf" && kind != ".ttc" && kind != ".otf") continue;
                 const auto good = std::find(std::begin(kGood), std::end(kGood), name);
@@ -435,7 +442,7 @@ std::vector<FontFile>& all_fonts() {
                     if (has("bold") || has("italic") || has("oblique") || has("black") || has("light") ||
                         has("thin") || has("mono") || has("cond")) rank += 4;
                 }
-                out.push_back({it->path().string(), rank, false});
+                out.push_back({it->path(), name, rank, false});
             }
         }
         std::sort(out.begin(), out.end(), [](const FontFile& a, const FontFile& b) {
@@ -460,8 +467,7 @@ bool add_font(FontFile& font, const std::vector<uint32_t>& letters, const ImFont
     cfg.FontNo = static_cast<ImU32>(face);
     cfg.FontDataOwnedByAtlas = false;
     cfg.FontLoader = loader;
-    const std::string name = fs::path(font.path).filename().string();
-    ImStrncpy(cfg.Name, text::cut(name, IM_COUNTOF(cfg.Name) - 1).c_str(), IM_COUNTOF(cfg.Name));
+    ImStrncpy(cfg.Name, font.name.c_str(), IM_COUNTOF(cfg.Name));
     font.used = true;
     return ImGui::GetIO().Fonts->AddFontFromMemoryTTF(const_cast<uint8_t*>(m.data), static_cast<int>(m.size), 0.0f,
                                                       &cfg) != nullptr;

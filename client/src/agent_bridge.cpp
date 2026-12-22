@@ -14,6 +14,7 @@
 
 namespace openvchat {
 
+#ifndef __EMSCRIPTEN__
 namespace {
 
 using Clock = std::chrono::steady_clock;
@@ -73,6 +74,7 @@ std::string trimmed(const std::string& s) {
 }
 
 } // namespace
+#endif
 
 struct AgentBridge::Request {
     std::string method, path, body;

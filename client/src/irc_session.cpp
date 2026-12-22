@@ -47,8 +47,8 @@ constexpr size_t kMaxIncomingLine = 16 * 1024;
 constexpr size_t kMaxMembers = 2000;
 constexpr size_t kMaxNames = 4096;
 constexpr int kNickTries = 8;
-constexpr auto kQuietBeforePing = std::chrono::seconds(240);
-constexpr auto kQuietBeforeGone = std::chrono::seconds(300);
+[[maybe_unused]] constexpr auto kQuietBeforePing = std::chrono::seconds(240);
+[[maybe_unused]] constexpr auto kQuietBeforeGone = std::chrono::seconds(300);
 
 std::string now_hms() {
     std::time_t t = std::time(nullptr);

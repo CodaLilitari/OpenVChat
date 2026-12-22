@@ -50,6 +50,9 @@ public:
     // Run until quit or cfg.max_frames reached.
     int run();
 
+    // As if this folder had been chosen in the window for V-Chat's files.
+    void use_folder(const std::string& path);
+
     // Direct accessors for tests & inspection.
     const ClientConfig& config() const { return cfg_; }
     WorldScene& scene() { return scene_; }

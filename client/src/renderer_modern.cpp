@@ -627,19 +627,8 @@ void ModernRenderer::render_frame(WorldScene& scene,
         if (!headless_ && sw_fallback_.sdl_renderer_) {
             if (sw_fallback_.fb_texture_) {
                 SDL_SetTextureScaleMode(sw_fallback_.fb_texture_, SDL_SCALEMODE_LINEAR);
-                SDL_UpdateTexture(sw_fallback_.fb_texture_, nullptr,
-                                  sw_fallback_.color_buf_.data(), sw_fallback_.width_ * 4);
             }
-            SDL_RenderClear(sw_fallback_.sdl_renderer_);
-            if (sw_fallback_.fb_texture_) {
-                SDL_RenderTexture(sw_fallback_.sdl_renderer_, sw_fallback_.fb_texture_, nullptr, nullptr);
-            }
-#ifdef OPENVCHAT_HAS_IMGUI
-            if (sw_fallback_.imgui_inited_ && imgui_draw_data) {
-                ImGui_ImplSDLRenderer3_RenderDrawData(imgui_draw_data, sw_fallback_.sdl_renderer_);
-            }
-#endif
-            SDL_RenderPresent(sw_fallback_.sdl_renderer_);
+            sw_fallback_.present(imgui_draw_data);
         }
         return;
     }

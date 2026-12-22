@@ -588,8 +588,21 @@ void ClassicRenderer::render_frame(WorldScene& scene,
                     /*bilinear_filter=*/false,
                     /*use_palette=*/opts_.classic_palette);
 
-    if (headless_ || !sdl_renderer_) return;
+    if (!headless_ && sdl_renderer_) present(imgui_draw_data);
+}
 
+void ClassicRenderer::draw_panels(ImDrawData* data, SDL_Renderer* renderer) {
+#ifdef OPENVCHAT_HAS_IMGUI
+    SDL_SetRenderScale(renderer, data->FramebufferScale.x, data->FramebufferScale.y);
+    ImGui_ImplSDLRenderer3_RenderDrawData(data, renderer);
+    SDL_SetRenderScale(renderer, 1.0f, 1.0f);
+#else
+    (void)data;
+    (void)renderer;
+#endif
+}
+
+void ClassicRenderer::present(ImDrawData* imgui_draw_data) {
     if (fb_texture_) {
         SDL_UpdateTexture(fb_texture_, nullptr, color_buf_.data(), width_ * 4);
     }
@@ -597,13 +610,7 @@ void ClassicRenderer::render_frame(WorldScene& scene,
     if (fb_texture_) {
         SDL_RenderTexture(sdl_renderer_, fb_texture_, nullptr, nullptr);
     }
-#ifdef OPENVCHAT_HAS_IMGUI
-    if (imgui_inited_ && imgui_draw_data) {
-        ImGui_ImplSDLRenderer3_RenderDrawData(imgui_draw_data, sdl_renderer_);
-    }
-#else
-    (void)imgui_draw_data;
-#endif
+    if (imgui_inited_ && imgui_draw_data) draw_panels(imgui_draw_data, sdl_renderer_);
     SDL_RenderPresent(sdl_renderer_);
 }
 

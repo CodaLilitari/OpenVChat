@@ -41,6 +41,9 @@ int main(int argc, char** argv) {
         }
     }
     openvchat::ClientConfig cfg = openvchat::ClientConfig::from_args(argc, argv);
+#ifdef __EMSCRIPTEN__
+    static                      // the page calls for its frames after this function has returned
+#endif
     openvchat::ClientApp app;
     std::string err;
     if (!app.init(cfg, &err)) {

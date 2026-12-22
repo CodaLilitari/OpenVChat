@@ -59,7 +59,8 @@ public:
     void init(bool headless, const std::string& settings_folder);
     void shutdown();
 
-    bool wants_keyboard() const;
+    // Is this key for the panels, and not for the world behind them? All are while someone types.
+    bool uses_key(SDL_Scancode key) const;
     bool wants_mouse() const;
 
     ImDrawData* build_frame(ClientConfig& cfg,

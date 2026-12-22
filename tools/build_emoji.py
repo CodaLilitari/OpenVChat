@@ -153,8 +153,9 @@ def main():
         codes = short.get(e["hexcode"], [])
         codes = [codes] if isinstance(codes, str) else codes
         there = [language[e["hexcode"]] for language in others if e["hexcode"] in language]
-        labels = "|".join(dict.fromkeys(other["label"].lower() for other in there))
-        words = " ".join(e.get("tags", []) + [w for other in there for w in other.get("tags", [])]).lower().split()
+        labels = "|".join(dict.fromkeys(other["label"].lower() for other in there)).replace("ё", "е")
+        words = " ".join(e.get("tags", []) + [w for other in there for w in other.get("tags", [])])
+        words = words.lower().replace("ё", "е").split()             # nobody should have to know which it is
         known = set((e["label"].lower() + " " + labels.replace("|", " ")).split())
         words = " ".join(w for w in dict.fromkeys(words) if w not in known)
         names.append(number(sorted(GROUPS).index(e["group"])) + number(this) + number(len(toned)) +

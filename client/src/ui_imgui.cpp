@@ -4,6 +4,7 @@
 
 #include "emoji.hpp"
 #include "fonts.hpp"
+#include "web_text.hpp"
 
 #ifdef OPENVCHAT_HAS_IMGUI
 #  include <imgui.h>
@@ -37,7 +38,11 @@ constexpr float kFontSize = 16.0f;
 
 // What is copied out of the window has to make sense in other programs.
 void copy_real_text(ImGuiContext*, const char* text) {
+#ifdef __EMSCRIPTEN__
+    web_text::copy(emoji::unpacked(text));
+#else
     SDL_SetClipboardText(emoji::unpacked(text).c_str());
+#endif
 }
 #endif
 
@@ -75,9 +80,24 @@ void ClientUi::shutdown() {
 #endif
 }
 
-bool ClientUi::wants_keyboard() const {
+bool ClientUi::uses_key(SDL_Scancode key) const {
 #ifdef OPENVCHAT_HAS_IMGUI
-    if (initialized_) return ImGui::GetIO().WantCaptureKeyboard;
+    if (!initialized_) return false;
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.WantTextInput || rebinding_slot_ >= 0 || ImGui::IsAnyItemActive() ||
+        ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) return true;
+    switch (key) {
+        case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE:
+            return io.NavVisible;           // they press what is marked
+        case SDL_SCANCODE_UP: case SDL_SCANCODE_DOWN: case SDL_SCANCODE_LEFT: case SDL_SCANCODE_RIGHT:
+        case SDL_SCANCODE_PAGEUP: case SDL_SCANCODE_PAGEDOWN: case SDL_SCANCODE_HOME: case SDL_SCANCODE_END:
+        case SDL_SCANCODE_TAB: case SDL_SCANCODE_ESCAPE:
+            return io.WantCaptureKeyboard;  // they move about in the panel that was clicked last
+        default:
+            break;
+    }
+#else
+    (void)key;
 #endif
     return false;
 }
@@ -182,6 +202,9 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
 
     fonts::find_missing();
     ImGui::GetPlatformIO().Platform_SetClipboardTextFn = copy_real_text;
+#ifdef __EMSCRIPTEN__
+    web_text::begin();
+#endif
     ImGui::NewFrame();
     const ImGuiIO& io = ImGui::GetIO();
     const float px = ImGui::GetFontSize() / kFontSize;      // what was one pixel, on a screen of any density
@@ -634,6 +657,9 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
     }
 
     ImGui::Render();
+#ifdef __EMSCRIPTEN__
+    web_text::follow();
+#endif
     return ImGui::GetDrawData();
 #else
     (void)cfg; (void)scene; (void)irc; (void)active_renderer_name; (void)hovered_status;

@@ -66,6 +66,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
       - uses: mymindstorm/setup-emsdk@v14
         with:
           version: "4.0.6"
@@ -85,6 +88,19 @@ jobs:
           mkdir -p dist
           python3 tools/package_release.py --platform web-wasm --web-dir build-web/client --out dist/openvchat-client-web-wasm.zip
           ls -lh build-web/client/index.* dist/
+      - name: Use it in Chrome
+        run: |
+          pip install playwright
+          python client/tests/test_web_client.py build-web/client -v
+        env:
+          PICTURES: pictures
+      - name: Upload pictures of the page
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: window-pictures-web
+          path: pictures/*.png
+          if-no-files-found: ignore
       - name: Upload WebAssembly bundle artifact
         uses: actions/upload-artifact@v7
         with:

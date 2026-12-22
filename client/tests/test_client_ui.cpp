@@ -7,6 +7,7 @@
 #include "accessibility.hpp"
 #include "emoji.hpp"
 #include "fonts.hpp"
+#include "renderer_classic.hpp"
 #include "text.hpp"
 #include "ui_emoji.hpp"
 #include "ui_imgui.hpp"
@@ -69,7 +70,8 @@ void test_emoji() {
     };
     CHECK_IS(first("black heart"), std::string("🖤"));
     CHECK_IS(first("черное сердце"), std::string("🖤"));
-    CHECK_IS(first("СЕРДЦЕ чёрное"), std::string("nothing"));                      // as Unicode's own names have it: черное
+    CHECK_IS(first("СЕРДЦЕ чёрное"), std::string("🖤"));
+    CHECK_IS(first("ёлка"), std::string("🌲"));
     CHECK_IS(first("flag ukr"), std::string("🇺🇦"));
     CHECK_IS(first("собака"), std::string("🐕"));
     CHECK_IS(first("кіт"), std::string("🐈"));
@@ -96,10 +98,11 @@ void test_language() {
 // A window's worth of pixels, and what a person does to it.
 struct Screen {
     int w, h;
+    float density;              // pixels to a point
     SDL_Surface* surface;
     SDL_Renderer* renderer;
 
-    Screen(int width, int height) : w(width), h(height) {
+    Screen(int width, int height, float pixel_density = 1.0f) : w(width), h(height), density(pixel_density) {
         surface = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_RGBA32);
         renderer = SDL_CreateSoftwareRenderer(surface);
         if (!renderer) {
@@ -115,12 +118,13 @@ struct Screen {
     void frame(const std::function<ImDrawData*()>& build) const {
         ImGui_ImplSDLRenderer3_NewFrame();
         ImGuiIO& io = ImGui::GetIO();
-        io.DisplaySize = ImVec2(static_cast<float>(w), static_cast<float>(h));
+        io.DisplaySize = ImVec2(static_cast<float>(w) / density, static_cast<float>(h) / density);
+        io.DisplayFramebufferScale = ImVec2(density, density);
         io.DeltaTime = 1.0f / 60.0f;
         ImDrawData* data = build();
         SDL_SetRenderDrawColor(renderer, 40, 60, 90, 255);
         SDL_RenderClear(renderer);
-        ImGui_ImplSDLRenderer3_RenderDrawData(data, renderer);
+        ClassicRenderer::draw_panels(data, renderer);
         SDL_RenderPresent(renderer);
     }
 
@@ -254,22 +258,23 @@ void test_field_and_picker(const std::string& pictures) {
     ImGui::DestroyContext();
 }
 
-void test_window(const std::string& pictures, float display_scale) {
+void test_window(const std::string& pictures, const std::string& name, float display_scale, float density) {
     const auto settings = std::filesystem::temp_directory_path() / "openvchat-ui-test";
     std::error_code ec;
     std::filesystem::remove_all(settings, ec);
     ClientUi ui;
     ui.init(false, settings.string());
     {
-        const auto size = [&](int n) { return static_cast<int>(static_cast<float>(n) * display_scale); };
-        Screen screen(size(1000), size(640));
+        const auto size = [&](int n) { return static_cast<int>(static_cast<float>(n) * display_scale * density); };
+        Screen screen(size(1000), size(640), density);
         ImGui_ImplSDLRenderer3_Init(screen.renderer);
         ClientConfig cfg;
         WorldScene scene;
         IrcSession irc;
         UiCallbacks cb;
-        std::string sent;
+        std::string sent, gesture;
         cb.on_send_chat = [&](const std::string& words) { sent = words; };
+        cb.on_gesture = [&](const std::string& name) { gesture = name; };
         std::vector<ClientEvent> log;
         const auto say = [&](const char* who, const char* words) {
             ClientEvent ev;
@@ -286,7 +291,7 @@ void test_window(const std::string& pictures, float display_scale) {
         say("Zoë", "Ça va, garçon? Größe, Łódź, Istanbul’da çığ");
         say("Ελένη", "Καλημέρα κόσμε");
         say("さくら", "こんにちは、世界。 안녕하세요 你好");
-        const auto frames = [&](int n) {
+        const std::function<void(int)> frames = [&](int n) {
             for (int i = 0; i < n; ++i) {
                 screen.frame([&]() {
                     return ui.build_frame(cfg, scene, irc, "test", "", {}, log, {}, {}, false, display_scale, cb);
@@ -309,8 +314,15 @@ void test_window(const std::string& pictures, float display_scale) {
         CHECK(screen.count(0xDD, 0x2E, 0x44) > size(10));           // the red heart
         CHECK(screen.count(0x00, 0x5B, 0xBB) + screen.count(0x00, 0x5B, 0xBF) > size(10));      // the flag's blue
         CHECK(screen.count(0xFF, 0xCC, 0x4D) > size(10));           // the yellow face
+        // Clicking a button leaves the world its keys, all but those that move about in the panel.
+        for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) {
+            if (std::string(w->Name) == "Gestures") click(ImVec2(w->Pos.x + w->Size.x / 9, w->Pos.y + w->Size.y * 0.7f), frames);
+        }
+        CHECK_IS(gesture, std::string("Wave"));
+        CHECK(!ui.uses_key(SDL_SCANCODE_W) && !ui.uses_key(SDL_SCANCODE_RETURN) && ui.uses_key(SDL_SCANCODE_UP));
         ui.focus_chat();
         frames(3);
+        CHECK(ui.uses_key(SDL_SCANCODE_W) && ui.uses_key(SDL_SCANCODE_RETURN));
         ImGui::GetIO().AddInputCharactersUTF8("Привет, мир 🖤");
         frames(2);
         press(ImGuiKey_Enter);
@@ -322,8 +334,8 @@ void test_window(const std::string& pictures, float display_scale) {
         press(ImGuiKey_Enter);
         frames(3);
         CHECK_IS(sent, std::string("ещё"));
-        screen.save(pictures, display_scale > 1.0f ? "window_large.bmp" : "window.bmp");
-        std::cout << "fonts in use at " << display_scale << ":";
+        screen.save(pictures, name);
+        std::cout << name << " uses";
         for (const auto& source : ImGui::GetIO().Fonts->Sources) std::cout << " " << source.Name << ";";
         std::cout << "\n";
         ImGui_ImplSDLRenderer3_Shutdown();
@@ -344,8 +356,9 @@ int main(int argc, char** argv) {
     test_emoji();
     test_language();
     test_field_and_picker(pictures);
-    test_window(pictures, 1.0f);
-    test_window(pictures, 2.5f);
+    test_window(pictures, "window.bmp", 1.0f, 1.0f);
+    test_window(pictures, "window_large.bmp", 2.5f, 1.0f);          // Windows at 250 %
+    test_window(pictures, "window_dense.bmp", 1.0f, 2.0f);          // a Mac, or a browser
     SDL_Quit();
     std::cout << (failures ? "FAILED: " + std::to_string(failures) : std::string("client UI tests passed")) << "\n";
     return failures ? 1 : 0;

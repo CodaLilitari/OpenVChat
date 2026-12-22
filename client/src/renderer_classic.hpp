@@ -31,7 +31,13 @@ public:
 
     bool readback_rgba(std::vector<uint8_t>& out_rgba, int& out_w, int& out_h) override;
 
+    // Draws the window's panels, on screens with several pixels to a point too (Macs, browsers).
+    static void draw_panels(ImDrawData* data, SDL_Renderer* renderer);
+
 private:
+    // Shows what render_software() made, and the panels over it.
+    void present(ImDrawData* imgui_draw_data);
+
     void render_software(WorldScene& scene,
                          const RenderCamera& cam,
                          const std::vector<AvatarBillboard>& billboards,

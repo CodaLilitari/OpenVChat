@@ -1,8 +1,11 @@
 include(FetchContent)
 
-# 1. SDL3: prefer system installation (pkg-config / CMake package), else FetchContent release-3.4.2
-find_package(SDL3 QUIET)
-if(NOT SDL3_FOUND)
+# 1. SDL3: prefer system installation (pkg-config / CMake package), else FetchContent release-3.4.2.
+# Emscripten brings an SDL3 too, but an old one that types every letter twice.
+if(NOT EMSCRIPTEN)
+    find_package(SDL3 QUIET)
+endif()
+if(NOT SDL3_FOUND AND NOT EMSCRIPTEN)
     find_package(PkgConfig QUIET)
     if(PkgConfig_FOUND)
         pkg_check_modules(SDL3_PKG QUIET IMPORTED_TARGET sdl3)
@@ -83,6 +86,7 @@ add_library(openvchat_client_core STATIC
     src/emoji.cpp
     src/fonts.cpp
     src/ui_emoji.cpp
+    src/web_text.cpp
     src/accessibility.cpp
     src/config.cpp
     src/originals_setup.cpp
@@ -135,6 +139,9 @@ if(MSVC)
     target_compile_options(openvchat_client_core PRIVATE /W4 /permissive- /utf-8)
 else()
     target_compile_options(openvchat_client_core PRIVATE -Wall -Wextra -Wpedantic)
+    if(EMSCRIPTEN)
+        target_compile_options(openvchat_client_core PRIVATE -Wno-dollar-in-identifier-extension)     # EM_ASM's $0
+    endif()
 endif()
 
 add_executable(openvchat-client src/main.cpp)
@@ -155,7 +162,7 @@ if(EMSCRIPTEN)
         "-sSTACK_SIZE=1048576"
         "-sINITIAL_MEMORY=67108864"
         "-sUSE_ZLIB=1"
-        "-sEXPORTED_RUNTIME_METHODS=['FS','UTF8ToString']"
+        "-sEXPORTED_RUNTIME_METHODS=['FS','UTF8ToString','ccall']"
         "-lwebsocket.js"
         "--shell-file=${CMAKE_CURRENT_SOURCE_DIR}/web/index.html"
     )

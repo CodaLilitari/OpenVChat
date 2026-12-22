@@ -179,8 +179,12 @@ void ClientApp::begin_asset_import(const std::string& source_path) {
     asset_setup_.needs_inno_launcher = false;
     asset_setup_.installer_to_launch.clear();
     asset_setup_.status_message = "Importing " + source_path + "...";
-    import_running_.store(true);
     const std::string dest = default_vchat_files_dir();
+#ifdef __EMSCRIPTEN__
+    import_outcome_ = import_vchat_source(source_path, dest);       // there are no threads there
+    import_finished_ = true;
+#else
+    import_running_.store(true);
     import_thread_ = std::thread([this, source_path, dest]() {
         AssetImportOutcome outcome = import_vchat_source(source_path, dest);
         {
@@ -190,6 +194,13 @@ void ClientApp::begin_asset_import(const std::string& source_path) {
         }
         import_running_.store(false);
     });
+#endif
+}
+
+void ClientApp::use_folder(const std::string& path) {
+    std::lock_guard<std::mutex> lk(dialog_mu_);
+    pending_dialog_kind_ = 1;
+    pending_dialog_path_ = path;
 }
 
 void ClientApp::open_folder_dialog(int kind) {
@@ -661,7 +672,7 @@ void ClientApp::handle_sdl_events(bool& running) {
                 }
                 break;
             case SDL_EVENT_KEY_DOWN:
-                if (!ui_.wants_keyboard() && !ev.key.repeat) {
+                if (!ui_.uses_key(ev.key.scancode) && !ev.key.repeat) {
                     const SDL_Scancode sc = ev.key.scancode;
                     if (sc == cfg_.keys.focus_chat || sc == SDL_SCANCODE_KP_ENTER) {
                         ui_.focus_chat();
@@ -722,12 +733,12 @@ void ClientApp::handle_sdl_events(bool& running) {
 }
 
 void ClientApp::update_movement(float dt) {
-    if (cfg_.headless || ui_.wants_keyboard()) return;
+    if (cfg_.headless) return;
 
     int num_keys = 0;
     const bool* keys = SDL_GetKeyboardState(&num_keys);
     auto held = [&](SDL_Scancode sc) {
-        return sc > 0 && static_cast<int>(sc) < num_keys && keys[sc];
+        return sc > 0 && static_cast<int>(sc) < num_keys && keys[sc] && !ui_.uses_key(sc);
     };
 
     float forward = 0.0f;
@@ -1187,6 +1198,7 @@ bool ClientApp::step_frame(float dt_seconds) {
             ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             asset_setup_.status_message = "Launched installer. Finish setup, then click 'Auto-Detect Installed V-Chat'.";
 #else
+            (void)this;
             (void)p;
 #endif
         };
@@ -1220,13 +1232,22 @@ bool ClientApp::save_screenshot(const std::string& png_path) {
     return true;
 }
 
+#ifdef __EMSCRIPTEN__
+namespace {
+struct EmLoopState {
+    ClientApp* app = nullptr;
+    std::chrono::steady_clock::time_point prev;
+} state;
+} // namespace
+
+// client/web/index.html calls this when the files that were chosen are in the browser's memory.
+extern "C" EMSCRIPTEN_KEEPALIVE void openvchat_use_folder(const char* path) {
+    if (state.app) state.app->use_folder(path);
+}
+#endif
+
 int ClientApp::run() {
 #ifdef __EMSCRIPTEN__
-    struct EmLoopState {
-        ClientApp* app = nullptr;
-        std::chrono::steady_clock::time_point prev;
-    };
-    static EmLoopState state;
     state.app = this;
     state.prev = std::chrono::steady_clock::now();
     emscripten_set_main_loop_arg(
@@ -1240,7 +1261,7 @@ int ClientApp::run() {
                 emscripten_cancel_main_loop();
             }
         },
-        &state, 0, true);
+        &state, 0, false);
     return 0;
 #else
     auto prev = std::chrono::steady_clock::now();

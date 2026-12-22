@@ -13,6 +13,9 @@ include(CTest)
 include(FetchContent)
 
 if(EMSCRIPTEN)
+    # Without this, a file that cannot be read stops the whole page: Emscripten leaves exceptions out.
+    add_compile_options(-fwasm-exceptions)
+    add_link_options(-fwasm-exceptions)
     add_library(ZLIB::ZLIB INTERFACE IMPORTED)
     set_target_properties(ZLIB::ZLIB PROPERTIES
         INTERFACE_COMPILE_OPTIONS "-sUSE_ZLIB=1"
