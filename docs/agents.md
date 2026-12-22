@@ -129,7 +129,7 @@ Then call `vchat_attach_client(client_url="http://127.0.0.1:8766", token="secret
 | `GET /frame.png` | the 3D view, drawn after the last command |
 | `POST /cmd` | does what a JSON object says, and answers with the new state: `{"op": "say", "text": "..."}` |
 
-The commands (`op`) are `say` (`text`), `whisper` (`nick`, `text`), `gesture` (`gesture`), `walk` (`x`, `z`), `face` (`bearing`), `portal` (`name`), `join` (`channel`, `world`), `connect` (`server`, `port`, `tls`, `tls_pin`, `password`, `nick`, `avatar`, `channel`), `leave` (`disconnect`), `load_world` (`world`), `set_renderer` (`mode`) and `set_camera` (`mode`, `pitch`, `y`). `connect`, `join` and `portal` answer when it is settled, one way or the other; the window keeps moving meanwhile. What cannot be done comes back as `{"ok": false, "error": "..."}` with a 4xx or 5xx status.
+The commands (`op`) are `say` (`text`), `whisper` (`nick`, `text`), `gesture` (`gesture`), `walk` (`x`, `z`), `face` (`bearing`), `portal` (`name`), `join` (`channel`, `world`), `connect` (`server`, `port`, `tls`, `tls_pin`, `password`, `nick`, `avatar`, `channel`), `leave` (`disconnect`), `load_world` (`world`), `set_renderer` (`mode`) and `set_camera` (`mode`, `pitch`, `y`). `connect`, `join` and `portal` answer when it is settled, one way or the other; the window keeps moving meanwhile. What cannot be done comes back as `{"error": "..."}` with a 4xx or 5xx status.
 
 It listens on 127.0.0.1 only, but any web page you have open can reach that address too. So requests from other pages, or under a host name that is not this computer's, get 403; a command must come as `Content-Type: application/json`, and with a token set every request needs `Authorization: Bearer <token>`.
 
