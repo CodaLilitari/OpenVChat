@@ -4,7 +4,7 @@ A reverse-engineering and reimplementation project for **Microsoft V-Chat 2.0** 
 
 ## Download
 
-[Releases](https://github.com/CodaLilitari/OpenVChat/releases) have the client for Windows 10 and newer (a zip, or an installer that needs no administrator), Linux (Ubuntu 22.04, Debian 12 and anything newer) and Macs with Apple silicon (macOS 14 and newer), and a version for browsers. You need your own V-Chat files; the client asks for them the first time. Releases after v0.2.0 need nothing else installed. v0.2.0 itself does: the Visual C++ runtime on Windows, OpenSSL 3 and a very new glibc on Linux, Homebrew's OpenSSL on a Mac.
+[Releases](https://github.com/CodaLilitari/OpenVChat/releases) have the client for Windows 10 and newer (a zip, or an installer that needs no administrator), Linux (Ubuntu 22.04, Debian 12 and anything newer) and Macs with Apple silicon (macOS 14 and newer), and a version for browsers. You need your own V-Chat files; the client asks for them the first time. The programs need nothing else installed since v0.3.0. Those of v0.1.0 and v0.2.0 do, and don't start on many computers.
 
 The programs are not signed, so Windows and macOS warn you the first time; [client/README.md](client/README.md#downloads) says what to do.
 

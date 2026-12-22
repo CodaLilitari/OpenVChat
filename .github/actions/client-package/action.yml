@@ -78,6 +78,19 @@ runs:
         fi
         ls -l dist
 
+    - name: Install it and remove it again
+      if: inputs.tests == 'ON' && runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $dir = "$env:LOCALAPPDATA\OpenVChat"
+        Start-Process dist/OpenVChat-Setup-x64.exe /S -Wait
+        $client = Start-Process "$dir\openvchat-client.exe" --version -Wait -PassThru
+        if ($client.ExitCode -ne 0) { throw "the installed client ended with $($client.ExitCode)" }
+        "the user's own" | Set-Content "$dir\openvchat.ini"
+        Start-Process "$dir\Uninstall.exe" "/S _?=$dir" -Wait
+        $left = @(Get-ChildItem $dir -Recurse -File | ForEach-Object Name)
+        if (Compare-Object $left @("openvchat.ini", "Uninstall.exe")) { throw "the uninstaller left: $left" }
+
     - name: Test
       if: inputs.tests == 'ON'
       shell: bash

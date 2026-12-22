@@ -5,7 +5,7 @@
 bl_info = {
     "name": "V-Chat worlds",
     "author": "OpenVChat",
-    "version": (0, 1, 0),
+    "version": (0, 3, 0),
     "blender": (4, 2, 0),
     "location": "File > Import / Export > V-Chat world; Properties > Object and Scene > V-Chat",
     "description": "Import and export Microsoft V-Chat 2.0 worlds",

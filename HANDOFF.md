@@ -54,7 +54,7 @@ Checks on Muse Code's work, beyond its own tests:
 
 Everything up to v0.2.0 was read, run and attacked, mostly Vespera's client, avatar server, gateway and tour guide. The features are real: worlds, both renderers, sound, chat, portals and the agent port do what the log says. What was wrong is fixed on `main`, with a test for each:
 
-- **The downloads did not start for many people.** Windows needed the Visual C++ runtime, Linux glibc 2.43 and OpenSSL 3, the Mac Homebrew's OpenSSL 4. CI and releases now share [one build](.github/actions/client-package/action.yml) that links everything in, and `tools/package_release.py` refuses a program that needs more than a fresh computer has. **v0.2.0 on the Releases page still has this problem** until a new release replaces it.
+- **The downloads did not start for many people.** Windows needed the Visual C++ runtime, Linux glibc 2.43 and OpenSSL 3, the Mac Homebrew's OpenSSL 4. CI and releases now share [one build](.github/actions/client-package/action.yml) that links everything in, and `tools/package_release.py` refuses a program that needs more than a fresh computer has. v0.2.0 has this problem; v0.3.0 is the first without it.
 - **TLS accepted any certificate**, and sent the server password to whoever answered. It now checks the certificate and the name first; a server's own certificate can be pinned.
 - **Web pages could drive the client.** Any page the user had open could post to the agent port, or chat through the WebSocket gateway. Both now refuse other pages.
 - **Agents could not type Cyrillic or emoji**: `\uXXXX` arrived as letters and digits. Long lines were cut in the middle of a letter, and a line break in a message could become another IRC command.
