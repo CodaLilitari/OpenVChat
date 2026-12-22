@@ -14,6 +14,8 @@ Also serves:
 Who may change what:
   - "Jane$Pip.png" belongs to the publisher Jane. Only a request with her password may add or
     replace it, whichever way it arrives.
+  - Names can be in any language, but not in two that look alike: "Аdmin" with a Cyrillic A
+    would pass for somebody else.
   - A name without "$" belongs to nobody, so it can be added but not replaced, unless the
     server was started with allow_open_replace.
   - The password is V-Chat's: scrambled with a cookie that travels beside it, so anyone on the
@@ -31,18 +33,19 @@ import http.server
 import json
 import os
 import posixpath
-import re
 import secrets
 import socket
 import socketserver
 import sys
 import threading
 import time
+import unicodedata
 import urllib.parse
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from vchatfmt import avatar as vchat_avatar
+from vchatfmt import letters
 from vchatfmt import vwp as vchat_vwp
 
 from .protocol import (
@@ -55,8 +58,8 @@ from .protocol import (
 
 MAX_AVATAR_BYTES = 2 * 1024 * 1024  # 2 MiB hard upload cap
 VALID_EXTS = {".png", ".vwp"}
-SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9._\-$]{1,96}$")
-SAFE_PUBNAME_RE = re.compile(r"^[A-Za-z0-9._\-]{1,48}$")
+LONGEST_FILE_NAME = 96     # letters; and 200 bytes
+LONGEST_PUBLISHER = 48
 # Windows opens devices, not files, under these names, whatever the extension.
 RESERVED_STEMS = {"con", "prn", "aux", "nul"} | {f"{d}{n}" for d in ("com", "lpt") for n in range(1, 10)}
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
@@ -115,22 +118,39 @@ def _signed_i32_random() -> int:
     return val if val != 0 else 1
 
 
+def _is_plain_name(name: str, longest: int) -> bool:
+    """Letters and digits of any language, emoji, and . _ - ; nothing that takes no room or looks like a space.
+    Latin, Greek and Cyrillic letters look alike, so a name has only one kind of them."""
+    if not 1 <= len(name) <= longest or unicodedata.normalize("NFC", name) != name:
+        return False
+    alphabets = set()
+    for c in name:
+        kind = unicodedata.category(c)
+        if c not in "._-" and kind[0] not in "LMN" and kind not in ("So", "Sk"):
+            return False
+        if kind[0] == "L":
+            alphabets.add(unicodedata.name(c, "").split(" ")[0])
+    return len(alphabets & {"LATIN", "GREEK", "CYRILLIC"}) <= 1
+
+
 def _is_plain_avatar_name(name: str) -> bool:
     """A bare file name we would store: no path, drive, device or odd character."""
-    if not SAFE_FILENAME_RE.match(name) or ".." in name or len(name) > 120:
+    stem, ext = os.path.splitext(name)
+    if (ext.lower() not in VALID_EXTS or ".." in name or len(name) > LONGEST_FILE_NAME or
+            len(name.encode("utf-8", "replace")) > 200):
         return False
-    if name.split(".", 1)[0].lower() in RESERVED_STEMS:
+    if not all(_is_plain_name(part, LONGEST_FILE_NAME) for part in stem.split("$")):
         return False
-    return os.path.splitext(name)[1].lower() in VALID_EXTS
+    return name.split(".", 1)[0].lower() not in RESERVED_STEMS
 
 
 def _sanitize_avatar_name(raw_name: str, pub_name: str) -> Optional[str]:
     """The name to store an upload under, or None. A "$" is only for the publisher in front of it."""
-    base = posixpath.basename(raw_name.replace("\\", "/")).strip()
+    base = unicodedata.normalize("NFC", posixpath.basename(raw_name.replace("\\", "/")).strip())
     if not _is_plain_avatar_name(base):
         return None
     if pub_name:
-        if not SAFE_PUBNAME_RE.match(pub_name):
+        if not _is_plain_name(pub_name, LONGEST_PUBLISHER):
             return None
         prefix = f"{pub_name}$"
         if not base.lower().startswith(prefix.lower()):
@@ -198,10 +218,7 @@ class _AvatarStore:
             for p in self.avatars_dir.iterdir()
             if p.is_file() and p.suffix.lower() in VALID_EXTS
         )
-        (self.data_dir / "avatars.lst").write_text(
-            "\r\n".join(names) + ("\r\n" if names else ""),
-            "ascii",
-        )
+        (self.data_dir / "avatars.lst").write_bytes(b"".join(letters.write(name) + b"\r\n" for name in names))
 
     def _prune_expired(self) -> None:
         now = time.time()
@@ -227,7 +244,7 @@ class _AvatarStore:
         self, pub_name: str, cookie: int, encoded_pwd: str, new_pub: bool, caller: str = ""
     ) -> Optional[Tuple[Result, int]]:
         """Validate publisher auth. Returns (error_result, new_cookie) or None on OK."""
-        if not SAFE_PUBNAME_RE.match(pub_name):
+        if not _is_plain_name(pub_name, LONGEST_PUBLISHER):
             return Result.INVALID_NAME, self.issue_cookie()
         key = pub_name.lower()
         with self.lock:
@@ -680,7 +697,8 @@ class AvatarServer:
                     return
 
                 if path.startswith("/avatars/"):
-                    name = urllib.parse.unquote(path[len("/avatars/") :])
+                    # A name from avatars.lst comes back as it stands there, perhaps in an old alphabet.
+                    name = letters.read(urllib.parse.unquote_to_bytes(path[len("/avatars/") :].encode("latin-1", "replace")))
                     if not _is_plain_avatar_name(name):
                         self._send_bytes(400, "text/plain", b"Bad filename\n")
                         return
@@ -702,12 +720,8 @@ class AvatarServer:
                 new_pub = params.get("NewPub", "0") == "1"
 
                 try:
-                    decoded_fn = ehex_decode(raw_fn).decode("cp1252", errors="replace")
-                    decoded_pub = (
-                        ehex_decode(raw_pub).decode("cp1252", errors="replace")
-                        if raw_pub
-                        else ""
-                    )
+                    decoded_fn = letters.read(ehex_decode(raw_fn))
+                    decoded_pub = unicodedata.normalize("NFC", letters.read(ehex_decode(raw_pub)))
                 except ValueError:
                     self._send_bytes(200, "text/plain", format_response(Result.INVALID_NAME))
                     return
@@ -748,7 +762,7 @@ class AvatarServer:
 
                 upload_url = (
                     f"ftp://{srv_ref.advertise_host}:{srv_ref.ftp_port}"
-                    f"/{pending.token}/{pending.filename}"
+                    f"/{pending.token}/{urllib.parse.quote(pending.filename, safe='$')}"
                 )
                 self._send_bytes(
                     200,

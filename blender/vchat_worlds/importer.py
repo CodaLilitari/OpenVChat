@@ -7,7 +7,7 @@ import bpy
 import numpy as np
 
 from . import space, textures
-from .vchatfmt import hotlinks, palette as vpalette, wdb
+from .vchatfmt import hotlinks, letters, palette as vpalette, wdb
 
 ANIM = re.compile(r"^anim(\d\d)(\d\d)", re.IGNORECASE)
 SPIN = re.compile(r"^spin(\d{4})", re.IGNORECASE)
@@ -361,8 +361,8 @@ class WorldImporter:
         about = os.path.join(self.data_dir, "about.txt")
         if os.path.isfile(about):
             text = bpy.data.texts.new("about.txt")
-            with open(about, "r", encoding="cp1252", errors="replace") as f:
-                text.write(f.read())
+            with open(about, "rb") as f:
+                text.write(letters.read(f.read()).replace("\r\n", "\n"))
             s.about = text
         pal = os.path.join(self.data_dir, "world.pal")
         if os.path.isfile(pal):
@@ -394,6 +394,8 @@ class WorldImporter:
         v = obj.vchat
         v.link = "URL" if link.kind == hotlinks.WEB_LINK else "PORTAL"
         v.address, v.server, v.channel, v.description = link.address, link.server, link.channel, link.description
+        if link.spelled_channel() != link.channel.encode("utf-8"):     # in an old alphabet, and an address
+            obj["vchat_channel_bytes"] = link.channel_bytes.hex()
         v.editable, v.walk_in, v.enabled, v.reach = link.editable, link.walk_in, link.enabled, link.reach
         if link.destination:
             v.use_destination = True

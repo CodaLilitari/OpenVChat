@@ -46,6 +46,8 @@ import struct
 from dataclasses import dataclass
 from typing import Optional
 
+from . import letters
+
 VERSION = 1
 PLACE, PUBLIC_AVATAR, PRIVATE_AVATAR = 0, 1, 2
 CTCP_TAG = "X-VCHAT"
@@ -113,10 +115,10 @@ def encode_place(place: Place) -> bytes:
 
 
 def _keystream(nick, channel, key, count):
-    """The private-avatar keystream (0x00418bd8 seeding, 0x00418c0a stepping, 0x00417edf XOR)."""
-    seed = nick.encode("cp1252", "replace")
-    if channel:
-        seed += channel.encode("cp1252", "replace")
+    """The private-avatar keystream (0x00418bd8 seeding, 0x00418c0a stepping, 0x00417edf XOR).
+
+    It starts from the names' bytes, so names that are not ASCII should come as the server spells them."""
+    seed = b"".join(n.encode("utf-8", "replace") if isinstance(n, str) else bytes(n) for n in (nick, channel or b""))
     seed += bytes(key)
     state = 0x11
     for b in seed:
@@ -132,7 +134,7 @@ def _keystream(nick, channel, key, count):
 
 
 def encode_avatar(note: AvatarNote, nick=None, channel=None, key=None) -> bytes:
-    name = note.file.encode("cp1252")
+    name = letters.write(note.file)
     if b"\0" in name:
         raise ValueError("an avatar file name cannot hold a NUL")
     body = struct.pack("<I", note.address & 0xFFFFFFFF) + name + b"\0" + struct.pack("<H", note.extra & 0xFFFF)
@@ -158,7 +160,7 @@ def _avatar_fields(body, private):
     if end < 0:
         return None
     extra = struct.unpack_from("<H", body, end + 1)[0] if len(body) >= end + 3 else 0
-    return AvatarNote(body[4:end].decode("cp1252", "replace"), address, extra, private)
+    return AvatarNote(letters.read(body[4:end]), address, extra, private)
 
 
 def decode(data: bytes, nick=None, channel=None):

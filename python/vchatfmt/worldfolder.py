@@ -15,7 +15,7 @@ import math
 import os
 import re
 
-from . import hotlinks, palette as vpalette, png8, wdb
+from . import hotlinks, letters, palette as vpalette, png8, wdb
 from ._binary import FormatError
 
 ANIM = re.compile(r"^anim(\d\d)(\d\d)", re.IGNORECASE)
@@ -112,8 +112,8 @@ class World:
         path = _child(self.data_dir, "about.txt")
         self.about = None
         if path:
-            with open(path, "r", encoding="cp1252", errors="replace") as f:
-                self.about = f.read().strip()
+            with open(path, "rb") as f:
+                self.about = letters.read(f.read()).replace("\r\n", "\n").strip()
         self._frames = None
 
     # ---- frames in world space ---------------------------------------------------------------------

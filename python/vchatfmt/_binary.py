@@ -3,6 +3,8 @@ import math
 import struct
 import zlib
 
+from . import letters
+
 
 class FormatError(ValueError):
     """The data does not follow the format."""
@@ -92,7 +94,7 @@ class Reader:
         return tuple(F32(self.take(4)) for _ in range(n))
 
     def str8(self):
-        return self.take(self.u8()).decode("latin-1")
+        return letters.read(self.take(self.u8()))
 
 
 class Writer:
@@ -122,7 +124,7 @@ class Writer:
             self.f32(v)
 
     def str8(self, text, what="name"):
-        raw = text.encode("latin-1")
+        raw = letters.write(text)
         if len(raw) > 255:
             raise FormatError(f"{what} is {len(raw)} bytes long; the limit is 255")
         self.u8(len(raw))

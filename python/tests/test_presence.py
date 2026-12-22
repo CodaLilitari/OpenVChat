@@ -17,7 +17,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
-from vchatfmt import build, chatproto  # noqa: E402
+from vchatfmt import build, chatproto, hotlinks, letters  # noqa: E402
 from openvchat_mcp import presence  # noqa: E402
 
 
@@ -145,7 +145,7 @@ class _Handler(socketserver.BaseRequestHandler):
         if nick:
             server.inbox.setdefault(nick, []).append(line)
         if command == "NICK" and len(parts) > 1:
-            wanted = parts[1].decode("cp1252")
+            wanted = parts[1].decode("latin-1")
             if server.by_nick(wanted) is not None:
                 server.send_to(self, f":tiny 433 * {wanted} :Nickname is already in use".encode())
             else:
@@ -157,24 +157,24 @@ class _Handler(socketserver.BaseRequestHandler):
                 server.clients[self]["user"] = True
             self._welcome()
         elif command == "JOIN" and len(parts) > 1:
-            channel = parts[1].decode("cp1252")
+            channel = parts[1].decode("latin-1")
             if channel in server.refused:
                 server.send_to(self, f":tiny 473 {nick} {channel} :Cannot join channel (+i)".encode())
                 return
             with server.lock:
                 server.clients[self]["channels"].add(channel)
-            server.send_to(self, f":{nick}!u@localhost JOIN {channel}".encode())
+            server.send_to(self, f":{nick}!u@localhost JOIN {channel}".encode("latin-1"))
             if channel in server.topics:
                 server.send_to(self, f":tiny 332 {nick} {channel} :{server.topics[channel]}".encode("cp1252"))
             names = " ".join(name for _, name in server.members_of(channel))
-            server.send_to(self, f":tiny 353 {nick} = {channel} :{names}".encode("cp1252"))
-            server.send_to(self, f":tiny 366 {nick} {channel} :End of NAMES".encode())
+            server.send_to(self, f":tiny 353 {nick} = {channel} :{names}".encode("latin-1"))
+            server.send_to(self, f":tiny 366 {nick} {channel} :End of NAMES".encode("latin-1"))
             for handler, _ in server.members_of(channel):
                 if handler is not self:
-                    server.send_to(handler, f":{nick}!u@localhost JOIN {channel}".encode())
+                    server.send_to(handler, f":{nick}!u@localhost JOIN {channel}".encode("latin-1"))
         elif command in ("PRIVMSG", "NOTICE") and len(parts) > 1:
-            target = parts[1].decode("cp1252")
-            out = f":{nick}!u@localhost {command} {target} :".encode() + (body if sep else b"")
+            target = parts[1].decode("latin-1")
+            out = f":{nick}!u@localhost {command} {target} :".encode("latin-1") + (body if sep else b"")
             if target.startswith(("#", "&")):
                 for handler, _ in server.members_of(target):
                     if handler is not self:            # presence records its own speech locally
@@ -184,11 +184,11 @@ class _Handler(socketserver.BaseRequestHandler):
                 if handler is not None:
                     server.send_to(handler, out)
         elif command == "PART" and len(parts) > 1:
-            channel = parts[1].decode("cp1252")
+            channel = parts[1].decode("latin-1")
             with server.lock:
                 server.clients[self]["channels"].discard(channel)
             for handler, _ in server.members_of(channel):
-                server.send_to(handler, f":{nick}!u@localhost PART {channel}".encode())
+                server.send_to(handler, f":{nick}!u@localhost PART {channel}".encode("latin-1"))
         elif command == "PING":
             server.send_to(self, b":tiny PONG :" + (parts[1] if len(parts) > 1 else b""))
         elif command == "QUIT":
@@ -453,13 +453,79 @@ class PresenceRude(_TwoSessions):
         wait_for(lambda: self.sent("alpha", b"PRIVMSG Z"), what="the whisper")
         self.assertEqual(self.sent("alpha", b"PRIVMSG Z"), [b"PRIVMSG Zo\xeb :hi"])
 
+    def test_cyrillic_of_1998(self):
+        """The original V-Chat on a Russian Windows writes CP1251, and can read nothing else."""
+        self.server.inject("alpha", ":Ivan!u@h JOIN #room".encode())
+        self.server.inject("alpha", b":Ivan!u@h PRIVMSG #room :" + "Привет всем!".encode("cp1251"))
+        self.server.inject("alpha", b":Ivan!u@h PRIVMSG #room :" + "Я".encode("cp1251"))        # by itself it could be ß
+        self.assertEqual(self.got(self.alpha, "said", 2), ["Привет всем!", "Я"])
+        self.alpha.say("Привет, Иван!")
+        self.alpha.say("Привет 🖤")
+        # beta never heard Ivan, and still reads both.
+        self.assertEqual(self.got(self.beta, "said", 2), ["Привет, Иван!", "Привет 🖤"])
+        self.assertEqual(self.sent("alpha", b"PRIVMSG #room"), [b"PRIVMSG #room :" + "Привет, Иван!".encode("cp1251"),
+                                                                "PRIVMSG #room :Привет 🖤".encode()])
+        # Once somebody here writes UTF-8, nobody is left out by it.
+        self.server.inject("alpha", ":Olga!u@h PRIVMSG #room :И тебе привет".encode())
+        self.assertEqual(self.got(self.alpha, "said", 5)[-1], "И тебе привет")
+        self.alpha.say("Всем")
+        wait_for(lambda: "PRIVMSG #room :Всем".encode() in self.sent("alpha"), what="UTF-8")
+
+    def test_a_chosen_alphabet(self):
+        gamma = presence.Session("127.0.0.1", port=self.server.port, nick="gamma", code_page=1253)
+        gamma.connect(timeout=5)
+        self.addCleanup(gamma.close)
+        gamma.join("#room")
+        self.server.inject("gamma", b":Eleni!u@h PRIVMSG #room :" + "Καλημέρα".encode("cp1253"))
+        self.assertEqual(self.got(gamma, "said"), ["Καλημέρα"])
+        gamma.say("Καλημέρα κι από εμένα")
+        gamma.say("Привет")
+        self.got(self.beta, "said", 2)
+        self.assertEqual(self.sent("gamma", b"PRIVMSG #room"), [b"PRIVMSG #room :" + "Καλημέρα κι από εμένα".encode("cp1253"),
+                                                                "PRIVMSG #room :Привет".encode()])
+        with self.assertRaises(presence.PresenceError):
+            presence.Session("127.0.0.1", code_page=1)
+
+    def test_avatars_with_any_name(self):
+        for avatar in ("Медведь.png", "Zoë.png", "🖤.png"):
+            gamma = self._session("gamma" + str(len(avatar)), avatar)
+            gamma.join("#room")
+            wait_for(lambda: member(self.alpha, gamma.nick) and member(self.alpha, gamma.nick).avatar == avatar, what=avatar)
+        # On the wire the first is as a Russian Windows has it.
+        self.assertTrue(any("Медведь.png".encode("cp1251") in line for line in self.server.inbox["gamma" + str(len("Медведь.png"))]))
+
+    def test_a_private_avatar_of_somebody_with_another_alphabet(self):
+        """Its name is scrambled with the sender's, as bytes."""
+        note = chatproto.AvatarNote("Secret.vwp", extra=7, private=True)
+        nick = "Иван".encode("cp1251")
+        self.server.inject("alpha", b":" + nick + b"!u@h PRIVMSG #room :" + chatproto.ctcp(
+            chatproto.CTCP_TAG, chatproto.encode_avatar(note, nick=nick, channel=b"#room")))
+        wait_for(lambda: member(self.alpha, "иван") and member(self.alpha, "иван").avatar == "Secret.vwp", what="his avatar")
+
+    def test_a_portal_with_an_old_name(self):
+        """A channel in an old world file is an address, and has to stay the bytes that others use."""
+        old = "#Кафе".encode("cp1251")
+        self.alpha.join("#Кафе", spelled=old)
+        self.assertIn(b"JOIN " + old, self.server.inbox["alpha"])
+        self.assertEqual(self.alpha.channel, "#Кафе")
+        self.alpha.say("тут")
+        wait_for(lambda: self.sent("alpha", b"PRIVMSG " + old), what="words for that channel")
+
+    def test_refused_it_stays(self):
+        self.server.refused.add("#closed")
+        with self.assertRaisesRegex(presence.PresenceError, "#closed"):
+            self.alpha.join("#closed", timeout=5)
+        self.assertEqual((self.alpha.channel, self.alpha.joined), ("#room", True))
+        self.alpha.say("still here")
+        self.assertEqual(self.got(self.beta, "said"), ["still here"])
+
     def test_long_words_arrive_whole(self):
         for words in ("Ж" * 900, " ".join(f"word{i}" for i in range(200)), "é" * 900):
             before = len(self.sent("alpha", b"PRIVMSG beta"))
             self.alpha.whisper("beta", words)
             gap = " " if " " in words else ""
             heard = lambda: [line.split(b" :", 1)[1] for line in self.sent("alpha", b"PRIVMSG beta")[before:]]  # noqa: E731
-            wait_for(lambda: gap.join(presence.from_wire(p) for p in heard()) == words, what="all of it")
+            wait_for(lambda: gap.join(letters.read(p) for p in heard()) == words, what="all of it")
             parts = heard()
             self.assertGreater(len(parts), 1)
             self.assertTrue(all(len(p) + len(b":alpha!username00@ PRIVMSG beta :") + 63 <= 510 for p in parts))

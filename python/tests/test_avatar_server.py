@@ -54,6 +54,9 @@ class AvatarProtocolMathTests(unittest.TestCase):
         enc = scramble_password("s3cr3t!Pass", cookie)
         self.assertNotIn("s3cr3t", enc)
         self.assertEqual(unscramble_password(enc, cookie), "s3cr3t!Pass")
+        # Two words that no Western alphabet can write must not end up the same.
+        self.assertEqual([unscramble_password(scramble_password(p, cookie), cookie) for p in ("пароль", "привет", "🖤")],
+                         ["пароль", "привет", "🖤"])
 
     def test_upload_signature_deterministic(self):
         # Verify exact 0x00417781 LCG sequence matches step-by-step calculation
@@ -253,12 +256,12 @@ class AvatarServerStrangerTests(unittest.TestCase):
         with urllib.request.urlopen(self.base + query, timeout=5) as r:
             return parse_response(r.read())
 
-    def _publish(self, name, data, publisher="", password="", new=False, replace=0):
+    def _publish(self, name, data, publisher="", password="", new=False, replace=0, codec="utf-8"):
         """The whole classic handshake; returns the last Result."""
-        query = f"/?Publish?FileName={ehex_encode(name.encode())}&Replace={replace}"
+        query = f"/?Publish?FileName={ehex_encode(name.encode(codec))}&Replace={replace}"
         if publisher:
             cookie = int(self._ask("/?InitializeUpload")[1]["Cookie"])
-            query += (f"&PubName={ehex_encode(publisher.encode())}&Cookie={cookie}"
+            query += (f"&PubName={ehex_encode(publisher.encode(codec))}&Cookie={cookie}"
                       f"&Pwd={scramble_password(password, cookie)}" + ("&NewPub=1" if new else ""))
         result, kv, _ = self._ask(query)
         if result != Result.UPLOAD_OK:
@@ -377,6 +380,28 @@ class AvatarServerStrangerTests(unittest.TestCase):
         self.assertEqual(self._publish("Two.png", self.red, "Jane", "secret"), Result.BAD_PASSWORD)  # wait first
         self.srv.store.bad_passwords.clear()
         self.assertEqual(self._publish("Two.png", self.red, "Jane", "secret"), Result.AVAILABLE)
+
+    def test_names_in_any_language(self):
+        """As the original V-Chat sends them, on a Russian and a French Windows, and as we do."""
+        self.srv.cfg.banner = ("Добро пожаловать",)
+        self.assertEqual(self._ask("/?InitializeUpload")[2][-1], "Добро пожаловать")
+        self.assertEqual(self._publish("Медведь.png", self.red, "Иван", "пароль", new=True, codec="cp1251"), Result.AVAILABLE)
+        self.assertEqual(self._stored("Иван$Медведь.png"), self.red)
+        self.assertEqual(self._publish("Медведь.png", self.blue, "иван", "привет", replace=1), Result.BAD_PASSWORD)
+        self.assertEqual(self._publish("Медведь.png", self.blue, "Иван", "пароль", replace=1), Result.AVAILABLE)
+        self.assertEqual(self._stored("Иван$Медведь.png"), self.blue)
+        self.assertEqual(self._publish("Zoé.png", self.red, codec="cp1252"), Result.AVAILABLE)
+        self.assertEqual(self._post("Zoe\u0301.png", self.red), 400)               # the same name, spelled with an accent
+        self.assertEqual(self._post("🖤.png", self.red), 200)
+        with urllib.request.urlopen(f"{self.base}/avatars.lst", timeout=5) as r:
+            listed = r.read().splitlines()
+        self.assertEqual(sorted(listed), sorted(["Иван$Медведь.png".encode("cp1251"), "Zoé.png".encode("cp1252"), "🖤.png".encode()]))
+        for raw in [*listed, "Иван$Медведь.png".encode()]:                         # each can be fetched as it is listed
+            with urllib.request.urlopen(f"{self.base}/avatars/{urllib.parse.quote_from_bytes(raw)}", timeout=5) as r:
+                self.assertIn(r.read(), (self.red, self.blue))
+        # Look-alikes, and what cannot be seen
+        for name in ("Аdmin.png", "Zo\u00e9\u200b.png", "a\u202egnp.png", "Pip\u00a0.png", "Рip.png", "Ωmega.png"):
+            self.assertEqual(self._post(name, self.red), 400, name)
 
     def test_only_real_avatars_are_kept(self):
         self.assertEqual(self._post("Small.png", _make_valid_avatar_png(size=64)), 400)

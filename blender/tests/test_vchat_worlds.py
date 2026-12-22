@@ -407,6 +407,43 @@ class ScriptingInterface(unittest.TestCase):
             with self.assertRaises(ValueError):
                 api.set_object(crate, colour="red")
 
+    @unittest.skipUnless(bpy is not None, "needs bpy")
+    def test_a_world_in_russian(self):
+        """In, and out again: names, texts, textures, and a channel whose bytes are an address."""
+        from vchat_worlds import api
+        from vchatfmt import build, image, worldfolder
+        with tempfile.TemporaryDirectory() as tmp:
+            picture = os.path.join(tmp, "Звёзды.png")
+            with open(picture, "wb") as f:
+                f.write(image.to_png(image.Image.blank(32, 32, (20, 30, 90, 255))))
+            first = os.path.join(tmp, "Обсерватория")
+            build.build_world({"about": "Звёзды над крышей.\nЗаходи 🖤", "textures": {"небо": picture}, "things": [
+                {"kind": "room", "name": "Зал", "size": [10, 4, 8], "ceiling": "небо"},
+                {"kind": "box", "name": "Стол 🖤", "at": [2, 0, 1], "size": [1, 1, 1],
+                 "link": {"url": "https://example.org/", "description": "Карта звёзд"}},
+                {"kind": "portal", "name": "portal01", "at": [0, 0, 3.9], "size": [1.5, 2.5],
+                 "server": "irc.example.org", "channel": "#Лобби", "description": "В лобби"}]}, first)
+            links = os.path.join(first, "Data", "hotlinks.txt")
+            old_channel = "#Лобби".encode("cp1251")
+            with open(links, "rb") as f:
+                text = f.read()
+            with open(links, "wb") as f:
+                f.write(text.replace("#Лобби".encode(), old_channel))
+            fresh_scene()
+            self.assertEqual(api.import_world(first)["counts"]["missing"], 0)
+            names = {o["vchat_name"] for o in api.describe_scene()["objects"]}
+            self.assertLessEqual({"Зал", "Стол 🖤", "portal01"}, names)
+            second = api.export_world(os.path.join(tmp, "Вторая"))
+            self.assertEqual(second["problems"], [])
+            a, b = worldfolder.open_world(first), worldfolder.open_world(second["folder"])
+            self.assertEqual(b.about, "Звёзды над крышей.\nЗаходи 🖤")
+            self.assertEqual([f.name for f, _, _ in a.frames()], [f.name for f, _, _ in b.frames()])
+            self.assertEqual({(l.object, l.channel, l.description) for l in a.links}, {(l.object, l.channel, l.description) for l in b.links})
+            self.assertEqual([l.spelled_channel() for l in b.links if l.channel], [old_channel])
+            self.assertEqual(a.world.textures(), b.world.textures())
+            for name in b.world.textures():
+                self.assertTrue(os.path.isfile(os.path.join(second["folder"], "Images", name)), name)
+
 
 if __name__ == "__main__":
     unittest.main()

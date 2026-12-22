@@ -10,6 +10,8 @@ import enum
 import struct
 from typing import Dict, List, Optional, Tuple
 
+from vchatfmt import letters
+
 
 class Result(enum.IntEnum):
     """Server Result=<code> values parsed by vchat20.exe at 0x004285e3."""
@@ -109,7 +111,7 @@ def compute_upload_signature(challenge: int) -> int:
 
 def scramble_password(password: str, cookie: int) -> str:
     """Encode password for &Pwd= using the 4-byte little-endian cookie (0x004177a9)."""
-    raw = password.encode("cp1252", errors="replace")
+    raw = letters.write(password, read_back=False)
     key = struct.pack("<I", cookie & 0xFFFFFFFF)
     return ehex_encode(scramble_bytes(raw, key))
 
@@ -119,7 +121,7 @@ def unscramble_password(encoded_pwd: str, cookie: int) -> str:
     scrambled = ehex_decode(encoded_pwd)
     key = struct.pack("<I", cookie & 0xFFFFFFFF)
     plain = scramble_bytes(scrambled, key)
-    return plain.decode("cp1252", errors="replace")
+    return letters.read(plain)
 
 
 def format_response(result: Result, lines: Optional[List[str]] = None) -> bytes:
@@ -127,13 +129,12 @@ def format_response(result: Result, lines: Optional[List[str]] = None) -> bytes:
     body = ["FILE SERVER RESPONSE", f"Result={int(result)}"]
     if lines:
         body.extend(lines)
-    return ("\r\n".join(body) + "\r\n").encode("ascii")
+    return b"".join(letters.write(line) + b"\r\n" for line in body)
 
 
 def parse_response(raw: bytes) -> Tuple[Result, Dict[str, str], List[str]]:
     """Parse a V-Chat 2.0 FILE SERVER RESPONSE reply for clients and tests."""
-    text = raw.decode("cp1252", errors="replace")
-    all_lines = [ln.rstrip("\r") for ln in text.splitlines()]
+    all_lines = [letters.read(ln) for ln in raw.splitlines()]
     start = -1
     for i, ln in enumerate(all_lines):
         if ln == "FILE SERVER RESPONSE":

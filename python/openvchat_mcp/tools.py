@@ -431,7 +431,7 @@ def _event_lines(events):
 
 
 def vchat_connect(server, port=6667, nick=None, avatar=None, password=None, tls=False,
-                  worlds_root=None, timeout=20):
+                  worlds_root=None, timeout=20, code_page=0):
     host = str(server).strip().lower().rstrip(".").split(":")[0]
     if host == MUSEUM_SERVER:
         raise ToolError("That is the MS V-Chat Museum's public server, a community space. "
@@ -440,9 +440,12 @@ def vchat_connect(server, port=6667, nick=None, avatar=None, password=None, tls=
     if avatar:
         avatar = os.path.basename(str(avatar).replace("\\", "/"))   # other clients get a file name
     resolved_root = os.path.expanduser(worlds_root) if worlds_root else originals.get_configured_root(auto_detect=True)
-    session = presence.Session(str(server), port=port, nick=nick or "agent", avatar=avatar or None,
-                               password=password, tls=bool(tls),
-                               worlds_root=resolved_root)
+    try:
+        session = presence.Session(str(server), port=port, nick=nick or "agent", avatar=avatar or None,
+                                   password=password, tls=bool(tls),
+                                   worlds_root=resolved_root, code_page=int(_number(code_page, "code_page")))
+    except PresenceError as error:
+        raise ToolError(str(error))
     try:
         session.connect(timeout=_number(timeout, "timeout"))
     except PresenceError as error:
@@ -779,6 +782,7 @@ TOOLS = [
           "tools. The avatar is announced by file name (for example Cat.png, or a .vwp for a private one); "
           "other clients show that file from their own install. Give worlds_root (the folder holding the "
           "world folders, such as a V-Chat Worlds folder) so channels' worlds, walls and portals are known. "
+          "Names and chat can have any letters and emoji. "
           "The Museum's public server is refused: test on your own server.",
           {"server": {"type": "string", "description": "The IRC server's host name or address."},
            "port": {"type": "integer", "description": "Its port (6667).", "default": 6667},
@@ -787,7 +791,11 @@ TOOLS = [
            "password": {"type": "string", "description": "The server password, if it has one."},
            "tls": {"type": "boolean", "description": "Wrap the connection in TLS.", "default": False},
            "worlds_root": {"type": "string", "description": "Folder holding the world folders."},
-           "timeout": {"type": "number", "description": "Seconds to wait for the welcome (20).", "default": 20}},
+           "timeout": {"type": "number", "description": "Seconds to wait for the welcome (20).", "default": 20},
+           "code_page": {"type": "integer", "description": "The alphabet of people there on the original V-Chat, if it "
+                         "is neither Western nor Cyrillic, which are told apart by themselves: 1250 Central European, "
+                         "1253 Greek, 1254 Turkish, 1255 Hebrew, 1256 Arabic, 1257 Baltic, 1258 Vietnamese, 874 Thai.",
+                         "default": 0}},
           ["server"], vchat_connect, read_only=False, open_world=True, idempotent=False),
     _tool("vchat_join", "Join a world channel",
           "Joins a channel and appears in its world at the entry point, announcing your avatar and place. "

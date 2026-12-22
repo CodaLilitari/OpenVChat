@@ -10,6 +10,7 @@ in the file.
 """
 import random
 
+from . import letters
 from ._binary import FormatError
 
 MAGIC = 0x01
@@ -71,7 +72,7 @@ def random_key():
 
 
 def _password_bytes(password, allow_spaces=False):
-    raw = password.encode("cp1252") if isinstance(password, str) else bytes(password)
+    raw = letters.write(password, read_back=False) if isinstance(password, str) else bytes(password)
     if not 1 <= len(raw) <= MAX_PASSWORD:
         raise FormatError(f"a password must be 1 to {MAX_PASSWORD} characters long")
     if 0 in raw:
@@ -141,13 +142,13 @@ def decode(data, password=None):
     data = bytes(data)
     where, key, secret = _key_block(data)
     if password is not None:
-        given = password.encode("cp1252") if isinstance(password, str) else bytes(password)
-        if given != secret:
+        right = letters.spells(secret, password) if isinstance(password, str) else bytes(password) == secret
+        if not right:
             raise FormatError("wrong password")
     stream = keystream(secret + key[4:5])
     end = where + 7 + len(secret)
     png = _xor(data[1:where], stream) + _xor(data[end:], stream)
-    return png, secret.decode("cp1252", errors="replace")
+    return png, letters.read(secret)
 
 
 def is_private_avatar(data):

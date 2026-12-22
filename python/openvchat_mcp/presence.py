@@ -1,10 +1,5 @@
 """Being in a V-Chat world: an IRC session that speaks V-Chat's avatar messages.
 
-STATUS: tested against the tiny IRC server in tests/test_presence.py (two Sessions
-seeing each other's places, gestures, chat, whispers and portal travel), and offered
-as MCP tools in tools.py (tested in tests/test_mcp_tools.py and tests/test_http.py).
-Still not run against the real client. See HANDOFF.md.
-
 A Session joins a channel the way V-Chat 2.0 does: it announces an avatar and a
 place, answers newcomers directly, plays gestures as chat actions and walks by
 sending places. It keeps track of everyone else's avatar, place and gestures, and
@@ -23,8 +18,9 @@ import socket
 import ssl
 import threading
 import time
+import urllib.parse
 
-from vchatfmt import chatproto, hotlinks, worldfolder
+from vchatfmt import chatproto, hotlinks, letters, worldfolder
 
 WALK_SPEED = 3.0          # units a second
 STEP_SECONDS = 1.0        # one place message a second while walking, to stay clear of flood limits
@@ -41,35 +37,26 @@ class PresenceError(Exception):
     pass
 
 
-def to_wire(words):
-    """Chat as bytes. The original V-Chat reads cp1252, so what that can write goes out that way;
-    anything else ("Привет", emoji) goes as UTF-8. Readers can tell, see from_wire()."""
-    try:
-        data = words.encode("cp1252")
-    except UnicodeEncodeError:
-        return words.encode("utf-8", "replace")
-    if not data.isascii():
-        with contextlib.suppress(UnicodeDecodeError):
-            data.decode("utf-8")
-            return words.encode("utf-8")        # these cp1252 letters would be taken for UTF-8
-    return data
+def to_wire(words, code_page=0, cyrillic=False):
+    """Chat as bytes. The original V-Chat knows only the alphabet of its own Windows, so what fits goes out in
+    that (code_page, or 0 for Western); anything else ("Привет", emoji) goes as UTF-8. cyrillic: people here
+    write that the old way. Readers can tell, see vchatfmt/letters.py."""
+    pages = [code_page] if code_page else [letters.WESTERN] + [letters.CYRILLIC] * bool(cyrillic)
+    for page in pages:
+        data = letters.encode(words, page)
+        if data is not None and letters.read(data, code_page, cyrillic) == words:
+            return data
+    return words.encode("utf-8", "replace")
 
 
-def from_wire(data):
-    try:
-        return data.decode("utf-8")
-    except UnicodeDecodeError:
-        return data.decode("cp1252", "replace")
-
-
-def split_for_wire(words, room):
+def split_for_wire(words, room, code_page=0, cyrillic=False):
     """One line of chat as pieces of at most room bytes, parted at spaces where it can be."""
-    data = to_wire(words)
-    letters = not data.isascii() and data == words.encode("utf-8", "replace")
+    data = to_wire(words, code_page, cyrillic)
+    several = not data.isascii() and data == words.encode("utf-8", "replace")
     pieces = []
     while len(data) > room:
         end = room
-        while letters and data[end] & 0xC0 == 0x80:         # never through a letter
+        while several and data[end] & 0xC0 == 0x80:         # never through a letter
             end -= 1
         space = data.rfind(b" ", 0, end + 1)
         if space > room // 2:
@@ -143,7 +130,11 @@ def topic_world(topic):
             parts = [p for p in path.replace("\\", "/").split("/") if p]
             if parts and parts[-1].lower() == "world.adf":
                 parts.pop()
-            return parts[-1] if parts else None
+            if not parts:
+                return None
+            # Web addresses write other letters as %D0%9B; a name must not become a way elsewhere by that.
+            name = letters.read(urllib.parse.unquote_to_bytes(parts[-1]))
+            return parts[-1] if re.search(r"[\x00-\x1f/\\:]", name) else name
     return None
 
 
@@ -161,7 +152,7 @@ def _crosses(a, b, c, d):
 
 class Session:
     def __init__(self, server, port=6667, nick="agent", avatar=None, password=None, tls=False,
-                 worlds_root=None, realname="OpenVChat agent"):
+                 worlds_root=None, realname="OpenVChat agent", code_page=0):
         self.server, self.port, self.tls = server, int(port), bool(tls)
         self.nick, self.avatar, self.password = nick, avatar, password
         self.realname = realname
@@ -182,9 +173,14 @@ class Session:
         self.sent_times = collections.deque(maxlen=BURST)
         self.pace_lock = threading.Lock()      # held by whoever waits for a turn to talk
         self.send_lock = threading.Lock()      # held only while bytes go out
+        if code_page and code_page not in letters.CODE_PAGES:
+            raise PresenceError(f"there is no code page {code_page}; it is 0, 874 or 1250 to 1258")
+        self.code_page = code_page
+        self.old_cyrillic = self.new_cyrillic = False       # how Cyrillic is written here, see _heard()
         self.spelled = {}                      # names as the server spells them, by how we show them
         self.newcomers = []                    # who has not been told our avatar and place yet
         self.nick_tries = 0
+        self.refused = None                    # why the last channel would not have us
         self.reader = None
         self.error = None
 
@@ -231,7 +227,7 @@ class Session:
 
     def _show(self, data):
         """A name from the server, as text; remembers its bytes, which are what the server knows it by."""
-        name = from_wire(data)
+        name = letters.read(data, self.code_page)
         if not data.isascii():
             if len(self.spelled) > 4096:
                 self.spelled.clear()
@@ -240,6 +236,16 @@ class Session:
 
     def _spell(self, name):
         return self.spelled.get(name) or name.encode("utf-8", "replace")
+
+    def _heard(self, data):
+        """What somebody said. Remembers in which letters people here write Cyrillic, to answer in them."""
+        if letters.is_utf8(data):
+            words = data.decode("utf-8")
+            self.new_cyrillic = self.new_cyrillic or any("\u0400" <= c <= "\u04ff" for c in words)
+            return words
+        if not self.code_page and letters.looks_cyrillic(data) > 0:
+            self.old_cyrillic = True
+        return letters.read(data, self.code_page, self.old_cyrillic)
 
     def _greet_loop(self):
         """Tells newcomers our avatar and place, as V-Chat does; but when many come at once, tells the
@@ -351,7 +357,7 @@ class Session:
         if trailing is not None:
             params.append(trailing)
         command = params[0].decode("ascii", "replace").upper() if params else ""
-        return from_wire(prefix.split(b"!", 1)[0]), command, params[1:]
+        return letters.read(prefix.split(b"!", 1)[0]), command, params[1:]
 
     def _same(self, a, b):
         return a.lower() == b.lower()
@@ -368,9 +374,9 @@ class Session:
         return self._same(server, self.server)
 
     def _handle(self, line):
-        nick, command, params = self._parse(line)
+        _, command, params = self._parse(line)
         sender = line[1:].split(b" ", 1)[0].split(b"!", 1)[0] if line.startswith(b":") else b""
-        self._show(sender)
+        nick = self._show(sender)
         text = self._show
         if command == "PING":
             self.send(b"PONG :" + (params[-1] if params else b""), pace=False)
@@ -401,6 +407,7 @@ class Session:
                 with self.lock:
                     if self.channel is not None and not self._same(self.channel, channel):
                         self.members = {}          # a new channel; NAMES may already have filled this one
+                        self.old_cyrillic = self.new_cyrillic = False
                     self.channel, self.joined = channel, True
                     self.changed.notify_all()
             else:
@@ -417,7 +424,9 @@ class Session:
                         self.members.setdefault(name.lower(), Member(name))
         elif command in ("PART", "KICK") and params:
             who = text(params[1]) if command == "KICK" and len(params) > 1 else nick
-            if self._same(who, self.nick):
+            if not self._same(text(params[0]), self.channel or ""):
+                pass                                # the echo of a channel we moved on from
+            elif self._same(who, self.nick):
                 with self.lock:
                     self.joined = False
                     self.changed.notify_all()
@@ -442,14 +451,19 @@ class Session:
             self._event("renamed", who=nick, now=new)
         elif command in ("332", "TOPIC") and len(params) >= 2:
             # 332 is "<nick> <channel> :<topic>", TOPIC "<channel> :<topic>": the topic is last either way.
-            self._topic(from_wire(params[-1]))
+            self._topic(letters.read(params[-1]))
         elif command in ("PRIVMSG", "NOTICE") and len(params) >= 2:
             self._message(nick, text(params[0]), params[1], command == "NOTICE", sender)
         elif command in ("401", "404", "473", "474", "475", "471", "403"):
-            self._event("refused", text=from_wire(params[-1]) if params else command)
+            with self.lock:
+                self.refused = letters.read(params[-1]) if params else command
+                self.changed.notify_all()
+            self._event("refused", text=self.refused)
 
     def _message(self, nick, target, body, notice, sender):
         to_me = not target.startswith(("#", "&", "%", "+"))
+        if not to_me and self.channel and not self._same(target, self.channel):
+            return                                  # from the channel we are on our way out of
         member = None
         with self.lock:
             if nick.lower() in self.members:
@@ -458,8 +472,7 @@ class Session:
         if found:
             tag, data = found
             if tag == chatproto.CTCP_TAG:
-                note = chatproto.decode(data, nick=nick,
-                                        channel=target if not to_me else self.channel)
+                note = chatproto.decode(data, nick=sender, channel=self._spell(self.channel or ""))
                 if note is None:
                     return
                 if member is None:
@@ -487,7 +500,7 @@ class Session:
                 if first:
                     self._event("appeared", who=nick, **{"at": [round(note.x, 2), round(note.y, 2), round(note.z, 2)]})
             elif tag == "ACTION":
-                words = from_wire(data)
+                words = self._heard(data)
                 if words in chatproto.GESTURE_ACTIONS:
                     if member:
                         member.last_gesture = words
@@ -502,7 +515,7 @@ class Session:
                           b"\x01VERSION OpenVChat agent (V-Chat 2.0 protocol)\x01")
                 self.send(b"NOTICE " + sender + b" :" + answer)
             return
-        said = from_wire(body)
+        said = self._heard(body)
         if notice and not member:
             self._event("notice", who=nick or self.server, text=said)
         elif to_me:
@@ -547,7 +560,8 @@ class Session:
             # A .vwp avatar travels scrambled, as the client sends it (0x004184cc).
             note = chatproto.AvatarNote(self.avatar, extra=self._avatar_extra(),
                                         private=self.avatar.lower().endswith(".vwp"))
-            self._vchat(target, chatproto.encode_avatar(note, nick=self.nick, channel=self.channel))
+            self._vchat(target, chatproto.encode_avatar(note, nick=self._spell(self.nick),
+                                                        channel=self._spell(self.channel)))
         self._vchat(target, chatproto.encode_place(self.me))
 
     # ---- what an agent can do ----------------------------------------------------------------------
@@ -586,24 +600,32 @@ class Session:
             self.world = world
         self._event("world", world=world.name, text=f"the channel topic shows {world.name}")
 
-    def join(self, channel, world=None, timeout=15.0):
+    def join(self, channel, world=None, timeout=15.0, spelled=None):
+        """Goes to a channel. The old one is left once the new one lets us in. spelled: its name's bytes, when
+        a world file has them in an old alphabet."""
         if not channel.startswith(("#", "&", "%", "+")):
             channel = "#" + channel
         _word(channel, "a channel's name")
+        if spelled and not re.search(rb"[\x00-\x20,\x7f]", spelled):
+            self.spelled[channel] = spelled
         folder = world or self.resolve_world(channel)
-        self.world = worldfolder.open_world(folder) if folder else None
-        if self.joined and self.channel and not self._same(self.channel, channel):
-            self.send(b"PART " + self._spell(self.channel))
+        opened = worldfolder.open_world(folder) if folder else None
+        old, before = self.channel if self.joined else None, self.world
         with self.lock:
-            self.joined = False
+            self.refused = None
+            if world or not (old and self._same(old, channel)):
+                self.world = opened                 # its topic may name another one before we are done here
         self.send(b"JOIN " + self._spell(channel))
         deadline = time.time() + timeout
         with self.lock:
             while not (self.joined and self.channel and self._same(self.channel, channel)) \
-                    and not self.closed and time.time() < deadline:
+                    and not self.refused and not self.closed and time.time() < deadline:
                 self.changed.wait(0.5)
-            if not self.joined:
-                raise PresenceError(f"could not join {channel}")
+            if not (self.joined and self.channel and self._same(self.channel, channel)):
+                self.world = before
+                raise PresenceError(f"could not join {channel}" + (f": {self.refused}" if self.refused else ""))
+        if old and not self._same(old, channel):
+            self.send(b"PART " + self._spell(old))
         self.me = self._entry()
         self._announce()
         self._event("joined", channel=channel, world=self.world.name if self.world else None)
@@ -635,7 +657,8 @@ class Session:
         name in front of each, and the line still has to fit."""
         start = b"PRIVMSG " + self._spell(target) + b" :" + before
         room = max(100, LINE_BYTES - len(start) - len(after) - len(self._spell(self.nick)) - 77)
-        for piece in split_for_wire(words, room):
+        old_way = self.old_cyrillic and not self.new_cyrillic
+        for piece in split_for_wire(words, room, self.code_page, old_way):
             self.send(start + piece + after)
 
     def say(self, words):
@@ -751,7 +774,7 @@ class Session:
             self._event("portal", text=f"{name} leads to {link.channel} on another server, {link.server}")
             return {"portal": name, "leads_to": link.channel, "server": link.server,
                     "note": "That channel is on another server: connect there to follow it."}
-        return self.join(link.channel)
+        return self.join(link.channel, spelled=link.spelled_channel())
 
     def leave(self):
         if self.joined and self.channel:

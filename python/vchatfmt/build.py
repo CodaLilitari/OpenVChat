@@ -76,7 +76,7 @@ import re
 
 import shutil
 
-from . import gif, hotlinks, image, palette as vpalette, procedural, quantize, wdb
+from . import gif, hotlinks, image, letters, palette as vpalette, procedural, quantize, wdb
 from ._binary import FormatError
 
 PORTAL = re.compile(r"^portal\d", re.IGNORECASE)
@@ -697,8 +697,8 @@ class Builder:
             hotlinks.save(self.links, os.path.join(data, "hotlinks.txt"))
         about = self.spec.get("about")
         if about:
-            with open(os.path.join(data, "about.txt"), "w", encoding="cp1252", errors="replace", newline="\r\n") as f:
-                f.write(str(about).rstrip() + "\n")
+            with open(os.path.join(data, "about.txt"), "wb") as f:
+                f.write(letters.write("\r\n".join(str(about).rstrip().splitlines()) + "\r\n"))
         limit = int(self.spec.get("texture_size", 256))
         counts = {}
         written = []
@@ -754,8 +754,8 @@ class Builder:
             lines.append(f'<EMBED SRC="{fname}" EVENT="{ev}"{loop_attr}>')
         lines.append("</BODY></HTML>")
         if written:
-            with open(os.path.join(snd_dir, "sound.htm"), "w", encoding="ascii", errors="replace", newline="\r\n") as f:
-                f.write("\r\n".join(lines) + "\r\n")
+            with open(os.path.join(snd_dir, "sound.htm"), "wb") as f:
+                f.write(b"".join(letters.write(line) + b"\r\n" for line in lines))
         return written
 
 

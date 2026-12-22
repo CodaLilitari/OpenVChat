@@ -8,7 +8,7 @@ import bpy
 import numpy as np
 
 from . import space, textures
-from .vchatfmt import gif, hotlinks, palette as vpalette, png8, wdb
+from .vchatfmt import gif, hotlinks, letters, palette as vpalette, png8, wdb
 
 TRAILING_COPY = re.compile(r"\.\d{3}$")
 ANIM = re.compile(r"^anim\d{4}", re.IGNORECASE)
@@ -107,9 +107,8 @@ class WorldExporter:
         if v.link == "PORTAL" and v.walk_in and not PORTAL.match(name):
             self.notes.append(f"{obj.name}: walking in only works for objects named portal and a digit, "
                               f"such as portal01; clicking still works")
-        raw = name.encode("cp1252", "replace")
-        if len(raw) > 255:
-            name = raw[:255].decode("cp1252", "replace")
+        while len(letters.write(name)) > 255:
+            name = name[:-1]
         self.names[obj] = name
         return name
 
@@ -518,6 +517,7 @@ class WorldExporter:
             else:
                 link.kind = hotlinks.PORTAL
                 link.server, link.channel = v.server, v.channel
+                link.channel_bytes = bytes.fromhex(obj.get("vchat_channel_bytes", ""))
                 link.editable, link.walk_in, link.enabled, link.reach = v.editable, v.walk_in, v.enabled, v.reach
                 if v.use_destination:
                     link.destination = tuple(v.destination) + tuple(v.destination_dir)
@@ -535,8 +535,8 @@ class WorldExporter:
         self.counts["links"] = len(links)
         about = self.settings.about
         if about is not None and about.as_string().strip():
-            with open(os.path.join(data, "about.txt"), "w", encoding="cp1252", errors="replace", newline="\r\n") as f:
-                f.write(about.as_string())
+            with open(os.path.join(data, "about.txt"), "wb") as f:
+                f.write(letters.write(about.as_string().replace("\n", "\r\n")))
         palette_written = False
         source = bpy.path.abspath(self.settings.palette_file) if self.settings.palette_file else ""
         if source and os.path.isfile(source):

@@ -8,10 +8,14 @@ read() raises FormatError for such a line instead of skipping it.
     links.append(hotlinks.Hotlink("portal06", hotlinks.PORTAL, server="irc.example.org",
                                   channel="#V-ChatLobby", description="Portal to the Lobby"))
     hotlinks.save(links, "hotlinks.txt")
+
+Each field is in whatever letters it was written in (see letters.py). What it says is for people, but a
+channel's name is also an address: servers know bytes, so channel_bytes keeps it as the file has it.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import List, Optional, Tuple
 
+from . import letters
 from ._binary import FormatError
 
 WEB_LINK = "URL"
@@ -31,6 +35,12 @@ class Hotlink:
     enabled: bool = True       # portals: when off, a click only beeps
     reach: float = 10000.0     # portals: how far away a click still works
     destination: Optional[Tuple[float, float, float, float, float, float]] = None  # x, y, z, then direction
+    channel_bytes: bytes = field(default=b"", repr=False, compare=False)       # set by load()
+
+    def spelled_channel(self) -> bytes:
+        """The channel as servers know it."""
+        old = self.channel_bytes
+        return old if old and letters.read(old) == self.channel else self.channel.encode("utf-8", "replace")
 
 
 def _field(text, delimiter):
@@ -103,9 +113,20 @@ def read(text) -> List[Hotlink]:
     return links
 
 
+_NAMES = ("object", "address", "server", "channel", "description")
+
+
 def load(path) -> List[Hotlink]:
-    with open(path, "r", encoding="cp1252", newline="") as f:
-        return read(f.read())
+    # Bytes that are not ASCII stay apart from everything until the fields are: a letter of two bytes may
+    # end in one that would count as a space or the end of a line.
+    with open(path, "rb") as f:
+        links = read(f.read().decode("ascii", "surrogateescape"))
+    for link in links:
+        link.channel_bytes = link.channel.encode("ascii", "surrogateescape")
+        for name in _NAMES:
+            setattr(link, name, letters.read(getattr(link, name).encode("ascii", "surrogateescape")))
+        link.object = link.object.lower()
+    return links
 
 
 def _quote(value):
@@ -145,5 +166,13 @@ def write(links) -> str:
 
 
 def save(links, path):
-    with open(path, "w", encoding="cp1252", newline="") as f:
-        f.write(write(links))
+    def bytes_of(link):
+        # Names and descriptions as an original V-Chat can show them; addresses as today's servers want them.
+        raw = {name: getattr(link, name).encode("utf-8", "replace") for name in _NAMES}
+        raw.update(object=letters.write(link.object), description=letters.write(link.description),
+                   channel=link.spelled_channel())
+        return replace(link, **{name: data.decode("ascii", "surrogateescape") for name, data in raw.items()})
+
+    text = write(bytes_of(link) for link in links)
+    with open(path, "wb") as f:
+        f.write(text.encode("ascii", "surrogateescape"))
