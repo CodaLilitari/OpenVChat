@@ -13,6 +13,7 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 
 namespace openvchat::net {
 
@@ -45,11 +46,15 @@ void finish(Socket s, int max_ms) {
 #else
     ::shutdown(s, SHUT_WR);
 #endif
-    // Closing with unread bytes would reset the connection and take the last answer with it.
-    char ignored[4096];
-    for (int waited = 0; waited < max_ms; waited += 20) {
+    // Closing with unread bytes would reset the connection and take the last answer with it. So this reads on until
+    // the other side has closed too, or its time is up.
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = Clock::now() + std::chrono::milliseconds(max_ms);
+    char ignored[16 * 1024];
+    while (Clock::now() < deadline) {
         const int n = receive_some(s, ignored, sizeof(ignored));
-        if (n < 0 || (n == 0 && !wait(s, true, false, 20).read)) break;
+        if (n < 0) break;
+        if (n == 0) wait(s, true, false, 20);
     }
     close(s);
 }

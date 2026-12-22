@@ -284,6 +284,14 @@ class AgentPortTests(unittest.TestCase):
         self.assertEqual(self.client.do("load_world", world="//elsewhere.example/share/World")[0], 400)
         self.assertEqual(self.client.state()["world"], "Lobby")
 
+    def test_a_refusal_reaches_a_caller_that_is_still_sending(self):
+        with socket.create_connection(("127.0.0.1", self.client.port), 10) as s:
+            s.sendall(b"POST /cmd HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 400000\r\n\r\n")
+            for _ in range(8):
+                s.sendall(b" " * 50_000)
+                time.sleep(0.03)
+            self.assertEqual(s.makefile("rb").readline(), b"HTTP/1.1 413 Content Too Large\r\n")
+
     def test_a_silent_caller_does_not_hold_up_the_others(self):
         silent = [socket.create_connection(("127.0.0.1", self.client.port), 5) for _ in range(5)]
         try:
