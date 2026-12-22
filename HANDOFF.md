@@ -77,6 +77,8 @@ Andrei asked for emoji and Cyrillic. Both work in the client, its browser versio
 - **The browser version** had never been tried: its chat was below the edge of the page, letters came twice, and a file that could not be read stopped it. CI now uses it in Chrome.
 - **`vchathlp.dll` agrees** about passwords like "пароль" and "Щёлочь№1": in emulation it writes the same bytes from CP1251, and opens our files.
 
+The V-Worlds fork got languages and emoji on the same day, with code of its own; its [docs/languages.md](https://github.com/CodaLilitari/vworlds-revival-pub/blob/master/docs/languages.md) describes them.
+
 Known limits: Hebrew and Arabic run from left to right, Hindi's letters are not joined, and speech needs a voice for the language on the computer.
 
 Not yet done by hand: any of this on Windows or a Mac (CI runs the tests there and keeps pictures of the window, `window-pictures-*`), and a chat in Russian with the original `vchat20.exe` on a Russian Windows, which would settle whether it shows and sends CP1251 as expected.
