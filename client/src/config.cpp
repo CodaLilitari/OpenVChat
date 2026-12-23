@@ -166,6 +166,10 @@ ClientConfig ClientConfig::from_args(int argc, char** argv) {
     }
     if (!pin.empty()) cfg.pin_certificate(cfg.server, cfg.port, pin);
     if (cfg.nick.empty()) cfg.nick = guest_nick();
+    if (cfg.renderer == RendererMode::Classic && !cfg.exact_size && !cfg.headless) {
+        cfg.width = 884;                        // V-Chat's own
+        cfg.height = 681;
+    }
 
     // On interactive first launch, auto-detect an installed Microsoft V-Chat 2.0 folder if present.
     if (!cfg.headless && cfg.vchat_root.empty()) {

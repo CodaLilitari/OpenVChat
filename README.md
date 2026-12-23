@@ -8,6 +8,20 @@ A reverse-engineering and reimplementation project for **Microsoft V-Chat 2.0** 
 
 The programs are not signed, so Windows and macOS warn you the first time; [client/README.md](client/README.md#downloads) says what to do.
 
+![OpenVChat's Classic window: menus, toolbar, a conversation in English and Russian above the world, three avatars in an observatory, the members and one's own picture on the right](docs/images/openvchat-classic-window.png)
+
+*The Classic window. The room is our own Starlight Observatory, and the characters are made with Studio.*
+
+## What there is
+
+- **The client** has [two windows](client/README.md#two-windows), and `F2` changes between them. **Classic** looks and works like V-Chat 2.0's own ([its menus and keys](docs/classic-controls.md)). **Modern** has the world all over the window, drawn by the graphics card.
+- **[OpenVChat Studio](docs/studio.md)** builds rooms from a floor plan or in 3D, looks into existing worlds, and makes avatars pose by pose. It needs neither Blender nor V-Chat.
+- **Moon Hall** is a room made with Studio, for a first walk without any V-Chat files: **Try Moon Hall** in the folder or in the Start menu.
+- **Asset Setup** finds and checks your own V-Chat files for all of these.
+- For more: a [Blender add-on](blender/) for whole worlds, an [avatar editor in the browser](https://codalilitari.github.io/OpenVChat/avatar-editor/), and [tools for AI agents](docs/agents.md) who want to visit.
+
+The Classic window, Studio and Moon Hall came after v0.3.0 and will be in the next release. Until then: [build the client](client/README.md#build--run), and run `python tools/vchat_studio.pyw`.
+
 ## Project status
 
 **The standalone 64-bit SDL3 client (`openvchat-client`), `libvchat`, open avatar publish server, MCP agent hooks, and Blender/web content tools are built, CI-tested across Windows, Linux, macOS, and WebAssembly, and live-verified on Windows 11 Build 26300 — including full bidirectional 3D avatar, movement, gesture, chat, and whisper interoperability with the real 1998 Microsoft `vchat20.exe` (2.0.0.220) client ([docs/live-test.md](docs/live-test.md)). Phase 2 drop-in DLLs for the original 32-bit client (`vchathlp.dll`, `vchcomp.dll`, `vchpng.dll`, `chatwrap.dll`, and the `vcgfx20.dll` skeleton) are in [`src/`](src/) and await drop-in swap testing inside `vchat20.exe`.**
@@ -20,7 +34,7 @@ The programs are not signed, so Windows and macOS warn you the first time; [clie
 - **Format libraries:** [`python/vchatfmt`](python/) (pure Python) and [`libvchat`](libvchat/) (portable 64-bit C++17) read and write those formats. Every shipped world, avatar, hotlink file and palette round-trips byte for byte through both. Private-avatar `.vwp` encoding matches the original `vchathlp.dll` in emulation.
 - **Standalone 64-bit client (`openvchat-client`):** [`client/`](client/) is a 64-bit SDL3 client (Windows, Linux, macOS, and browser WebAssembly via Emscripten) that reads your own V-Chat files, plays `Sounds/sound.htm` WAV graphs, speaks V-Chat's IRC protocol (including TLS with checked certificates on port 6697, and a zero-dependency WebSocket-to-IRC gateway in [`tools/ws_irc_gateway.py`](tools/ws_irc_gateway.py)), chats [in every language, with emoji in colour](client/README.md#languages-and-emoji), also with people whose original V-Chat writes in Windows-1252 or Windows-1251, offers cross-platform TTS, screen-reader transcript, high-contrast/scaling UI and text gesture narration, and renders worlds with either a **Classic** backend (nearest sampling, `world.pal`, `.wdb` drawing qualities) or a **Modern** SDL3 GPU backend (Vulkan, Direct3D 12, Metal, MSAA, linear filtering, High-DPI, optional 32-bit HD PNG texture/avatar packs). CI builds portable zips for Windows, Linux, macOS, and WebAssembly plus a per-user Windows NSIS installer (`OpenVChat-Setup-x64.exe`).
 - **Open avatar publish server:** [`python/openvchat_avatar_server/`](python/openvchat_avatar_server/) speaks V-Chat 2.0's exact HTTP+FTP avatar publishing handshake (`Result=0..12`, LCG cookie/signature, E-hex encoding, `avatars.lst` catalog, staging/moderation, and `.png`/`.vwp` validation) alongside a modern `POST /api/publish` REST endpoint, replacing Microsoft's retired publish servers.
-- **World builder:** a [Blender add-on](blender/) opens V-Chat worlds and makes new ones. All 53 shipped worlds come back unchanged when imported and exported again.
+- **World builders:** a [Blender add-on](blender/) opens V-Chat worlds and makes new ones. All 53 shipped worlds come back unchanged when imported and exported again. [Studio](docs/studio.md) makes rooms out of simple shapes, without Blender.
 - **For AI agents:** an [MCP server](docs/agents.md) (30 tools) lets agents describe, map, check and build worlds (including domes, spheres, pyramids, rings, arches, lights, procedural textures and WAV soundscapes), generate 20-frame expressive avatars (`make_character_avatar`), join worlds over IRC, and attach directly to a running 64-bit SDL3 client (`vchat_attach_client`, `vchat_set_renderer`, `vchat_load_world`, `vchat_camera`, `vchat_screenshot`) to drive it and see what it renders in 3D. See [`examples/build_starlight_observatory.py`](examples/build_starlight_observatory.py) for an end-to-end agent-built world and avatar. V-Chat's own IRC messages for places, avatars and gestures are decoded ([docs/protocol.md](docs/protocol.md)). [HANDOFF.md](HANDOFF.md) says where things stand.
 
 Nobody else has published a V-Chat decompilation, reimplementation or symbol map as of 15 December 2026. GitHub and the web were searched; see [docs/sources.md](docs/sources.md).
@@ -110,7 +124,7 @@ A third track opens the worlds to AI agents ([docs/agents.md](docs/agents.md)):
 OpenVChat ships none of V-Chat's binaries or world/avatar data files (only documentation screenshots of live interoperability live in `docs/images/`). To point OpenVChat and all its companion tools at your own Microsoft V-Chat 2.0 installation or downloaded archives (from the MS V-Chat Museum or `archive.org`, listed in [docs/sources.md](docs/sources.md)):
 
 - **Inside `openvchat-client`**: open **World → Import / Locate V-Chat Files...** (opens automatically on first launch if no V-Chat folder is configured). Click **Auto-Detect Installed V-Chat**, **Browse V-Chat Folder...**, or **Import Installer / Archive (`.zip` / `.exe` / `.cab`)...** to extract worlds, avatars, art, sounds, and SHA-256-verified binaries into `%LOCALAPPDATA%\OpenVChat\vchat-files` (Linux: `~/.local/share/openvchat/vchat-files`; macOS: `~/Library/Application Support/OpenVChat/vchat-files`) and save the shared `openvchat.ini`.
-- **Standalone Asset Setup GUI & CLI** (bundled in releases and Start Menu as `OpenVChat Asset Setup`): run `python -m vchatfmt setup` (or `tools/vchat_setup_gui.py` / `OpenVChat-Setup-Assets.cmd`) to auto-detect, browse, or extract downloaded installers, SHA-256-verify all 8 binaries, optionally set `OPENVCHAT_ORIGINALS` on Windows, and save the shared `openvchat.ini` automatically read by `openvchat-client`, `vchatfmt`, `openvchat_mcp`, `tools/vchathlp_emu.py`, and the Blender add-on (`Edit → Preferences → Add-ons → V-Chat worlds`).
+- **Standalone Asset Setup GUI & CLI** (bundled in releases and Start Menu as `OpenVChat Asset Setup`): start `OpenVChat-Assets`, or run `python -m vchatfmt setup` (or `tools/vchat_setup_gui.py`), to auto-detect, browse, or extract downloaded installers, SHA-256-verify all 8 binaries, optionally set `OPENVCHAT_ORIGINALS` on Windows, and save the shared `openvchat.ini` automatically read by `openvchat-client`, `vchatfmt`, `openvchat_mcp`, `tools/vchathlp_emu.py`, and the Blender add-on (`Edit → Preferences → Add-ons → V-Chat worlds`).
 - **Bash binary extractor**: [`tools/extract_originals.sh`](tools/extract_originals.sh) also pulls and verifies the 8 binaries on Linux/macOS.
 
 ## Repository layout
@@ -122,9 +136,12 @@ docs/binary-notes.md         build inventory and findings
 docs/formats.md              avatar, private-avatar, gesture and world formats
 docs/tools.md                survey of Avatar Wizard, V-Chat Author and the SDK
 docs/sources.md              where each original file comes from, with SHA-256 hashes
+docs/classic-controls.md     the Classic window's menus and keys
+docs/studio.md               OpenVChat Studio, from a first room to a painted avatar
 tools/ghidra/ExportAll.java  headless Ghidra script that produced the symbol maps
 tools/extract_originals.sh   extracts and checks the V-Chat binaries from your installer
 tools/vchat_setup_gui.py     cross-platform GUI & CLI to locate/import V-Chat binaries & art into shared config
+tools/vchat_studio.pyw       OpenVChat Studio's window (its work is done by python/vchatfmt/studio.py and studio_view.py)
 tools/wdb_walk.py            walks your world.wdb files end to end, as a check on docs/formats.md
 tools/vchathlp_emu.py        runs your vchathlp.dll in a CPU emulator, to test codecs against it
 python/vchatfmt/             format library: worlds, avatars, private avatars, palettes, hotlinks
@@ -141,21 +158,21 @@ blender/tests/               its tests, including a round trip of every world yo
 tools/build_blender_addon.py builds the add-on's installable zip
 tools/ws_irc_gateway.py      zero-dependency RFC 6455 WebSocket-to-IRC/TLS gateway for the WebAssembly client
 tools/build_emoji.py         makes client/assets/emoji.bin from Twemoji and Emojibase, for new Unicode versions
-tools/package_release.py     builds portable release zips, and refuses programs that need more than a fresh computer has
-tools/installer/openvchat.nsi per-user Windows x64 NSIS installer script (OpenVChat-Setup-x64.exe)
+tools/package_release.py     puts the packages together, and refuses programs that need more than a fresh computer has
+tools/installer/openvchat.nsi per-user Windows x64 NSIS installer (OpenVChat-Setup-x64.exe), which installs what is in the zip
 src/vchathlp/                Phase 2 drop-in for vchathlp.dll (plain C, six ordinal exports)
 src/vchcomp/                 Phase 2 drop-in for vchcomp.dll (era-correct zlib 1.0.4 rebuild)
 src/vchpng/                  Phase 2 drop-in for vchpng.dll (era-correct libpng 0.95 rebuild)
 src/chatwrap/                Phase 2 chatwrap.dll: the client's 61 imports, exact mangling, plain IRC and IRCX
 src/vcgfx20/                 Phase 2 vcgfx20.dll skeleton: the original's five exports; renders nothing yet
-THIRD-PARTY-NOTICES.txt      licenses of what else is inside the downloads (SDL, Dear ImGui, Twemoji, Emojibase, zlib, OpenSSL)
+THIRD-PARTY-NOTICES.txt      licenses of what else is inside the downloads (SDL, Dear ImGui, Twemoji, Emojibase, zlib, OpenSSL, Python)
 libvchat/                    Portable 64-bit C++17 format and IRC protocol library (CMake, Windows/Linux/macOS/Wasm)
 client/                      64-bit SDL3 standalone client (openvchat-client: Classic + Modern SDL3 GPU renderers, sound.htm WAV audio, Dear ImGui UI, TTS/accessibility, Emscripten web build, loopback agent bridge)
 ```
 
 ## Related: V-Worlds
 
-V-Worlds, the Virtual Worlds Group's later platform, does not need a decompilation. Microsoft released its 1.5 source in February 2000 under the Microsoft Research Source License. cmoski's [VWorlds Revival](https://github.com/cmoski/vworlds-revival-pub) builds that source on Visual Studio 2022. That license requires changes to the V-Worlds code to stay under its own non-commercial terms. None of that code is part of OpenVChat.
+V-Worlds, the Virtual Worlds Group's later platform, does not need a decompilation. Microsoft released its 1.5 source in February 2000 under the Microsoft Research Source License. cmoski's [VWorlds Revival](https://github.com/cmoski/vworlds-revival-pub) builds that source on Visual Studio 2022. That license requires changes to the V-Worlds code to stay under its own non-commercial terms. None of that code is part of OpenVChat. Two sibling projects work on it: [our fork](https://github.com/CodaLilitari/vworlds-revival-pub) of the revival, and [OpenVWorlds](https://github.com/CodaLilitari/OpenVWorlds), which begins again in Rust.
 
 One part of the V-Worlds source does concern V-Chat: `vwgcache/readwdb.cpp` reads V-Chat's `.wdb` world files (same `WDBV` stamp, version 4). OpenVChat's description of the format was written from V-Chat's own binaries and only compared with that reader; see [docs/formats.md](docs/formats.md#worldwdb).
 

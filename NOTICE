@@ -31,6 +31,11 @@ OpenVChat is developed by Andrei Kiralv with AI collaborators, credited by name:
     packaging, live Windows 11 bidirectional interoperability verification
     against stock V-Chat 2.0, and documentation
 
+  Coda (Codex Lily, OpenAI) — the Classic window, reconstructed from the
+    running V-Chat 2.0.0.220 and checked against it, with further fixes to
+    the client, OpenVChat Studio and its sample room Moon Hall, repairs to
+    Asset Setup, packaging, the uninstaller, tests and guides
+
 These credits are attribution notices under Section 4(d) of the Apache License,
 Version 2.0, and are covered by the OpenVChat AI Attribution Addendum
 (LICENSE-ADDENDUM.md).

@@ -166,6 +166,11 @@ void ClientApp::refresh_world_list() {
 void ClientApp::refresh_asset_inventory() {
     asset_setup_.inventory = scan_vchat_assets(cfg_.vchat_root, cfg_.vchat_binaries_dir);
     asset_setup_.open_on_start = (!cfg_.headless && cfg_.vchat_root.empty() && !scene_.loaded());
+    // The downloads bring a room of our own, for people who have no V-Chat files yet.
+    const char* here = SDL_GetBasePath();
+    const auto room = std::filesystem::path(here ? here : "") / "Demo" / "Worlds" / "Moon Hall";
+    std::error_code ec;
+    asset_setup_.demo_world = here && std::filesystem::is_directory(room, ec) ? room.string() : std::string();
 }
 
 void ClientApp::persist_config_if_interactive() {

@@ -2,9 +2,11 @@
 
 Use Studio to build a walkable room, check an existing world or make an avatar. The starter uses original generated art and sounds. You can work offline without a Microsoft V-Chat installation, an agent or Blender.
 
-Open **OpenVChat-Studio.exe** in the Windows package. **Try Moon Hall.cmd** opens the sample room directly in the client. Its editable plan is in `Demo/Worlds/Moon Hall/studio.json`.
+Open **OpenVChat-Studio.exe** in the Windows package, or **OpenVChat Studio** in the Start menu. **Try Moon Hall** opens the sample room directly in the client. Its editable plan is in `Demo/Worlds/Moon Hall/studio.json`.
 
-From a source checkout or a desktop archive with the scripts, run `python tools/vchat_studio.pyw` with Python 3.10 or later and Tk 8.6. On Linux and macOS the command may be `python3`. On Windows you can also double-click the `.pyw` file if Python is associated with it.
+In the Linux and Mac packages, start `openvchat-studio.sh`; from a source checkout, run `python tools/vchat_studio.pyw`. Both need Python 3.10 or later with Tk 8.6 (`sudo apt install python3-tk` on Debian and Ubuntu).
+
+![Studio's 3D view of Moon Hall with the arch selected](images/openvchat-studio.png)
 
 ## Build a first room
 
@@ -117,7 +119,7 @@ Try this exercise with the six starter objects in Moon Hall. Use a fresh data fo
 
 1. Name the room **Tidal Garden**, select **Gallery** and keep sounds enabled. Add a **Block** near the center. Try dragging it, undoing the move and redoing it.
 2. Set X to `-0.54`, Z to `-3.2`, Y to `1.95` and Turn to `38`. Set width, height and depth to `0.65` each. Clear **Block movement** and pick a mint green color (RGB 71, 239, 182). Choose **Apply changes**.
-3. **Build world** in the new `Worlds` folder. Choose **Open in 3D**. From the entry the block should appear left of center near the top of the arch's pillars. Classic palette colors can shift toward cyan. Back in Studio, reopen `Worlds/Tidal Garden/studio.json` and select the block to check its settings.
+3. **Build world** in the new `Worlds` folder. Choose **Open in 3D**. From the entry the block should appear left of center near the top of the arch's pillars. Back in Studio, reopen `Worlds/Tidal Garden/studio.json` and select the block to check its settings.
 4. In **Avatar**, choose **Orb**. For the Sorrel costume, use burgundy for Cloak (`#792d44`), dark red for Hair (`#481827`), gold for Trim (`#fdad5c`) and mint for Glow (`#78edba`). Leave the other colors at their defaults. Choose **Create character**, play **Wave** and save as `Shared/Avatars/Sorrel.png`.
 5. Choose **Avatar project → Save as** and save `Sorrel.avatar.json`. Reopen the project and play **Wave** again. Choose **Use a PNG or GIF** to check the exported strip separately.
 

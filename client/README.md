@@ -14,11 +14,22 @@ Standalone 64-bit multi-platform V-Chat 2.0 client built on `libvchat` and SDL3 
 
 The programs are not signed. Windows SmartScreen says so once: **More info**, then **Run anyway**. macOS refuses until you allow it under **System Settings → Privacy & Security**, or run `xattr -d com.apple.quarantine openvchat-client`.
 
+Beside the client there is:
+
+| | On Windows | On Linux and Mac |
+| --- | --- | --- |
+| A first walk, in a room of our own | **Try Moon Hall** | `try-moon-hall.sh` |
+| [OpenVChat Studio](../docs/studio.md), for rooms and avatars | **OpenVChat-Studio.exe** | `openvchat-studio.sh`, needs Python with Tk |
+| Setup of your own V-Chat files | **OpenVChat-Assets.exe** | `openvchat-assets.sh`, needs Python with Tk |
+| The Classic window from the start | **OpenVChat Classic** | `openvchat-client --renderer classic` |
+
+The Windows installer puts the same into `%LOCALAPPDATA%\OpenVChat` and the Start menu. An update leaves your changes to Moon Hall alone, and the uninstaller removes only what is still as it was installed: your settings, your V-Chat files and whatever you changed stay.
+
 ## Two windows
 
 `F2` changes between them, and so does `--renderer classic` or `modern`.
 
-- **Classic** looks and works like the [window of V-Chat 2.0](../docs/images/vchat20-interop-duggan-wave.png): its menus and shortcuts, its toolbar, the conversation above the world, members and your own picture on the right. [Classic controls](../docs/classic-controls.md) describes it. If you have the original program, version 2.0.0.220, its own toolbar pictures are used: they are read from your copy, which is not started. OpenVChat brings none of Microsoft's files; without them, and in high contrast, it draws its own.
+- **Classic** looks and works like the [window of V-Chat 2.0](../docs/images/vchat20-interop-duggan-wave.png): its menus and shortcuts, its toolbar, the conversation above the world, members and your own picture on the right. [Classic controls](../docs/classic-controls.md) describes it. If you have the original program, version 2.0.0.220, its own toolbar pictures are used: they are read from your copy, which is not started. OpenVChat brings none of Microsoft's files; without them, and in high contrast, it draws its own. Started like this, the window is as large as V-Chat's was, 884 × 681, or more on a screen with small pixels.
 - **Modern** has the world all over the window, drawn by the graphics card, with panels for chat, members and portals over it.
 
 ## Architecture
@@ -55,6 +66,7 @@ The tests beside the client:
 - `client/tests/test_two_clients_miniircd.py <client>`: two of them in one room (`pip install miniircd`).
 - `client/tests/test_classic_chat.py <test_classic_ui>`: the Classic window in a room with other people.
 - `client/tests/test_classic_art.py <test_classic_ui> <V-Chat folder>`: the original's toolbar, for those who have it.
+- `client/tests/test_package.py <zip>`: unpacks a download and uses what is in it.
 - `client/tests/test_web_client.py <folder of the browser build>`: the browser version in Chrome (`pip install playwright`).
 
 ## Connecting
@@ -130,8 +142,9 @@ After a click on a panel, the arrows, `PageUp`, `PageDown` and `Tab` move about 
 
 ## V-Chat 2.0 Files Setup GUI (Shared Across All OpenVChat Tools)
 
-On first interactive launch (or anytime via **World → Import / Locate V-Chat Files...**), `openvchat-client` opens the **V-Chat 2.0 Files Setup** window:
+On first interactive launch (or anytime via **World → Import / Locate V-Chat Files...**, in the Classic window **File → V-Chat files...**), `openvchat-client` opens the **V-Chat 2.0 Files Setup** window:
 
+- **Visit Moon Hall**: a room of our own that came with the download, for a look around before you have any V-Chat files.
 - **Auto-Detect Installed V-Chat**: checks Windows Registry `App Paths\vchat20.exe`, standard Program Files paths, and Wine prefixes.
 - **Browse V-Chat Folder...** / **Import Installer / Archive (`.zip` / `.exe` / `.cab`)...**: uses native OS file/folder dialogs (`SDL_ShowOpenFolderDialog` / `SDL_ShowOpenFileDialog`) to link an installed V-Chat folder or extract downloaded installers (`Microsoft V-Chat 2.0 Suite Setup.zip`, `2.0.0.220 vchat2L.exe`, `Vchat releases worlds and files.zip`, etc.), SHA-256-verifying all 8 core binaries against `docs/sources.md`.
-- **Shared configuration**: saves `vchat_root` and `vchat_binaries_dir` to `%LOCALAPPDATA%\OpenVChat\openvchat.ini` (Windows), `~/Library/Application Support/OpenVChat/openvchat.ini` (macOS), or `~/.config/openvchat/openvchat.ini` (Linux), automatically picked up by `vchatfmt`, `openvchat_mcp`, `tools/vchathlp_emu.py`, and the Blender add-on. You can also launch the standalone setup GUI via `OpenVChat-Setup-Assets.cmd` or `python -m vchatfmt setup`.
+- **Shared configuration**: saves `vchat_root` and `vchat_binaries_dir` to `%LOCALAPPDATA%\OpenVChat\openvchat.ini` (Windows), `~/Library/Application Support/OpenVChat/openvchat.ini` (macOS), or `~/.config/openvchat/openvchat.ini` (Linux), automatically picked up by `vchatfmt`, `openvchat_mcp`, `tools/vchathlp_emu.py`, and the Blender add-on. The standalone setup GUI, `OpenVChat-Assets` or `python -m vchatfmt setup`, does the same.

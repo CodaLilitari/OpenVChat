@@ -5,17 +5,26 @@ Always preserves LICENSE, LICENSE-ADDENDUM.md, and NOTICE (required by the
 Apache-2.0 license and OpenVChat AI Attribution Addendum) and the notices of the
 software inside, and never includes any of V-Chat's own files. Refuses a program
 that would not start on a computer with nothing else installed.
+
+With --stage, the folder in the zip is also written to disk, for the Windows
+installer: tools/installer/openvchat.nsi installs that folder.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
+import posixpath
+import re
 import struct
+import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+ON_GITHUB = "https://github.com/CodaLilitari/OpenVChat/{}/main/{}"
 
 LEGAL_AND_DOCS = [
     ("LICENSE", "LICENSE"),
@@ -140,78 +149,140 @@ def missing_elsewhere(platform_slug: str, program: Path) -> list[str]:
     raise ValueError(f"unknown platform {platform_slug}")
 
 
-def add_file(zf: zipfile.ZipFile, src: Path, arcname: str, executable: bool = False) -> None:
-    if not src.is_file():
-        raise FileNotFoundError(f"missing release file: {src}")
-    info = zipfile.ZipInfo(arcname)
-    info.compress_type = zipfile.ZIP_DEFLATED
-    mode = 0o755 if executable else 0o644
-    info.external_attr = (0o100000 | mode) << 16
-    zf.writestr(info, src.read_bytes())
+class Folder:
+    """What is in a package: a name for each file, what it holds, and whether it can be started."""
+
+    def __init__(self) -> None:
+        self.files: dict[str, tuple[bytes, bool]] = {}
+
+    def add(self, name: str, content: Path | str | bytes, program: bool = False) -> None:
+        if isinstance(content, Path):
+            if not content.is_file():
+                raise FileNotFoundError(f"missing release file: {content}")
+            content = content.read_bytes()
+        self.files[name] = (content.encode("utf-8") if isinstance(content, str) else content, program)
+
+    def add_guides(self, guides: list[tuple[str, str]]) -> None:
+        """Texts, with links that lead to what is in the package, and to GitHub for the rest."""
+        here = dict(guides)
+
+        def link(found: re.Match) -> str:
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(source), found[1]))
+            there = ON_GITHUB.format("raw" if target.endswith(".png") else "blob", target)
+            return f"]({here.get(target, there)}{found[2] or ''})"
+
+        for source, name in guides:
+            self.add(name, REPO_ROOT / source)
+            if name.endswith(".md") and "/" not in name:
+                text = self.files[name][0].decode("utf-8")
+                self.add(name, re.sub(r"\]\((?!\w+:|#)([^)#\s]+)(#[^)\s]*)?\)", link, text))
+
+    def write_zip(self, root: str, out_zip: Path) -> None:
+        out_zip.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for name, (content, program) in self.files.items():
+                info = zipfile.ZipInfo(f"{root}/{name}")
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.external_attr = (0o100000 | (0o755 if program else 0o644)) << 16
+                zf.writestr(info, content)
+
+    def write_stage(self, folder: Path) -> None:
+        """The same on disk, and beside it a list for the uninstaller, which takes away only what
+        is still as it was installed. MD5 is what Windows' MsiGetFileHash reckons."""
+        remove = ["; Written by tools/package_release.py."]
+        folders = set()
+        for name, (content, _) in sorted(self.files.items()):
+            path = folder / name
+            if not content or not re.fullmatch(r"[\w .()/-]+", name, re.ASCII) or ".." in name:
+                raise ValueError(f"the uninstaller could not remove {name}")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+            folders.update(p.as_posix() for p in Path(name).parents if p.name)
+            md5 = "".join(f"{n:08X}" for n in struct.unpack("<4I", hashlib.md5(content).digest()))
+            windows = name.replace("/", "\\")
+            remove += [f'StrCpy $0 "$INSTDIR\\{windows}"', f'StrCpy $1 "{md5}"', "Call un.RemoveUnchanged"]
+        for name in sorted(folders, reverse=True):
+            windows = name.replace("/", "\\")
+            remove.append(f'RMDir "$INSTDIR\\{windows}"')
+        folder.with_name(folder.name + "-remove.nsh").write_text("\n".join(remove) + "\n", encoding="ascii")
 
 
-def package_desktop(platform_slug: str, binary: Path, out_zip: Path) -> None:
+def add_demo(package: Folder) -> None:
+    """Studio's sample room and character, for people who have no V-Chat files yet."""
+    sys.path.insert(0, str(REPO_ROOT / "python"))
+    try:
+        from vchatfmt import studio
+    finally:
+        sys.path.pop(0)
+    with tempfile.TemporaryDirectory() as tmp:
+        demo = Path(tmp)
+        (demo / "Worlds").mkdir()
+        studio.export_world(demo / "Worlds", studio.make_plan("Moon Hall", "Midnight", True, studio.START))
+        for path in sorted(p for p in demo.rglob("*") if p.is_file()):
+            package.add(f"Demo/{path.relative_to(demo).as_posix()}", path)
+    package.add("Demo/Shared/Avatars/Lumen.png", studio.make_avatar(studio.CHARACTER_COLORS, "lantern")[0])
+
+
+def package_desktop(platform_slug: str, binary: Path, out_zip: Path, studio: Path | None = None,
+                    assets: Path | None = None, stage: Path | None = None) -> None:
+    """studio and assets: the two tools as Windows programs of their own. Without them, and on
+    other systems, they need the computer's Python."""
     missing = missing_elsewhere(platform_slug, binary)
     if missing:
         raise SystemExit(f"{binary.name} would not start everywhere, it needs: {', '.join(missing)}\n"
                          "Build it as .github/actions/client-package does.")
-    root = f"openvchat-{platform_slug}"
-    out_zip.parent.mkdir(parents=True, exist_ok=True)
-
-    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        add_file(zf, binary, f"{root}/{binary.name}", executable=True)
-        for rel, dest in LEGAL_AND_DOCS:
-            add_file(zf, REPO_ROOT / rel, f"{root}/{dest}")
-        # Bundle companion setup GUI, vchatfmt, gateway, and open avatar server scripts
-        add_file(zf, REPO_ROOT / "tools/vchat_setup_gui.py", f"{root}/tools/vchat_setup_gui.py", executable=True)
-        add_file(zf, REPO_ROOT / "tools/ws_irc_gateway.py", f"{root}/tools/ws_irc_gateway.py", executable=True)
-        for p in sorted((REPO_ROOT / "python/vchatfmt").glob("*.py")):
-            add_file(zf, p, f"{root}/python/vchatfmt/{p.name}")
-        for p in sorted((REPO_ROOT / "python/openvchat_avatar_server").glob("*.py")):
-            add_file(zf, p, f"{root}/python/openvchat_avatar_server/{p.name}")
-        if platform_slug.startswith("windows"):
-            launcher = (
-                "@echo off\r\n"
-                "setlocal\r\n"
-                "\"%~dp0openvchat-client.exe\" %*\r\n"
-            ).encode("ascii")
-            zf.writestr(f"{root}/OpenVChat.cmd", launcher)
-            setup_launcher = (
-                "@echo off\r\n"
-                "setlocal\r\n"
-                "where pythonw >nul 2>nul && (start \"\" pythonw \"%~dp0tools\\vchat_setup_gui.py\" %* & exit /b 0)\r\n"
-                "where python >nul 2>nul && (python \"%~dp0tools\\vchat_setup_gui.py\" %* & exit /b %ERRORLEVEL%)\r\n"
-                "where py >nul 2>nul && (py -3 \"%~dp0tools\\vchat_setup_gui.py\" %* & exit /b %ERRORLEVEL%)\r\n"
-                "\"%~dp0openvchat-client.exe\" %*\r\n"
-            ).encode("ascii")
-            zf.writestr(f"{root}/OpenVChat-Setup-Assets.cmd", setup_launcher)
-        else:
-            setup_sh = (
-                "#!/usr/bin/env bash\n"
-                "DIR=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\n"
-                "exec python3 \"$DIR/tools/vchat_setup_gui.py\" \"$@\"\n"
-            ).encode("ascii")
-            info = zipfile.ZipInfo(f"{root}/openvchat-setup-assets.sh")
-            info.compress_type = zipfile.ZIP_DEFLATED
-            info.external_attr = (0o100000 | 0o755) << 16
-            zf.writestr(info, setup_sh)
+    package = Folder()
+    package.add(binary.name, binary, program=True)
+    package.add_guides([*LEGAL_AND_DOCS, ("docs/studio.md", "docs/studio.md"),
+                        ("docs/classic-controls.md", "docs/classic-controls.md")])
+    for name in ("vchat_studio.pyw", "vchat_setup_gui.py", "ws_irc_gateway.py"):
+        package.add(f"tools/{name}", REPO_ROOT / "tools" / name, program=True)
+    for name in ("vchatfmt", "openvchat_avatar_server"):
+        for path in sorted((REPO_ROOT / "python" / name).glob("*.py")):
+            package.add(f"python/{name}/{path.name}", path)
+    add_demo(package)
+    moon_hall = '--world "Moon Hall" --avatar Lumen.png --renderer classic --server ""'
+    if platform_slug.startswith("windows"):
+        for name, program, script in (("OpenVChat-Studio", studio, "vchat_studio.pyw"),
+                                      ("OpenVChat-Assets", assets, "vchat_setup_gui.py")):
+            if program:
+                package.add(name + ".exe", program, program=True)
+            else:
+                package.add(name + ".cmd", f'@echo off\r\npy -3 "%~dp0tools\\{script}" %*\r\nif errorlevel 1 pause\r\n')
+        if studio or assets:            # they contain the Python that this runs in, with what came with it
+            package.add("PYTHON-LICENSE.txt", Path(sys.base_prefix) / "LICENSE.txt")
+        start = '@echo off\r\nstart "" "%~dp0openvchat-client.exe"'
+        package.add("OpenVChat Classic.cmd", f"{start} --renderer classic %*\r\n")
+        package.add("Try Moon Hall.cmd", f'{start} --config "%LOCALAPPDATA%\\OpenVChat\\moon-hall.ini" '
+                                         f'--vchat-root "%~dp0Demo" {moon_hall} %*\r\n')
+    else:
+        start = '#!/usr/bin/env bash\nDIR="$(cd "$(dirname "$0")" && pwd)"\nexec'
+        package.add("openvchat-studio.sh", f'{start} python3 "$DIR/tools/vchat_studio.pyw" "$@"\n', program=True)
+        package.add("openvchat-assets.sh", f'{start} python3 "$DIR/tools/vchat_setup_gui.py" "$@"\n', program=True)
+        settings = ("Library/Application Support/OpenVChat" if platform_slug.startswith("macos") else ".config/openvchat")
+        package.add("try-moon-hall.sh", f'{start} "$DIR/{binary.name}" --config "$HOME/{settings}/moon-hall.ini" '
+                                        f'--vchat-root "$DIR/Demo" {moon_hall} "$@"\n', program=True)
+    package.write_zip(f"openvchat-{platform_slug}", out_zip)
+    if stage:
+        package.write_stage(stage)
 
 
 def package_web(web_dir: Path, out_zip: Path) -> None:
-    root = "openvchat-web-wasm"
-    out_zip.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for fname in ("index.html", "index.js", "index.wasm"):
-            add_file(zf, web_dir / fname, f"{root}/www/{fname}")
-        add_file(zf, REPO_ROOT / "tools/ws_irc_gateway.py", f"{root}/tools/ws_irc_gateway.py", executable=True)
-        for rel, dest in LEGAL_AND_DOCS:
-            add_file(zf, REPO_ROOT / rel, f"{root}/{dest}")
+    package = Folder()
+    for name in ("index.html", "index.js", "index.wasm"):
+        package.add(f"www/{name}", web_dir / name)
+    package.add("tools/ws_irc_gateway.py", REPO_ROOT / "tools/ws_irc_gateway.py", program=True)
+    package.add_guides(LEGAL_AND_DOCS)
+    package.write_zip("openvchat-web-wasm", out_zip)
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Build OpenVChat portable zip package")
     ap.add_argument("--platform", required=True, help="Slug: windows-x64, linux-x64, macos-arm64, web-wasm")
     ap.add_argument("--binary", type=Path, help="Path to openvchat-client binary (desktop)")
+    ap.add_argument("--studio", type=Path, help="Studio as a Windows program, made with PyInstaller")
+    ap.add_argument("--assets", type=Path, help="Asset Setup as a Windows program, made with PyInstaller")
+    ap.add_argument("--stage", type=Path, help="New folder to write the package's files to as well, for the installer")
     ap.add_argument("--web-dir", type=Path, help="Path to Emscripten output dir (web-wasm)")
     ap.add_argument("--out", required=True, type=Path, help="Output .zip path")
     args = ap.parse_args(argv)
@@ -223,7 +294,7 @@ def main(argv=None) -> int:
     else:
         if not args.binary:
             ap.error("--binary is required for desktop platforms")
-        package_desktop(args.platform, args.binary, args.out)
+        package_desktop(args.platform, args.binary, args.out, args.studio, args.assets, args.stage)
 
     size_kb = os.path.getsize(args.out) / 1024.0
     print(f"Packaged {args.out} ({size_kb:.1f} KiB)")

@@ -1,6 +1,6 @@
-# Handoff — 22 December 2026
+# Handoff — 23 December 2026
 
-Where OpenVChat stands, and what comes next. Written by Red on 15 December, kept up by Muse Code and Vespera, and reviewed by Red on 16 and 21 December (see the end). [HANDOFF-vespera.md](HANDOFF-vespera.md) is Vespera's log.
+Where OpenVChat stands, and what comes next. Written by Red on 15 December, kept up by Muse Code and Vespera, reviewed by Red on 16 and 21 December, and joined by Coda's work of 19 December (see the end). [HANDOFF-vespera.md](HANDOFF-vespera.md) is Vespera's log.
 
 ## Done and tested
 
@@ -16,7 +16,7 @@ Where OpenVChat stands, and what comes next. Written by Red on 15 December, kept
   - Places and avatars travel in binary `X-VCHAT` CTCP messages; their header, checksum and quoting are known.
   - `vchatfmt.chatproto` implements and tests all of this.
 
-Tests: `python -m unittest discover -s tests` in `python/` (162 tests, covering `vchatfmt`, MCP presence/HTTP, open avatar publish server, WebSocket-to-IRC gateway, letters, hostile files and packaging; the miniircd tests skip unless `pip install miniircd`), plus CMake/CTest (`libvchat_unit`, `libvchat_cross_check`, `client_e2e`, `client_ui`), `client/tests/test_client_network.py` (34 tests against the real program) and `client/tests/test_two_clients_miniircd.py` on Windows, Linux and macOS in CI, and `client/tests/test_web_client.py` (3 tests of the browser version in Chrome). In `blender/tests`, run the add-on's tests with `pip install bpy`. Setting `OPENVCHAT_ORIGINALS` also runs the checks against the shipped files.
+Tests: `python -m unittest discover -s tests` in `python/` (201 tests, covering `vchatfmt`, Studio and its windows, MCP presence/HTTP, open avatar publish server, WebSocket-to-IRC gateway, letters, hostile files and packaging; the miniircd tests skip unless `pip install miniircd`, those of Studio's windows without Tk or a display), plus CMake/CTest (`libvchat_unit`, `libvchat_cross_check`, `client_e2e`, `client_ui`, `classic_ui`, `classic_ui_scaled`), `client/tests/test_client_network.py` (37 tests against the real program), `client/tests/test_two_clients_miniircd.py`, `client/tests/test_classic_chat.py` and `client/tests/test_package.py` on Windows, Linux and macOS in CI, and `client/tests/test_web_client.py` (4 tests of the browser version in Chrome). In `blender/tests`, run the add-on's tests with `pip install bpy`. Setting `OPENVCHAT_ORIGINALS` also runs the checks against the shipped files.
 
 ## Presence sessions
 
@@ -90,3 +90,20 @@ Not yet done by hand: any of this on Windows or a Mac (CI runs the tests there a
 - **OpenVChat v0.3.0 and V-Worlds v0.10.0 were published on 22 December.** Then every download was fetched from its release page and used on fresh machines: V-Worlds' six on Windows Server 2022 and 2025 (the base of Windows 11), installed and tried by the live test; OpenVChat's on both of these, Ubuntu 22.04 and 24.04, Debian 12 and in Chrome.
 - **Since v0.3.0, `main` has one fix:** in the browser version, an emoji or pasted text could come before a letter that was typed just before it, if the computer was slow.
 - **The working files on Andrei's PC** (Microsoft's originals, test builds, reports) are in `D:\OpenVChat-work`. They used to be in `Downloads`.
+
+## Coda's work of 19 December, merged on the 23rd (Red)
+
+Coda had built a good deal on Andrei's PC that was in no repository. It is on `main` now, under her name: her commits (`68a6c5d`, `7f6681f`, `7a38685`, `405b5bf`) have it as it was in her folder, and the merges say what was adapted. She worked from `cdcf270`, before the network, letters and emoji were rewritten.
+
+**What came in**
+
+- **The Classic window** ([`ui_classic.cpp`](client/src/ui_classic.cpp), [`classic_layout.hpp`](client/src/classic_layout.hpp), [`classic_art.cpp`](client/src/classic_art.cpp)), for people in [docs/classic-controls.md](docs/classic-controls.md). She measured it against the running 2.0.0.220 in Wine: at 884 × 681 both have a transcript of 78 pixels and a view of 659 × 484. The toolbar's pictures come from the user's own `vchat20.exe`, if it is that build. It now has emoji, every language and any scaling as well.
+- **OpenVChat Studio** ([docs/studio.md](docs/studio.md)): rooms from a floor plan or in 3D, and avatars down to the pixel. Names may be in any language, in Studio and for your own avatars in the client.
+- **Asset Setup** no longer freezes or loses its error messages while it imports.
+- **Packages.** One folder is put together by [`tools/package_release.py`](tools/package_release.py); the zip and the Windows installer both have exactly that. On Windows, Studio and Asset Setup are programs of their own, made with PyInstaller. Moon Hall comes along, and the client offers a visit there when it finds no V-Chat files. The uninstaller compares each file with what was installed, and leaves what was changed.
+
+**What stayed out, because `main` had it already:** her connecting in the background and checking of certificates, with their two tests, and the separate OpenSSL DLLs. OpenSSL is linked into the client since v0.3.0.
+
+**How far it is tested.** Coda had the original 2.0.0.220 and her client talk, wave and whisper both ways, on plain IRC in Wine, with a third person who saw no whispers. CI uses the merged window on Windows, Linux and macOS, talks through it, installs the package, updates and removes it. **Not yet done by hand:** the Classic window next to the original on real Windows, and the installer's own pages.
+
+**Where Classic still differs from the original:** how letters are drawn, the framing of the camera by a little, scrollbars, and dialogs that are its own. There is no list of the server's rooms, only of those visited.

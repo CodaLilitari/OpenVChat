@@ -33,6 +33,7 @@ struct AssetSetupUiState {
     bool needs_inno_launcher = false;
     std::string installer_to_launch;
     std::string status_message;
+    std::string demo_world;             // a world that came with this program, if one did
     AssetInventory inventory;
 };
 

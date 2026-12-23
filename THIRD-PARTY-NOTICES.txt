@@ -5,6 +5,12 @@ The programs in OpenVChat's downloads contain the software below, each under its
 OpenVChat's own code is under LICENSE, LICENSE-ADDENDUM.md and NOTICE. None of V-Chat's own files
 are part of any download.
 
+In the Windows download, OpenVChat-Studio.exe and OpenVChat-Assets.exe contain Python
+(https://www.python.org) and the libraries that come with it, Tcl/Tk among them: their licenses are in
+PYTHON-LICENSE.txt. They are made with PyInstaller (https://pyinstaller.org). Its bootloader is under
+the GNU General Public License, version 2 or later, with an exception that lets programs made with it
+be distributed under any license, and its run-time hooks are under the Apache License 2.0.
+
 
 ==================================================================================================
 SDL 3 (https://www.libsdl.org)

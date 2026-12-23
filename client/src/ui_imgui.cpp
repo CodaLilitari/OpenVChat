@@ -654,6 +654,14 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
                 "Microsoft V-Chat 2.0 installation or import a downloaded archive (.zip / .exe / .cab). "
                 "The saved folder is shared automatically with openvchat-client, vchatfmt, the MCP "
                 "agent server, and the Blender world add-on.");
+            if (!asset_setup.demo_world.empty()) {
+                if (ImGui::Button("Visit Moon Hall") && cb.on_open_world) {
+                    cb.on_open_world(asset_setup.demo_world);
+                    show_asset_setup_ = false;
+                }
+                ImGui::SameLine();
+                ImGui::TextDisabled("a room of our own, if you have no V-Chat files yet");
+            }
             ImGui::Separator();
 
             ImGui::Text("1. Download Original V-Chat 2.0 Files (opens in your web browser):");

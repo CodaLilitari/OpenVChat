@@ -9,11 +9,16 @@ import subprocess
 import sys
 import tempfile
 import time
-import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
-from tkinter import colorchooser, filedialog, messagebox, ttk
+
+try:
+    import tkinter as tk
+    from tkinter import colorchooser, filedialog, messagebox, ttk
+except ImportError:
+    sys.exit("OpenVChat Studio needs Tk, which this Python was installed without. On Debian and Ubuntu:\n"
+             "    sudo apt install python3-tk")
 
 FROZEN = getattr(sys, "frozen", False)
 BASE = Path(sys.executable).parent if FROZEN else Path(__file__).resolve().parents[1]
@@ -87,7 +92,7 @@ def start_avatar_preview(client, plan, png):
         worlds.mkdir()
         studio.export_world(worlds, dict(plan, name="Studio Preview"))
         process = subprocess.Popen(
-            [str(client.resolve()), "--renderer", "classic", "--width", "884", "--height", "681",
+            [str(client.resolve()), "--renderer", "classic",
              "--config", str(root / "preview.ini"), "--vchat-root", str(root),
              "--world", "Studio Preview", "--avatar", "Studio.png", "--server", ""],
             cwd=root, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

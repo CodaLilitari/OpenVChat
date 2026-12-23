@@ -44,7 +44,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: window-pictures-${{ matrix.slug }}
-          path: build/client/pictures/*.bmp
+          path: build/client/pictures
           if-no-files-found: ignore
 
   python-tests:

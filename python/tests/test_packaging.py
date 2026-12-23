@@ -1,5 +1,6 @@
 """The packager refuses programs that would not start on a computer with nothing else installed."""
 
+import re
 import struct
 import sys
 import tempfile
@@ -110,9 +111,35 @@ class Packaging(unittest.TestCase):
         package_release.package_desktop("linux-x64", program, out)
         with zipfile.ZipFile(out) as z:
             names = {n.split("/", 1)[1]: z.getinfo(n) for n in z.namelist()}
-        for wanted in ("LICENSE", "LICENSE-ADDENDUM.md", "NOTICE", "THIRD-PARTY-NOTICES.txt", "openvchat-client"):
+            readme = z.read("openvchat-linux-x64/CLIENT-README.md").decode("utf-8")
+        for wanted in ("LICENSE", "LICENSE-ADDENDUM.md", "NOTICE", "THIRD-PARTY-NOTICES.txt", "openvchat-client",
+                       "Demo/Worlds/Moon Hall/Data/world.wdb", "Demo/Shared/Avatars/Lumen.png"):
             self.assertIn(wanted, names)
-        self.assertEqual(names["openvchat-client"].external_attr >> 16 & 0o111, 0o111)
+        for name in ("openvchat-client", "try-moon-hall.sh", "openvchat-studio.sh"):
+            self.assertEqual(names[name].external_attr >> 16 & 0o111, 0o111)
+        # Links lead to what is there, or to GitHub.
+        for link in re.findall(r"\]\(([^)#]+)", readme):
+            self.assertTrue(link in names or link.startswith("https://"), link)
+        self.assertIn("](docs/classic-controls.md)", readme)
+
+    def test_stage(self):
+        """What the installer installs is what is in the zip, and the uninstaller knows all of it."""
+        program, stage = self.folder / "openvchat-client.exe", self.folder / "stage"
+        program.write_bytes(windows_program("KERNEL32.dll"))
+        package_release.package_desktop("windows-x64", program, self.folder / "out.zip", stage=stage)
+        with zipfile.ZipFile(self.folder / "out.zip") as z:
+            zipped = {n.split("/", 1)[1]: z.read(n) for n in z.namelist()}
+        self.assertEqual({p.relative_to(stage).as_posix(): p.read_bytes() for p in stage.rglob("*") if p.is_file()}, zipped)
+        remove = (self.folder / "stage-remove.nsh").read_text(encoding="ascii")
+        listed = re.findall(r'StrCpy \$0 "\$INSTDIR\\(.+)"\nStrCpy \$1 "([0-9A-F]{32})"\nCall un.RemoveUnchanged\n', remove)
+        self.assertEqual({name.replace("\\", "/") for name, _ in listed}, set(zipped))
+        folders = re.findall(r'RMDir "\$INSTDIR\\(.+)"', remove)
+        self.assertLess(folders.index("Demo\\Worlds\\Moon Hall\\Data"), folders.index("Demo\\Worlds"))
+        package = package_release.Folder()
+        for name in ("../outside", "$SYSDIR/x", 'a"b'):
+            package.files = {name: (b"x", False)}
+            with self.subTest(name), self.assertRaises(ValueError):
+                package.write_stage(self.folder / "other")
 
 
 if __name__ == "__main__":

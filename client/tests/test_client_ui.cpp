@@ -413,6 +413,43 @@ void test_window(RendererMode mode, const std::string& pictures, const std::stri
     std::filesystem::remove_all(settings, ec);
 }
 
+// Somebody without V-Chat files starts the program for the first time.
+void test_first_start(const std::string& pictures) {
+    const auto settings = std::filesystem::temp_directory_path() / "openvchat-ui-test";
+    ClientUi ui;
+    ui.init(false, settings.string());
+    {
+        Screen screen(1000, 640);
+        ImGui_ImplSDLRenderer3_Init(screen.renderer);
+        WorldScene scene;
+        IrcSession irc;
+        ClientConfig cfg;
+        AssetSetupUiState setup;
+        setup.open_on_start = true;
+        setup.demo_world = "Demo/Worlds/Moon Hall";                 // a download has it beside the program
+        std::string opened;
+        UiCallbacks cb;
+        cb.on_open_world = [&](const std::string& world) { opened = world; };
+        const auto dialog = [] { return ImGui::FindWindowByName("V-Chat 2.0 Files Setup"); };
+        const std::function<void(int)> frames = [&](int n) {
+            for (int i = 0; i < n; ++i) {
+                screen.frame([&]() { return ui.build_frame(cfg, scene, irc, "test", "", {}, {}, {}, setup, false, 1.0f, cb); });
+            }
+        };
+        frames(5);
+        CHECK(dialog() && dialog()->WasActive);
+        screen.save(pictures, "first_start.bmp");
+        if (dialog()) ImGui::ActivateItemByID(dialog()->GetID("Visit Moon Hall"));
+        frames(5);
+        CHECK_IS(opened, setup.demo_world);
+        CHECK(!dialog() || !dialog()->WasActive);
+        ImGui_ImplSDLRenderer3_Shutdown();
+    }
+    ui.shutdown();
+    std::error_code ec;
+    std::filesystem::remove_all(settings, ec);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -432,6 +469,7 @@ int main(int argc, char** argv) {
         test_window(mode, pictures, name + "_large.bmp", 2.5f, 1.0f);       // Windows at 250 %
         test_window(mode, pictures, name + "_dense.bmp", 1.0f, 2.0f);       // a Mac, or a browser
     }
+    test_first_start(pictures);
     SDL_Quit();
     std::cout << (failures ? "FAILED: " + std::to_string(failures) : std::string("client UI tests passed")) << "\n";
     return failures ? 1 : 0;
