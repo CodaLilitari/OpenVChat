@@ -4,7 +4,7 @@ A reverse-engineering and reimplementation project for **Microsoft V-Chat 2.0** 
 
 ## Download
 
-[Releases](https://github.com/CodaLilitari/OpenVChat/releases) have the client for Windows 10 and newer (a zip, or an installer that needs no administrator), Linux (Ubuntu 22.04, Debian 12 and anything newer) and Macs with Apple silicon (macOS 14 and newer), and a version for browsers. You need your own V-Chat files; the client asks for them the first time. The programs need nothing else installed since v0.3.0. Those of v0.1.0 and v0.2.0 do, and don't start on many computers.
+[Releases](https://github.com/CodaLilitari/OpenVChat/releases) have the client for Windows 10 and newer (a zip, or an installer that needs no administrator), Linux (Ubuntu 22.04, Debian 12 and anything newer) and Macs with Apple silicon (macOS 14 and newer), and a version for browsers. For V-Chat's own worlds and avatars you need your own V-Chat files; the client asks for them the first time, and offers a visit to a room of ours if you have none. The programs need nothing else installed since v0.3.0. Those of v0.1.0 and v0.2.0 do, and don't start on many computers.
 
 The programs are not signed, so Windows and macOS warn you the first time; [client/README.md](client/README.md#downloads) says what to do.
 
@@ -19,8 +19,6 @@ The programs are not signed, so Windows and macOS warn you the first time; [clie
 - **Moon Hall** is a room made with Studio, for a first walk without any V-Chat files: **Try Moon Hall** in the folder or in the Start menu.
 - **Asset Setup** finds and checks your own V-Chat files for all of these.
 - For more: a [Blender add-on](blender/) for whole worlds, an [avatar editor in the browser](https://codalilitari.github.io/OpenVChat/avatar-editor/), and [tools for AI agents](docs/agents.md) who want to visit.
-
-The Classic window, Studio and Moon Hall came after v0.3.0 and will be in the next release. Until then: [build the client](client/README.md#build--run), and run `python tools/vchat_studio.pyw`.
 
 ## Project status
 

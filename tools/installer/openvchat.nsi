@@ -8,7 +8,7 @@
 !include "FileFunc.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "0.3.0"
+  !define APP_VERSION "0.4.0"
 !endif
 !ifndef STAGE
   !define STAGE "..\..\build\stage"
