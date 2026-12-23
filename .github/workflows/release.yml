@@ -9,6 +9,8 @@ on:
 permissions:
   contents: write
 
+# GitHub sometimes has no Mac for a quarter of an hour, and then gives up on the job. So the Mac has a job of its own, and
+# its file joins the others whenever it is ready. "Re-run failed jobs" is all it takes to try again.
 jobs:
   build-desktop:
     name: Package (${{ matrix.slug }})
@@ -20,8 +22,7 @@ jobs:
         include:
           - {os: windows-latest, slug: windows-x64}
           - {os: ubuntu-latest, slug: linux-x64, container: "ubuntu:22.04"}
-          - {os: macos-15, slug: macos-arm64}
-    steps:
+    steps: &package
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
         if: runner.os != 'Linux'
@@ -43,6 +44,15 @@ jobs:
         with:
           name: release-${{ matrix.slug }}
           path: dist/*
+
+  build-mac:
+    name: Package (macos-arm64)
+    runs-on: macos-15
+    strategy:
+      matrix:
+        include:
+          - {slug: macos-arm64}
+    steps: *package
 
   build-web:
     name: Package (web-wasm)
@@ -69,7 +79,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [build-desktop, build-web]
     runs-on: ubuntu-latest
-    steps:
+    steps: &publish
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
         with:
@@ -83,3 +93,10 @@ jobs:
           name: OpenVChat ${{ github.ref_name }}
           body_path: docs/releases/${{ github.ref_name }}.md
           generate_release_notes: true
+
+  add-mac:
+    name: Add the Mac's file
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [publish-release, build-mac]
+    runs-on: ubuntu-latest
+    steps: *publish
