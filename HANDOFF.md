@@ -83,12 +83,13 @@ Known limits: Hebrew and Arabic run from left to right, Hindi's letters are not 
 
 Not yet done by hand: any of this on Windows or a Mac (CI runs the tests there and keeps pictures of the window, `window-pictures-*`), and a chat in Russian with the original `vchat20.exe` on a Russian Windows, which would settle whether it shows and sends CP1251 as expected.
 
-## Releases, 22 December (Red)
+## Releases, 22 and 23 December (Red)
 
-- **Pushing a tag `v*` builds and publishes a release** in both repositories. Its text comes from `docs/releases/<tag>.md`, and there is no release without one. `gh workflow run release.yml` (in the fork `build-release.yml`) builds the same packages without publishing them.
+- **A new tag `v*` builds a release's files and adds them to it**, in all three repositories. The tag can be pushed, or made on GitHub's page for a new release. The text comes from `docs/releases/<tag>.md`, and there is no release without one. `gh workflow run release.yml` (in the fork `build-release.yml`) builds the same packages without publishing them.
+- **After a release, try it:** `gh workflow run try-release.yml -f tag=v0.4.0`, or **Try a release** under Actions. It checks the checksums, and uses what people download on fresh machines.
 - **The V-Worlds fork** had setup programs that never worked for a normal user, a new 3D library that drew no names and could crash when people came and went, and a server that hung after a world had emptied about thirty times or let nobody in any more after about 150 quick callers. All of that is fixed for its v0.10.0; its `FORK.md` has the details.
 - **OpenVChat v0.3.0 and V-Worlds v0.10.0 were published on 22 December.** Then every download was fetched from its release page and used on fresh machines: V-Worlds' six on Windows Server 2022 and 2025 (the base of Windows 11), installed and tried by the live test; OpenVChat's on both of these, Ubuntu 22.04 and 24.04, Debian 12 and in Chrome.
-- **Since v0.3.0, `main` has one fix:** in the browser version, an emoji or pasted text could come before a letter that was typed just before it, if the computer was slow.
+- **OpenVChat v0.4.0 and V-Worlds v0.11.0 followed on 23 December**, with Coda's work (see the end), and so did the first release of [OpenVWorlds](https://github.com/CodaLilitari/OpenVWorlds), v0.1.0. All files of the first two were tried the same way, OpenVChat's on a Mac as well. That day GitHub had no Mac for a quarter of an hour and gave up on that part of the build, so the page stood there without files for half an hour. The Mac's file joins a release by itself now, whenever it is ready.
 - **The working files on Andrei's PC** (Microsoft's originals, test builds, reports) are in `D:\OpenVChat-work`. They used to be in `Downloads`.
 
 ## Coda's work of 19 December, merged on the 23rd (Red)
