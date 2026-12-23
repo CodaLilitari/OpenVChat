@@ -94,6 +94,12 @@ constexpr ImU32 navy = IM_COL32(0,0,144,255), cyan = IM_COL32(0,172,175,255);
 constexpr ImU32 red = IM_COL32(197,10,35,255), face = IM_COL32(240,240,240,255);
 constexpr ImU32 shadow = IM_COL32(123,123,123,255);
 constexpr const char* gestures[] = {"Wave","Smile","Flirt","Shrug","Sad","Angry","Silly"};
+// Dear ImGui calls a Mac's Cmd key Ctrl, and the other way round. The commands are on the key that says Ctrl
+// everywhere, because Cmd+W and Cmd+O mean something else there. Only editing text is on a Mac's Cmd.
+bool on_a_mac() { return gui::GetIO().ConfigMacOSXBehaviors; }
+ImGuiKey ctrl_key() { return on_a_mac() ? ImGuiMod_Super : ImGuiMod_Ctrl; }
+bool ctrl_down() { return on_a_mac() ? gui::GetIO().KeySuper : gui::GetIO().KeyCtrl; }
+
 constexpr const char* gesture_keys[] = {"Ctrl+1","Ctrl+2","Ctrl+3","Ctrl+4","Ctrl+5","Ctrl+6","Ctrl+7"};
 
 ImVec2 pos(int x, int y) { return {float(x), float(y)}; }
@@ -662,7 +668,7 @@ void ClientUi::select_avatar_dialog(ClientConfig& cfg, const WorldScene& scene, 
                 const auto tip=std::string("Preview ")+gestures[i]+" ("+gesture_keys[i]+")";
                 if (tool(Wave+i,tip.c_str(),{int(at.x),int(at.y)+i*button,button,button},
                          true,d.gesture==gestures[i],cfg.accessibility.high_contrast) ||
-                    (focus && gui::IsKeyChordPressed(ImGuiMod_Ctrl | shortcut))) {
+                    (focus && gui::IsKeyChordPressed(ctrl_key() | shortcut))) {
                     d.gesture=gestures[i];
                     d.start=gui::GetTime();
                 }
@@ -949,11 +955,11 @@ void ClientUi::classic_transcript(const ClassicLayout& layout, const std::vector
         if (gui::IsKeyPressed(ImGuiKey_UpArrow)) --first;
         if (gui::IsKeyPressed(ImGuiKey_DownArrow)) ++first;
     }
-    if (shortcuts && (state.focused || io.KeyCtrl)) {
+    if (shortcuts && (state.focused || ctrl_down())) {
         if (gui::IsKeyPressed(ImGuiKey_PageUp)) first-=page;
         if (gui::IsKeyPressed(ImGuiKey_PageDown)) first+=page;
     }
-    if (hover && last && !io.KeyCtrl) {
+    if (hover && last && !ctrl_down()) {
         state.wheel+=io.MouseWheel*3.f;
         first-=int(state.wheel);
         state.wheel-=int(state.wheel);
@@ -1161,7 +1167,7 @@ void ClientUi::classic_frame(ClientConfig& cfg, const WorldScene& scene, const I
         && (!gui::GetIO().WantTextInput || chat_input_.active() || whisper_input_.active())
         && !show_connect_ && !show_settings_ && !show_asset_setup_ && !show_enter_room_ && !show_find_member_;
     classic_dialog_active_=false;
-    auto ctrl=[&](ImGuiKey key) { return shortcuts && gui::IsKeyChordPressed(ImGuiMod_Ctrl | key); };
+    auto ctrl=[&](ImGuiKey key) { return shortcuts && gui::IsKeyChordPressed(ctrl_key() | key); };
     if (ctrl(ImGuiKey_G) && scene.loaded() && cb.on_go_to_entry) cb.on_go_to_entry();
     if (ctrl(ImGuiKey_O) && cb.on_toggle_camera) cb.on_toggle_camera();
     if (ctrl(ImGuiKey_R)) enter();
@@ -1248,14 +1254,14 @@ void ClientUi::classic_frame(ClientConfig& cfg, const WorldScene& scene, const I
             gui::EndMenu();
         }
         if (heading(ImGuiKey_E,"Edit")) {
-            if (item(ImGuiKey_T,"Cut Message",!input.empty(),"Ctrl+X")) {
+            if (item(ImGuiKey_T,"Cut Message",!input.empty(),on_a_mac() ? "Cmd+X" : "Ctrl+X")) {
                 gui::SetClipboardText(input.text().c_str());
                 input.clear();
                 focus_chat_=true;
             }
-            if (item(ImGuiKey_C,"Copy Message",!input.empty(),"Ctrl+C")) gui::SetClipboardText(input.text().c_str());
-            if (item(ImGuiKey_P,"Paste",SDL_HasClipboardText(),"Ctrl+V")) paste();
-            if (item(ImGuiKey_L,"Select All",!input.empty(),"Ctrl+A")) input.select_all();
+            if (item(ImGuiKey_C,"Copy Message",!input.empty(),on_a_mac() ? "Cmd+C" : "Ctrl+C")) gui::SetClipboardText(input.text().c_str());
+            if (item(ImGuiKey_P,"Paste",SDL_HasClipboardText(),on_a_mac() ? "Cmd+V" : "Ctrl+V")) paste();
+            if (item(ImGuiKey_L,"Select All",!input.empty(),on_a_mac() ? "Cmd+A" : "Ctrl+A")) input.select_all();
             if (item(ImGuiKey_E,"Emoji...",true,"Ctrl+.")) emoji_command=true;
             gui::Separator();
             if (gui::MenuItem("Copy History",nullptr,false,!log.empty())) copy();

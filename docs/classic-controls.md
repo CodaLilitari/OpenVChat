@@ -6,6 +6,8 @@ Classic uses the toolbar, gestures and message buttons from your own Microsoft V
 
 Hold **Alt** and press the first letter of **File**, **Edit**, **View**, **Room**, **Avatar**, **Member** or **Help**. Release Alt, then press the underlined letter in the menu. For example, **Alt+V**, **G** returns you to the entry point. **Alt+V**, **V** toggles Overview. A stationary mouse over another heading leaves your keyboard choice in place. Move the mouse to browse other headings.
 
+The Ctrl shortcuts below are on the Ctrl key on a Mac, too. Only Cut, Copy, Paste and Select All are on Cmd there.
+
 You can also use the arrow keys to navigate, Enter to activate a command and Escape to close the menu. A focused Classic dialog keeps movement keys and chat shortcuts out of the world. Escape dismisses the focused dialog or cancels a pending key assignment.
 
 ## Find out what a button does

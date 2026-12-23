@@ -279,6 +279,7 @@ void test_window(RendererMode mode, const std::string& pictures, const std::stri
     std::filesystem::remove_all(settings, ec);
     ClientUi ui;
     ui.init(false, settings.string());
+    if (density > 1.0f) ImGui::GetIO().ConfigMacOSXBehaviors = true;        // there, Cmd and Ctrl change places
     {
         const auto size = [&](int n) { return static_cast<int>(static_cast<float>(n) * display_scale * density); };
         Screen screen(size(1000), size(640), density);
