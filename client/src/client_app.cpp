@@ -925,7 +925,8 @@ void ClientApp::sync_irc_events() {
             arrive(travel);
         }
     }
-    if (travel_ && !irc_.is_joining()) {
+    // The answer may have come since those events were fetched: then we are in, and its event comes next.
+    if (travel_ && !irc_.is_joining() && !(irc_.is_joined() && same(irc_.channel(), travel_->channel))) {
         travel_problem_ = irc_.last_refusal().empty() ? "The connection ended on the way." : irc_.last_refusal();
         travel_.reset();
     } else if (travel_ && Clock::now() > travel_->until) {
