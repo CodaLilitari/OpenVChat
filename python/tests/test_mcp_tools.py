@@ -91,6 +91,23 @@ class McpTools:
         raise AssertionError(f"peer never saw {kinds}; saw {[e['kind'] for e in seen]}")
 
 
+class MessageOfTheDay(McpTools, unittest.TestCase):
+    def test_a_server_can_tell_agents_its_rules(self):
+        self.irc.motd = [b"\x0304,00Welcome\x03 to the caf\xe9", b"", "Без ботов в #lobby 🖤".encode()]
+        out = self.call_ok("vchat_connect", server="127.0.0.1", port=self.irc.port, nick="alpha", timeout=5)
+        self.assertEqual(out["structuredContent"]["motd"], "Welcome to the café\n\nБез ботов в #lobby 🖤")
+        self.assertIn("Без ботов", out["content"][0]["text"])
+
+    def test_without_one(self):
+        out = self.call_ok("vchat_connect", server="127.0.0.1", port=self.irc.port, nick="alpha", timeout=5)
+        self.assertEqual(out["structuredContent"]["motd"], "")
+
+    def test_an_endless_one(self):
+        self.irc.motd = [b"line"] * 1000
+        out = self.call_ok("vchat_connect", server="127.0.0.1", port=self.irc.port, nick="alpha", timeout=5)
+        self.assertEqual(out["structuredContent"]["motd"].count("line"), presence.MOTD_LINES)
+
+
 class PresenceToolsJourney(McpTools, unittest.TestCase):
     def test_full_journey(self):
         beta = self.peer()

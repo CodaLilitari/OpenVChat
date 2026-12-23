@@ -3,6 +3,8 @@
 #include "renderer_modern.hpp"
 #include "shaders_embedded.hpp"
 
+#include <SDL3/SDL_hints.h>
+
 #ifdef OPENVCHAT_HAS_IMGUI
 #  include <imgui.h>
 #  include <imgui_impl_sdl3.h>
@@ -143,7 +145,10 @@ bool ModernRenderer::init(SDL_Window* window, int width, int height, bool headle
 #ifdef _WIN32
     supported |= SDL_GPU_SHADERFORMAT_DXBC;
 #endif
-    gpu_ = SDL_CreateGPUDevice(supported, false, nullptr);
+    // Wine 10 can create a D3D12 swapchain but crash on the first windowed
+    // frame. Prefer Vulkan there and keep the software path if it is absent.
+    const char* driver = detail::modern_gpu_default(running_on_wine(), SDL_GetHint(SDL_HINT_GPU_DRIVER));
+    gpu_ = SDL_CreateGPUDevice(supported, false, driver);
 
     if (gpu_) {
         if (!headless_ && window_) {
@@ -168,6 +173,7 @@ bool ModernRenderer::init(SDL_Window* window, int width, int height, bool headle
 
     if (!init_gpu_pipelines(err_out) || !recreate_targets(width_, height_)) {
         shutdown();
+        window_ = window; // shutdown detaches the window; the software UI still needs it.
         backend_label_ = "modern (software fallback)";
         return sw_fallback_.init(window_, width_, height_, headless_, opts_, err_out);
     }
@@ -293,12 +299,13 @@ bool ModernRenderer::init_gpu_pipelines(std::string* err_out) {
     attrs[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(Vertex, u)};
     attrs[3] = {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offsetof(Vertex, r)};
 
-    auto make_pipeline = [&](bool alpha_blend, bool wire) -> SDL_GPUGraphicsPipeline* {
+    auto make_pipeline = [&](bool alpha_blend, bool wire, bool premultiplied = false) -> SDL_GPUGraphicsPipeline* {
         SDL_GPUColorTargetDescription ctd{};
         ctd.format = color_format_;
         if (alpha_blend) {
             ctd.blend_state.enable_blend = true;
-            ctd.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+            ctd.blend_state.src_color_blendfactor =
+                premultiplied ? SDL_GPU_BLENDFACTOR_ONE : SDL_GPU_BLENDFACTOR_SRC_ALPHA;
             ctd.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
             ctd.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
             ctd.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
@@ -330,8 +337,9 @@ bool ModernRenderer::init_gpu_pipelines(std::string* err_out) {
 
     pipe_opaque_ = make_pipeline(false, false);
     pipe_alpha_ = make_pipeline(true, false);
+    pipe_avatar_ = make_pipeline(true, false, true);
     pipe_wire_ = make_pipeline(false, true);
-    if (!pipe_opaque_ || !pipe_alpha_) {
+    if (!pipe_opaque_ || !pipe_alpha_ || !pipe_avatar_) {
         if (err_out) *err_out = std::string("SDL_CreateGPUGraphicsPipeline failed: ") + SDL_GetError();
         return false;
     }
@@ -437,6 +445,7 @@ void ModernRenderer::shutdown() {
     if (sampler_clamp_) { SDL_ReleaseGPUSampler(gpu_, sampler_clamp_); sampler_clamp_ = nullptr; }
     if (pipe_opaque_) { SDL_ReleaseGPUGraphicsPipeline(gpu_, pipe_opaque_); pipe_opaque_ = nullptr; }
     if (pipe_alpha_) { SDL_ReleaseGPUGraphicsPipeline(gpu_, pipe_alpha_); pipe_alpha_ = nullptr; }
+    if (pipe_avatar_) { SDL_ReleaseGPUGraphicsPipeline(gpu_, pipe_avatar_); pipe_avatar_ = nullptr; }
     if (pipe_wire_) { SDL_ReleaseGPUGraphicsPipeline(gpu_, pipe_wire_); pipe_wire_ = nullptr; }
     if (vert_shader_) { SDL_ReleaseGPUShader(gpu_, vert_shader_); vert_shader_ = nullptr; }
     if (frag_shader_) { SDL_ReleaseGPUShader(gpu_, frag_shader_); frag_shader_ = nullptr; }
@@ -474,6 +483,7 @@ void ModernRenderer::set_options(const RenderOptions& opts) {
             sample_count_ = next;
             if (pipe_opaque_) { SDL_ReleaseGPUGraphicsPipeline(gpu_, pipe_opaque_); pipe_opaque_ = nullptr; }
             if (pipe_alpha_) { SDL_ReleaseGPUGraphicsPipeline(gpu_, pipe_alpha_); pipe_alpha_ = nullptr; }
+            if (pipe_avatar_) { SDL_ReleaseGPUGraphicsPipeline(gpu_, pipe_avatar_); pipe_avatar_ = nullptr; }
             if (pipe_wire_) { SDL_ReleaseGPUGraphicsPipeline(gpu_, pipe_wire_); pipe_wire_ = nullptr; }
             if (vert_shader_) { SDL_ReleaseGPUShader(gpu_, vert_shader_); vert_shader_ = nullptr; }
             if (frag_shader_) { SDL_ReleaseGPUShader(gpu_, frag_shader_); frag_shader_ = nullptr; }
@@ -498,7 +508,7 @@ void ModernRenderer::begin_imgui_frame() {
 #endif
 }
 
-SDL_GPUTexture* ModernRenderer::upload_rgba_texture(const TextureData& tex) {
+SDL_GPUTexture* ModernRenderer::upload_rgba_texture(const TextureData& tex, bool premultiply) {
     if (!gpu_ || tex.width <= 0 || tex.height <= 0 || tex.rgba.empty()) return nullptr;
     SDL_GPUTextureCreateInfo tci{};
     tci.type = SDL_GPU_TEXTURETYPE_2D;
@@ -520,8 +530,25 @@ SDL_GPUTexture* ModernRenderer::upload_rgba_texture(const TextureData& tex) {
         SDL_ReleaseGPUTexture(gpu_, gtex);
         return nullptr;
     }
-    void* ptr = SDL_MapGPUTransferBuffer(gpu_, tb, false);
-    std::memcpy(ptr, tex.rgba.data(), tex.rgba.size());
+    auto* ptr = static_cast<uint8_t*>(SDL_MapGPUTransferBuffer(gpu_, tb, false));
+    if (!ptr) {
+        SDL_ReleaseGPUTransferBuffer(gpu_, tb);
+        SDL_ReleaseGPUTexture(gpu_, gtex);
+        return nullptr;
+    }
+    if (premultiply) {
+        // Remove color-key green before the sampler mixes neighboring pixels.
+        // Keep the decoded sheet intact for nearest-filtered Classic rendering.
+        for (size_t i = 0; i < tex.rgba.size(); i += 4) {
+            const auto alpha = tex.rgba[i+3];
+            for (size_t c = i; c < i+3; ++c) {
+                ptr[c] = static_cast<uint8_t>((tex.rgba[c] * alpha + 127) / 255);
+            }
+            ptr[i+3] = alpha;
+        }
+    } else {
+        std::memcpy(ptr, tex.rgba.data(), tex.rgba.size());
+    }
     SDL_UnmapGPUTransferBuffer(gpu_, tb);
 
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu_);
@@ -546,6 +573,9 @@ void ModernRenderer::sync_world_gpu(WorldScene& scene) {
     if (uploaded_gen_ == scene.upload_generation()) return;
     SDL_WaitForGPUIdle(gpu_);
     release_world_gpu();
+    for (auto& entry : avatar_textures_)
+        if (entry.second) SDL_ReleaseGPUTexture(gpu_, entry.second);
+    avatar_textures_.clear();
 
     const auto& textures = scene.textures();
     world_textures_.reserve(textures.size());
@@ -605,15 +635,14 @@ void ModernRenderer::sync_world_gpu(WorldScene& scene) {
     uploaded_gen_ = scene.upload_generation();
 }
 
-SDL_GPUTexture* ModernRenderer::get_or_upload_avatar(WorldScene& scene, const std::string& file) {
-    const std::string key = vchat::ascii_lower(file.empty() ? "Default.png" : file);
-    auto it = avatar_textures_.find(key);
+SDL_GPUTexture* ModernRenderer::get_or_upload_avatar(const AvatarSheet& sheet) {
+    auto it = avatar_textures_.find(sheet.key);
     if (it != avatar_textures_.end()) return it->second;
-    const AvatarSheet* sheet = scene.get_or_load_avatar(file);
-    if (!sheet) return white_tex_;
-    SDL_GPUTexture* gtex = upload_rgba_texture(sheet->texture);
-    avatar_textures_[key] = gtex ? gtex : white_tex_;
-    return avatar_textures_[key];
+    SDL_GPUTexture* gtex = upload_rgba_texture(sheet.texture, /*premultiply=*/true);
+    // The shared white texture has a separate lifetime; never release it as an avatar.
+    if (!gtex) return white_tex_;
+    avatar_textures_[sheet.key] = gtex;
+    return gtex;
 }
 
 void ModernRenderer::render_frame(WorldScene& scene,
@@ -683,13 +712,13 @@ void ModernRenderer::render_frame(WorldScene& scene,
         std::vector<Vertex> bb_verts;
         bb_verts.reserve(sorted_bb.size() * 4);
         for (const AvatarBillboard* bb : sorted_bb) {
-            bb_textures.push_back(get_or_upload_avatar(scene, bb->avatar_file));
+            const AvatarSheet* sheet = scene.get_or_load_avatar(bb->avatar_file);
+            bb_textures.push_back(sheet ? get_or_upload_avatar(*sheet) : white_tex_);
             const float hw = bb->width * 0.5f;
             const float y_bot = bb->y - bb->height * 0.72f;
             const float y_top = y_bot + bb->height;
-            const int frame = std::clamp(bb->frame_index, 0, 19);
-            const float v0 = static_cast<float>(frame) / 20.0f;
-            const float v1 = static_cast<float>(frame + 1) / 20.0f;
+            const auto [v0, v1] = sheet ? sheet->frame_v(bb->frame_index, true)
+                                        : std::array<float, 2>{0.0f, 1.0f};
             bb_verts.push_back({bb->x - rx * hw, y_bot, bb->z - rz * hw, 0, 1, 0, 0.0f, v1, 1, 1, 1, 1});
             bb_verts.push_back({bb->x + rx * hw, y_bot, bb->z + rz * hw, 0, 1, 0, 1.0f, v1, 1, 1, 1, 1});
             bb_verts.push_back({bb->x + rx * hw, y_top, bb->z + rz * hw, 0, 1, 0, 1.0f, v0, 1, 1, 1, 1});
@@ -793,7 +822,7 @@ void ModernRenderer::render_frame(WorldScene& scene,
 
     // Draw camera-facing avatar billboards with alpha blending.
     if (frame_bb_vbuf && billboard_ibuf_) {
-        SDL_BindGPUGraphicsPipeline(rp, pipe_alpha_);
+        SDL_BindGPUGraphicsPipeline(rp, pipe_avatar_);
         VsUniforms vsu{};
         const auto ident = WorldScene::mat4_identity();
         std::memcpy(vsu.mvp, vp.data(), sizeof(vsu.mvp));

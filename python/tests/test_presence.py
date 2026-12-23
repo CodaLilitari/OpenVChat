@@ -42,6 +42,7 @@ class TinyIrc(socketserver.ThreadingTCPServer):
         self.inbox = {}            # nick -> [raw line bytes the client sent]
         self.topics = {}           # channel -> topic text
         self.refused = set()       # channels that answer JOIN with 473
+        self.motd = []             # what it tells everyone who connects, as bytes
 
     def members_of(self, channel):
         with self.lock:
@@ -133,6 +134,11 @@ class _Handler(socketserver.BaseRequestHandler):
         client = self.server.clients[self]
         if client["nick"] and client.pop("user", False):
             self.server.send_to(self, f":tiny 001 {client['nick']} :Welcome to TinyIrc".encode())
+            me = client["nick"].encode()
+            for line in self.server.motd:
+                self.server.send_to(self, b":tiny 372 " + me + b" :" + line)
+            self.server.send_to(self, b":tiny 376 " + me + b" :End" if self.server.motd
+                                else b":tiny 422 " + me + b" :There is none")
 
     def _line(self, line):
         server = self.server

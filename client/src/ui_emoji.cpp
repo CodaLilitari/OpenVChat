@@ -54,6 +54,8 @@ int EmojiField::on_edit(ImGuiInputTextCallbackData* data) {
         self.place_cursor_ = false;
         data->CursorPos = std::min(self.cursor_, data->BufTextLen);
         data->ClearSelection();
+        if (self.select_) data->SelectAll();
+        self.select_ = false;
     }
     self.cursor_ = data->CursorPos;
     return 0;
@@ -66,16 +68,30 @@ bool EmojiField::draw(const char* id, const char* hint, float right) {
         place_cursor_ = true;
     }
     ImGui::SetNextItemWidth(-right);
-    return ImGui::InputTextWithHint(id, hint, text_.data(), text_.capacity() + 1,
-                                    ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackResize |
-                                    ImGuiInputTextFlags_CallbackEdit | ImGuiInputTextFlags_CallbackAlways,
-                                    on_edit, this);
+    ImGui::PushID(life_);
+    const bool enter =
+        ImGui::InputTextWithHint(id, hint, text_.data(), text_.capacity() + 1,
+                                 ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackResize |
+                                 ImGuiInputTextFlags_CallbackEdit | ImGuiInputTextFlags_CallbackAlways,
+                                 on_edit, this);
+    active_ = ImGui::IsItemActive();
+    ImGui::PopID();
+    return enter;
+}
+
+std::string EmojiField::text() const {
+    return emoji::unpacked(text_);
+}
+
+void EmojiField::clear() {
+    text_.clear();
+    cursor_ = 0;
+    if (active_) ++life_;       // ImGui has a copy while someone types, and would put it back; not in a new field
 }
 
 std::string EmojiField::take() {
-    const std::string out = emoji::unpacked(text_);
-    text_.clear();
-    cursor_ = 0;
+    const std::string out = text();
+    clear();
     focus();
     return out;
 }
@@ -99,7 +115,8 @@ void EmojiPicker::pick(const std::string& chars, EmojiField& field, ClientConfig
 bool EmojiPicker::draw(const char* id, EmojiField& field, ClientConfig& cfg) {
     bool changed = false;
     ImGui::PushID(id);
-    if (ImGui::Button(shown("🙂").c_str())) ImGui::OpenPopup("emoji");
+    if (ImGui::Button(shown("🙂").c_str()) || wanted_) ImGui::OpenPopup("emoji");
+    wanted_ = false;
     ImGui::SetItemTooltip("Emoji");
     // Above the button and never over it; smaller, or moved to the left, where there is less room.
     const float em = ImGui::GetFontSize();

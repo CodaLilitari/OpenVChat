@@ -31,6 +31,8 @@ LINE_BYTES = 510          # an IRC line's length, without its end
 MAX_LINE_IN = 16384       # no server sends a longer line
 MAX_MEMBERS = 2000
 NICK_TRIES = 8
+MOTD_LINES = 256
+STYLES = re.compile(r"\x03(?:\d{1,2}(?:,\d{1,2})?)?|[\x00-\x08\x0a-\x1f\x7f]")      # IRC's colours, bold and the like
 
 
 class PresenceError(Exception):
@@ -183,6 +185,7 @@ class Session:
         self.refused = None                    # why the last channel would not have us
         self.reader = None
         self.error = None
+        self.motd_lines, self.motd_done = [], False         # what the server tells everyone who connects
 
     # ---- the connection ----------------------------------------------------------------------------
 
@@ -206,6 +209,14 @@ class Session:
                 self.changed.wait(0.5)
             if not self.registered:
                 raise PresenceError(self.error or f"{self.server} did not welcome us within {timeout:.0f} s")
+
+    def motd(self, seconds=3.0):
+        """The server's message of the day, where its house rules often are; "" if it has none."""
+        deadline = time.time() + seconds
+        with self.lock:
+            while not self.motd_done and not self.closed and time.time() < deadline:
+                self.changed.wait(max(0.01, deadline - time.time()))
+            return "\n".join(self.motd_lines).strip("\n")
 
     def send(self, line, pace=True):
         """Sends one IRC line, keeping to a few lines a second so servers do not take it for flooding.
@@ -386,6 +397,15 @@ class Session:
                     self.nick = text(params[0])
                 self.registered = True
                 self.changed.notify_all()
+        elif command in ("375", "372", "376", "422"):       # its heading, a line, its end, or that there is none
+            with self.lock:
+                if command == "375":
+                    self.motd_lines, self.motd_done = [], False
+                elif command == "372" and len(self.motd_lines) < MOTD_LINES and params:
+                    self.motd_lines.append(STYLES.sub("", letters.read(params[-1], self.code_page)))
+                elif command != "372":
+                    self.motd_done = True
+                    self.changed.notify_all()
         elif command in ("433", "432"):
             if not self.registered:
                 self.nick_tries += 1

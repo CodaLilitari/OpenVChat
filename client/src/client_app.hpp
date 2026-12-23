@@ -77,15 +77,23 @@ private:
     void open_folder_dialog(int kind);
     void open_archive_dialog();
     void handle_sdl_events(bool& running);
+    // Which link of the world is at this place in the window? -1 for none, or if a panel is in front of it.
+    int link_at(float x, float y) const;
     void update_movement(float dt);
     void sync_irc_events();
     void handle_chat_command(const std::string& input);
+    void gesture(const std::string& name);
     IrcSession::ConnectParams connect_params() const;
     void connect_from_settings();
     void activate_hotlink(int hotlink_idx);
     void open_web_link(const std::string& address);
     void open_gamepad_if_available();
     RenderCamera active_camera() const;
+    void stand_at_entry();
+    void go_to_entry();
+    void walk_up_to(const RemoteMember& member);
+    void tell_place();                          // to the others in our channel
+    void set_avatar(const std::string& avatar_file);
     std::vector<AvatarBillboard> build_billboards() const;
     std::string build_state_json() const;
     void handle_agent_command(const std::string& body_json, AgentReply& reply);

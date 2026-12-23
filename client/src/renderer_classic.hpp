@@ -3,6 +3,7 @@
 #pragma once
 
 #include "renderer.hpp"
+#include "classic_layout.hpp"
 
 #include <SDL3/SDL_render.h>
 
@@ -21,6 +22,8 @@ public:
     void shutdown() override;
     void resize(int width, int height) override;
     void set_options(const RenderOptions& opts) override { opts_ = opts; }
+    // The part of the window that shows the world, in the window's own units. Empty: all of it.
+    void set_viewport(Pane pane) { viewport_ = pane; }
     void begin_imgui_frame() override;
 
     void render_frame(WorldScene& scene,
@@ -33,6 +36,10 @@ public:
 
     // Draws the window's panels, on screens with several pixels to a point too (Macs, browsers).
     static void draw_panels(ImDrawData* data, SDL_Renderer* renderer);
+
+    // The Classic window shows our own avatar with the same sheet as the world. SDL owns its copy.
+    SDL_Texture* portrait(const AvatarSheet& sheet);
+    void reset_portrait();
 
 private:
     // Shows what render_software() made, and the panels over it.
@@ -48,9 +55,13 @@ private:
     SDL_Window* window_ = nullptr;
     SDL_Renderer* sdl_renderer_ = nullptr;
     SDL_Texture* fb_texture_ = nullptr;
+    SDL_Texture* portrait_ = nullptr;
+    std::string portrait_key_;
     bool imgui_inited_ = false;
     bool headless_ = false;
     RenderOptions opts_{};
+    Pane viewport_{};
+    SDL_FRect pane_{};                      // the same in pixels, for the frame being drawn
 
     int width_ = 640;
     int height_ = 480;

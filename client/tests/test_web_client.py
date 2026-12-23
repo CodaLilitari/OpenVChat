@@ -72,11 +72,14 @@ class BrowserTests(unittest.TestCase):
         page.goto(self.site + "/index.html")
         page.wait_for_function("document.getElementById('status').textContent.startsWith('Ready')", timeout=60000)
         page.wait_for_timeout(1500)
-        page.mouse.click(687, 108)                          # closes the window that asks for V-Chat's files
+        if "classic" in arguments:                          # close the window that asks for V-Chat's files
+            page.keyboard.press("Escape")
+        else:
+            page.mouse.click(807, 108)
         page.wait_for_timeout(500)
         return page
 
-    def connected(self, density=1):
+    def connected(self, density=1, arguments=()):
         irc = network.Irc()
         port = network.free_port()
         gateway = subprocess.Popen([sys.executable, GATEWAY, "--host", "127.0.0.1", "--port", str(port),
@@ -94,7 +97,7 @@ class BrowserTests(unittest.TestCase):
                 self.assertLess(time.monotonic(), network_up, "the gateway does not start")
                 time.sleep(0.1)
         page = self.open(density, ["--server", "127.0.0.1", "--port", str(port), "--nick", "Web",
-                                   "--channel", CHANNEL])
+                                   "--channel", CHANNEL, *arguments])
         self.wait(lambda: any(line == b"JOIN " + CHANNEL.encode() for _, line in irc.lines), page, "it does not join")
         return page, irc
 
@@ -207,6 +210,30 @@ class BrowserTests(unittest.TestCase):
         page.mouse.click(640, 300)                          # to the world: letters are not typed there
         self.wait(lambda: page.evaluate("document.activeElement.tagName") != "TEXTAREA", page, "the text field stays")
         self.picture(page, "web_chat")
+        self.assertEqual(self.problems, [])
+
+    def test_the_classic_window(self):
+        page, irc = self.connected(2, ["--renderer", "classic"])
+        irc.send(b":Friend!f@h PRIVMSG " + CHANNEL.encode() + " :Съешь ещё булок 🖤".encode())
+        self.wait(lambda: self.said(page, "Friend says: Съешь ещё булок 🖤"), page, "that was not shown")
+        keys = page.keyboard
+        keys.press("Enter")
+        self.frames(page)
+        keys.type("Hi ", delay=30)
+        self.frames(page)
+        keys.press("Control+.")
+        self.frames(page)
+        keys.insert_text("чёрная кошка")
+        self.frames(page)
+        self.picture(page, "web_classic_picker")
+        keys.press("Enter")
+        self.frames(page)
+        self.sends(page, irc, "Hi 🐈‍⬛")
+        keys.press("Escape")
+        self.frames(page)
+        keys.press("Control+1")
+        self.wait(lambda: any(line.endswith(b":\x01ACTION waves\x01") for _, line in irc.lines), page, "nobody waved")
+        self.picture(page, "web_classic")
         self.assertEqual(self.problems, [])
 
     def test_opens_a_folder(self):

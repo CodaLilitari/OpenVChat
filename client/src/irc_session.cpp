@@ -47,6 +47,9 @@ constexpr size_t kMaxIncomingLine = 16 * 1024;
 constexpr size_t kMaxMembers = 2000;
 constexpr size_t kMaxNames = 4096;
 constexpr int kNickTries = 8;
+constexpr size_t kLongestNick = 60;             // bytes; servers decide, and most stop well before
+constexpr unsigned kNoticeLines = 256;
+constexpr size_t kNoticeBytes = 64 * 1024;
 [[maybe_unused]] constexpr auto kQuietBeforePing = std::chrono::seconds(240);
 [[maybe_unused]] constexpr auto kQuietBeforeGone = std::chrono::seconds(300);
 
@@ -87,6 +90,24 @@ std::string bytes_of(const std::vector<uint8_t>& v) {
     return std::string(v.begin(), v.end());
 }
 
+// The same without IRC's colours, bold and the like, for a view that shows plain text.
+std::string without_styles(const std::string& line) {
+    std::string out;
+    const auto digits = [&](size_t& i) {
+        for (int n = 0; n < 2 && i < line.size() && line[i] >= '0' && line[i] <= '9'; ++n) ++i;
+    };
+    for (size_t i = 0; i < line.size();) {
+        const char c = line[i++];
+        if (c == '\x03') {                      // a colour, or two: "4" or "4,12"
+            digits(i);
+            if (i + 1 < line.size() && line[i] == ',' && line[i + 1] >= '0' && line[i + 1] <= '9') digits(++i);
+        } else if (c == '\t' || (static_cast<unsigned char>(c) >= 0x20 && c != 0x7F)) {
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 std::string guest_nick() {
@@ -110,6 +131,7 @@ struct IrcSession::Impl {
     std::string wanted_channel;                 // asked for, not in yet
     std::string wanted_key;
     std::string topic_world;
+    MessageOfTheDay motd;
     std::string last_error;
     std::string last_refusal;
     std::string untrusted;
@@ -196,6 +218,12 @@ struct IrcSession::Impl {
 
     void event(ClientEvent ev) {
         std::lock_guard<std::mutex> lk(mu);
+        // Here, so that what an ignored person says reaches neither the window nor a voice nor an agent.
+        if (ev.kind == "said" || ev.kind == "whisper" || ev.kind == "notice" || ev.kind == "action" ||
+            ev.kind == "gesture") {
+            const auto it = members.find(vchat::ascii_lower(ev.who));
+            if (it != members.end() && it->second.ignored) return;
+        }
         ev.seq = ++next_seq;
         ev.time_str = now_hms();
         events.push_back(std::move(ev));
@@ -392,6 +420,7 @@ struct IrcSession::Impl {
             joined = false;
             wanted_channel.clear();
             members.clear();
+            motd = {};
             if (!why.empty()) last_error = why;
         }
         if (!why.empty()) {
@@ -604,7 +633,7 @@ bool IrcSession::start_connect(const ConnectParams& params_in, std::string* err_
         problem = params.server.empty() ? "no server given" : "that is not a server's name";
     } else if (params.port < 1 || params.port > 65535) {
         problem = "a port is a number from 1 to 65535";
-    } else if (!text::is_irc_word(params.nick) || is_channel(params.nick)) {
+    } else if (!valid_nickname(params.nick)) {
         problem = "a nickname cannot have spaces, commas or line breaks in it";
     } else if (text::one_line(params.password) != params.password) {
         problem = "the password has a line break in it";
@@ -631,6 +660,7 @@ bool IrcSession::start_connect(const ConnectParams& params_in, std::string* err_
         d.wanted_channel.clear();
         d.wanted_key.clear();
         d.topic_world.clear();
+        d.motd = {};
         d.last_error.clear();
         d.last_refusal.clear();
         d.untrusted.clear();
@@ -879,6 +909,7 @@ bool IrcSession::whisper(const std::string& target_nick, const std::string& word
     }
     ClientEvent ev;
     ev.kind = "whispered";
+    ev.who = my_nick;
     ev.to = target_nick;
     ev.text = words;
     impl_->event(std::move(ev));
@@ -924,8 +955,25 @@ bool IrcSession::send_action(const std::string& action_text) {
     return true;
 }
 
+bool IrcSession::valid_nickname(const std::string& nick) {
+    return text::is_irc_word(nick) && !is_channel(nick) && nick.size() <= kLongestNick;
+}
+
+bool IrcSession::set_ignored(const std::string& nick, bool ignored) {
+    std::lock_guard<std::mutex> lk(impl_->mu);
+    const auto it = impl_->members.find(vchat::ascii_lower(nick));
+    if (!impl_->joined || it == impl_->members.end()) return false;
+    it->second.ignored = ignored;
+    if (ignored) it->second.gesture_active = false;
+    return true;
+}
+
+bool IrcSession::request_motd() {
+    return is_connected() && impl_->send_in_turn("MOTD");
+}
+
 bool IrcSession::change_nick(const std::string& nick) {
-    if (!text::is_irc_word(nick) || is_channel(nick)) return false;
+    if (!valid_nickname(nick)) return false;
     std::string line;
     {
         std::lock_guard<std::mutex> lk(impl_->mu);
@@ -1088,6 +1136,21 @@ void IrcSession::Impl::handle_line(const std::string& line) {
             try_next = as_spelled(nick);
         }
         send_now("NICK " + try_next);
+    } else if (cmd == "375" || cmd == "372" || cmd == "376" || cmd == "422") {
+        // Heading, line, end, or that there is none. What was there stays until the server starts anew.
+        const std::string words = args.size() > 2 ? without_styles(text::from_wire(last)) : std::string();
+        std::lock_guard<std::mutex> lk(mu);
+        if (cmd == "375" || cmd == "422" || motd.state != MessageOfTheDay::State::Receiving) motd = {};
+        motd.state = cmd == "376" ? MessageOfTheDay::State::Complete
+                   : cmd == "422" ? MessageOfTheDay::State::Missing : MessageOfTheDay::State::Receiving;
+        if (cmd != "372") {
+            (cmd == "375" ? motd.heading : motd.footer) = words;
+        } else if (!motd.truncated && motd.lines < kNoticeLines && motd.text.size() + words.size() < kNoticeBytes) {
+            if (motd.lines++) motd.text += '\n';
+            motd.text += words;
+        } else {
+            motd.truncated = true;
+        }
     } else if (cmd == "ERROR" || cmd == "464" || cmd == "465") {
         std::lock_guard<std::mutex> lk(mu);
         if (cmd != "ERROR" || last_error.empty()) last_error = last.empty() ? "server error" : text::from_wire(last);
@@ -1194,7 +1257,7 @@ void IrcSession::Impl::handle_line(const std::string& line) {
     } else if ((cmd == "PRIVMSG" || cmd == "NOTICE") && args.size() >= 3) {
         handle_message(sender, args[1], args[2], cmd == "NOTICE");
     } else if (cmd == "401" || cmd == "403" || cmd == "404" || cmd == "405" || cmd == "437" || cmd == "461" ||
-               cmd == "471" || cmd == "473" || cmd == "474" || cmd == "475" || cmd == "476" || cmd == "477" ||
+               cmd == "438" || cmd == "471" || cmd == "473" || cmd == "474" || cmd == "475" || cmd == "476" || cmd == "477" ||
                cmd == "479" || cmd == "489") {
         std::string words = text::from_wire(last);
         {
@@ -1269,7 +1332,7 @@ void IrcSession::Impl::handle_message(const std::string& sender_bytes, const std
             if (is_gesture) {
                 std::lock_guard<std::mutex> lk(mu);
                 const auto it = members.find(vchat::ascii_lower(sender));
-                if (it != members.end()) {
+                if (it != members.end() && !it->second.ignored) {
                     it->second.last_gesture = words;
                     it->second.active_gesture_name = words;
                     it->second.gesture_started = Clock::now();
@@ -1301,6 +1364,7 @@ void IrcSession::Impl::handle_message(const std::string& sender_bytes, const std
     ev.who = is_notice && sender.empty() ? server_name : sender;
     {
         std::lock_guard<std::mutex> lk(mu);
+        if (ev.kind == "whisper") ev.to = nick;
         ev.text = is_notice ? text::from_wire(body, {params.code_page}) : heard(body);
         if (!to_me) ev.channel = channel;
     }
@@ -1364,6 +1428,11 @@ std::string IrcSession::channel() const {
 std::string IrcSession::topic_world_name() const {
     std::lock_guard<std::mutex> lk(impl_->mu);
     return impl_->topic_world;
+}
+
+MessageOfTheDay IrcSession::message_of_the_day() const {
+    std::lock_guard<std::mutex> lk(impl_->mu);
+    return impl_->motd;
 }
 
 std::string IrcSession::avatar_file() const {

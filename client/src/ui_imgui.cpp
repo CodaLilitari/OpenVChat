@@ -1,7 +1,8 @@
-// OpenVChat SDL3 Client — Dear ImGui UI implementation.
+// OpenVChat SDL3 Client — the modern window, and the dialogs it shares with the classic one.
 // Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
 #include "ui_imgui.hpp"
 
+#include "classic_art.hpp"
 #include "emoji.hpp"
 #include "fonts.hpp"
 #include "web_text.hpp"
@@ -36,6 +37,15 @@ void copy_str(char* dst, size_t cap, const std::string& src) {
 #ifdef OPENVCHAT_HAS_IMGUI
 constexpr float kFontSize = 16.0f;
 
+// A button next to the last one, or below it where there is no room.
+bool next_button(const char* label) {
+    ImGui::SameLine();
+    if (ImGui::GetContentRegionAvail().x < ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.0f) {
+        ImGui::NewLine();
+    }
+    return ImGui::Button(label);
+}
+
 // What is copied out of the window has to make sense in other programs.
 void copy_real_text(ImGuiContext*, const char* text) {
 #ifdef __EMSCRIPTEN__
@@ -65,6 +75,7 @@ void ClientUi::init(bool headless, const std::string& settings_folder) {
     layout_file_ = (fs::path(settings_folder) / "windows.ini").string();
     io.IniFilename = layout_file_.c_str();
     fonts::load();
+    on_wine_ = running_on_wine();
     initialized_ = true;
 #else
     (void)settings_folder;
@@ -74,6 +85,7 @@ void ClientUi::init(bool headless, const std::string& settings_folder) {
 void ClientUi::shutdown() {
 #ifdef OPENVCHAT_HAS_IMGUI
     if (initialized_) {
+        clear_classic_art();
         ImGui::DestroyContext();
         initialized_ = false;
     }
@@ -86,6 +98,8 @@ bool ClientUi::uses_key(SDL_Scancode key) const {
     const ImGuiIO& io = ImGui::GetIO();
     if (io.WantTextInput || rebinding_slot_ >= 0 || ImGui::IsAnyItemActive() ||
         ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) return true;
+    // There the arrows walk, whatever was clicked last.
+    if (classic_style_) return transcript_.focused || classic_dialog_active_;
     switch (key) {
         case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE:
             return io.NavVisible;           // they press what is marked
@@ -104,12 +118,15 @@ bool ClientUi::uses_key(SDL_Scancode key) const {
 
 bool ClientUi::wants_mouse() const {
 #ifdef OPENVCHAT_HAS_IMGUI
-    if (initialized_) return ImGui::GetIO().WantCaptureMouse;
+    // A menu opened with the keyboard has the mouse only in the next frame, but a click beside it is still
+    // meant to close it, not for the world behind it.
+    if (initialized_) return ImGui::GetIO().WantCaptureMouse || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
 #endif
     return false;
 }
 
 void ClientUi::resync_paths(const ClientConfig& cfg) {
+    clear_classic_art();                    // the original's program may be there now, in the same folder
     copy_str(vchat_root_buf_, sizeof(vchat_root_buf_), cfg.vchat_root);
     copy_str(hd_pack_buf_, sizeof(hd_pack_buf_), cfg.hd_pack_dir);
 }
@@ -147,6 +164,44 @@ void ClientUi::update_lines(const std::vector<ClientEvent>& chat_log) {
     }
     while (lines_.size() > chat_log.size()) lines_.pop_front();
 }
+
+void ClientUi::apply_style(const ClientConfig& cfg, float scale) {
+    const bool classic = cfg.renderer == RendererMode::Classic;
+    classic_style_ = classic;
+    applied_scale_ = scale;
+    applied_high_contrast_ = cfg.accessibility.high_contrast;
+    ImGuiStyle st;
+    if (applied_high_contrast_ || !classic) {
+        ImGui::StyleColorsDark(&st);
+    } else {
+        ImGui::StyleColorsLight(&st);
+        st.Colors[ImGuiCol_WindowBg] = ImVec4(0.94f, 0.94f, 0.94f, 1.0f);
+        st.Colors[ImGuiCol_MenuBarBg] = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+        st.Colors[ImGuiCol_FrameBg] = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+        st.Colors[ImGuiCol_Button] = ImVec4(0.85f, 0.85f, 0.85f, 1.0f);
+        st.Colors[ImGuiCol_TitleBgActive] = ImVec4(0.69f, 0.79f, 0.89f, 1.0f);
+        st.FrameBorderSize = 1.0f;
+        st.ScrollbarRounding = 0.0f;
+    }
+    if (classic) st.WindowMenuButtonPosition = ImGuiDir_None;       // its dialogs have no triangle to fold them up
+    if (applied_high_contrast_) {
+        st.Colors[ImGuiCol_WindowBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.96f);
+        st.Colors[ImGuiCol_Text] = ImVec4(1.0f, 1.0f, 0.90f, 1.0f);
+        st.Colors[ImGuiCol_Border] = ImVec4(1.0f, 0.90f, 0.20f, 1.0f);
+        st.FrameBorderSize = 1.5f;
+        st.WindowBorderSize = 2.0f;
+    }
+    const float frame = std::min(st.FrameBorderSize, 1.0f), window = std::min(st.WindowBorderSize, 1.0f);
+    st.ScaleAllSizes(scale);
+    st.FrameBorderSize = std::max(st.FrameBorderSize, frame);       // it rounds down, to none below 1
+    st.WindowBorderSize = std::max(st.WindowBorderSize, window);
+    st.FontSizeBase = !classic ? kFontSize : on_wine_ ? 14.0f : 15.0f;
+    st.FontScaleMain = scale;
+    ImGui::GetStyle() = st;
+    ImGuiIO& io = ImGui::GetIO();
+    io.FontDefault = fonts::face(classic ? fonts::Face::Classic : fonts::Face::Window);
+    io.ConfigNavCaptureKeyboard = !classic;                 // see uses_key
+}
 #endif
 
 ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
@@ -166,24 +221,15 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
 
     // As large as the rest of the computer's windows, times what the user chose. Not while a slider is held,
     // which would move away under the mouse.
-    const float scale = std::clamp(cfg.accessibility.ui_scale, 0.8f, 2.0f) * std::clamp(display_scale, 0.5f, 8.0f);
-    if (applied_scale_ == 0.0f || (!ImGui::IsAnyItemActive() &&
+    const bool classic = cfg.renderer == RendererMode::Classic;
+    float scale = std::clamp(cfg.accessibility.ui_scale, 0.8f, 2.0f) * std::clamp(display_scale, 0.5f, 8.0f);
+    if (classic) {                          // whose parts all have their places, so they have to fit in
+        const ImVec2 size = ImGui::GetIO().DisplaySize;
+        scale = ClassicLayout::measure(static_cast<int>(size.x), static_cast<int>(size.y), scale).scale;
+    }
+    if (applied_scale_ == 0.0f || classic != classic_style_ || (!ImGui::IsAnyItemActive() &&
             (scale != applied_scale_ || cfg.accessibility.high_contrast != applied_high_contrast_))) {
-        applied_scale_ = scale;
-        applied_high_contrast_ = cfg.accessibility.high_contrast;
-        ImGuiStyle st;
-        ImGui::StyleColorsDark(&st);
-        if (applied_high_contrast_) {
-            st.Colors[ImGuiCol_WindowBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.96f);
-            st.Colors[ImGuiCol_Text] = ImVec4(1.0f, 1.0f, 0.90f, 1.0f);
-            st.Colors[ImGuiCol_Border] = ImVec4(1.0f, 0.90f, 0.20f, 1.0f);
-            st.FrameBorderSize = 1.5f;
-            st.WindowBorderSize = 2.0f;
-        }
-        st.ScaleAllSizes(scale);
-        st.FontSizeBase = kFontSize;
-        st.FontScaleMain = scale;
-        ImGui::GetStyle() = st;
+        apply_style(cfg, scale);
     }
 
     if (!buffers_synced_) {
@@ -207,7 +253,17 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
 #endif
     ImGui::NewFrame();
     const ImGuiIO& io = ImGui::GetIO();
-    const float px = ImGui::GetFontSize() / kFontSize;      // what was one pixel, on a screen of any density
+    const float px = applied_scale_;        // what was one pixel, on a screen of any density
+    const auto next_dialog = [&](float width, float height) {
+        if (classic) dialog_size(width, height);
+        else ImGui::SetNextWindowSize(ImVec2(width * px, height * px), ImGuiCond_FirstUseEver);
+    };
+
+    if (classic) {
+        classic_frame(cfg, scene, irc, hovered_status, chat_log, overview_camera, cb);
+    } else {
+    classic_viewport_ = {};
+    classic_dialog_active_ = transcript_.focused = false;
 
     // Top menu bar
     if (ImGui::BeginMainMenuBar()) {
@@ -221,10 +277,20 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
             if (ImGui::MenuItem(overview_camera ? "Switch to Avatar Camera" : "Switch to Overview Camera", "Tab")) {
                 if (cb.on_toggle_camera) cb.on_toggle_camera();
             }
+            if (ImGui::MenuItem("Go to Entry Point", nullptr, false, scene.loaded()) && cb.on_go_to_entry) cb.on_go_to_entry();
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Avatar")) {
+            if (ImGui::MenuItem("Select Avatar...")) show_avatar_ = true;
+#ifndef __EMSCRIPTEN__
+            if (ImGui::MenuItem("Install Custom Avatar...")) offer_custom_avatar(nullptr);
+#endif
+            if (ImGui::MenuItem("Change Nickname...")) ask_nickname(cfg, irc);
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Network")) {
             if (ImGui::MenuItem("Connect / Channel...", nullptr, show_connect_)) show_connect_ = !show_connect_;
+            if (ImGui::MenuItem("Message of the Day...", nullptr, false, irc.is_connected())) show_motd_ = true;
             if (irc.phase() != IrcSession::Phase::Offline && ImGui::MenuItem("Disconnect")) {
                 if (cb.on_disconnect) cb.on_disconnect();
             }
@@ -277,6 +343,10 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
                 for (const auto& m : members) {
                     ImGui::PushID(m.nick.c_str());
                     if (ImGui::Selectable(shown(m.nick).c_str(), whisper_target_ == m.nick)) whisper_target_ = m.nick;
+                    if (m.ignored) {
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("(ignored)");
+                    }
                     if (m.uses_vchat) {
                         ImGui::SameLine();
                         ImGui::TextDisabled("[%s]", m.avatar_file.empty() ? "vchat" : shown(m.avatar_file).c_str());
@@ -289,6 +359,11 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
                 }
                 if (!whisper_target_.empty()) {
                     ImGui::Separator();
+                    for (const auto& m : members) {
+                        bool ignored = m.ignored;
+                        if (m.nick == whisper_target_ && ImGui::Checkbox("Ignore what they say", &ignored) &&
+                            cb.on_set_ignored) cb.on_set_ignored(m.nick, ignored);
+                    }
                     ImGui::Text("Whisper to %s:", shown(whisper_target_).c_str());
                     const bool enter = whisper_input_.draw("##whisper", "", 88.0f * px);
                     ImGui::SameLine();
@@ -374,11 +449,13 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
         ImGui::Text("%s", shown(hovered_status).c_str());
         ImGui::End();
     }
+    }   // the modern window's panels
 
     // Optional Worlds Browser
     if (show_worlds_) {
-        ImGui::SetNextWindowSize(ImVec2(320 * px, 400 * px), ImGuiCond_FirstUseEver);
+        next_dialog(320, 400);
         if (ImGui::Begin("Worlds Browser", &show_worlds_)) {
+            dialog_focus(show_worlds_);
             if (discovered_worlds.empty()) {
                 ImGui::TextWrapped("No worlds found. Import or locate your V-Chat 2.0 files first.");
                 if (ImGui::Button("Import / Locate V-Chat Files...")) {
@@ -388,18 +465,27 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
             }
             for (const auto& wp : discovered_worlds) {
                 const std::string wname = fs::path(wp).filename().string();
+                ImGui::PushID(wp.c_str());                  // two folders may have a world of the same name
                 if (ImGui::Button(shown(wname).c_str(), ImVec2(-1, 0))) {
                     if (cb.on_open_world) cb.on_open_world(wp);
+                    if (classic) show_worlds_ = false;
                 }
+                ImGui::PopID();
             }
         }
         ImGui::End();
     }
 
     // Optional Connect dialog
+    if (connect_asked_ && irc.phase() != IrcSession::Phase::Connecting) {
+        connect_asked_ = false;             // it stays open for another try, or a certificate to trust
+        if (irc.is_connected()) show_connect_ = false;
+    }
     if (show_connect_) {
-        ImGui::SetNextWindowSize(ImVec2(440 * px, 300 * px), ImGuiCond_FirstUseEver);
+        next_dialog(440, 330);
         if (ImGui::Begin("Connect to IRC", &show_connect_)) {
+            dialog_focus(show_connect_);
+            if (classic && ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
             ImGui::InputText("Server", server_buf_, sizeof(server_buf_));
             ImGui::InputInt("Port", &cfg.port);
             if (ImGui::Checkbox("TLS (port 6697)", &cfg.tls)) {
@@ -426,6 +512,8 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
             bool only_old = !cfg.utf8_chat;
             if (ImGui::Checkbox("Everyone here uses the original V-Chat", &only_old)) cfg.utf8_chat = !only_old;
             ImGui::SetItemTooltip("Sends nothing it cannot show: emoji become :) and :black_heart:");
+            const bool connecting = irc.phase() == IrcSession::Phase::Connecting;
+            ImGui::BeginDisabled(connecting);
             if (ImGui::Button("Connect & Join")) {
                 cfg.server = server_buf_;
                 cfg.nick = nick_buf_;
@@ -433,13 +521,20 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
                 cfg.avatar = avatar_buf_;
                 if (cb.on_connect) cb.on_connect();
                 copy_str(nick_buf_, sizeof(nick_buf_), irc.nick());     // a guest name, if it was empty
+                connect_asked_ = true;
             }
-            ImGui::SameLine();
-            if (irc.is_connected() && ImGui::Button("Join Channel")) {
-                cfg.channel = channel_buf_;
-                if (cb.on_join_channel) cb.on_join_channel(cfg.channel);
+            ImGui::EndDisabled();
+            if (connecting) {
+                ImGui::SameLine();
+                if (ImGui::Button("Cancel") && cb.on_disconnect) cb.on_disconnect();
+            } else if (irc.is_connected()) {
+                ImGui::SameLine();
+                if (ImGui::Button("Join Channel")) {
+                    cfg.channel = channel_buf_;
+                    if (cb.on_join_channel) cb.on_join_channel(cfg.channel);
+                }
             }
-            if (irc.phase() == IrcSession::Phase::Connecting) {
+            if (connecting) {
                 ImGui::TextDisabled("Connecting to %s...", irc.server().c_str());
             } else if (irc.phase() == IrcSession::Phase::Offline && !irc.last_error().empty()) {
                 ImGui::TextWrapped("Not connected: %s.", shown(irc.last_error()).c_str());
@@ -447,6 +542,7 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
                     ImGui::TextWrapped("Trust it only if that is what the server's owner says it should be.");
                     if (ImGui::Button("Trust this certificate from now on") && cb.on_trust_certificate) {
                         cb.on_trust_certificate();
+                        connect_asked_ = true;
                     }
                 }
             }
@@ -456,15 +552,19 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
 
     // Optional Settings & Rebindable Controls dialog
     if (show_settings_) {
-        ImGui::SetNextWindowSize(ImVec2(500 * px, 460 * px), ImGuiCond_FirstUseEver);
+        next_dialog(500, 460);
         if (ImGui::Begin("Settings & Rebindable Controls", &show_settings_)) {
-            ImGui::SetNextItemWidth(-95.0f * px);
+            dialog_focus(show_settings_);
+            const auto& st = ImGui::GetStyle();
+            const float beside = ImGui::CalcTextSize("HD Pack Folder").x + ImGui::CalcTextSize("Browse...").x +
+                                 st.ItemInnerSpacing.x + st.ItemSpacing.x + st.FramePadding.x * 2.0f + 2.0f;
+            ImGui::SetNextItemWidth(-beside);
             ImGui::InputText("V-Chat Folder", vchat_root_buf_, sizeof(vchat_root_buf_));
             ImGui::SameLine();
             if (ImGui::Button("Browse...##vchat") && cb.on_browse_vchat_folder) {
                 cb.on_browse_vchat_folder();
             }
-            ImGui::SetNextItemWidth(-95.0f * px);
+            ImGui::SetNextItemWidth(-beside);
             ImGui::InputText("HD Pack Folder", hd_pack_buf_, sizeof(hd_pack_buf_));
             ImGui::SameLine();
             if (ImGui::Button("Browse...##hdpack") && cb.on_browse_hd_pack_folder) {
@@ -541,12 +641,14 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
             }
         }
         ImGui::End();
+        if (!show_settings_) rebinding_slot_ = -1;
     }
 
     // V-Chat 2.0 Files Setup Wizard (shared with vchatfmt, MCP tools, and Blender add-on)
     if (show_asset_setup_) {
-        ImGui::SetNextWindowSize(ImVec2(640 * px, 490 * px), ImGuiCond_FirstUseEver);
+        next_dialog(760, 520);
         if (ImGui::Begin("V-Chat 2.0 Files Setup", &show_asset_setup_)) {
+            dialog_focus(show_asset_setup_);
             ImGui::TextWrapped(
                 "OpenVChat ships none of Microsoft's files. Point OpenVChat at your existing "
                 "Microsoft V-Chat 2.0 installation or import a downloaded archive (.zip / .exe / .cab). "
@@ -558,12 +660,10 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
             if (ImGui::Button("MS V-Chat Museum (Suite)")) {
                 if (cb.on_open_url) cb.on_open_url("https://msvchat.github.io/");
             }
-            ImGui::SameLine();
-            if (ImGui::Button("archive.org (2.0.0.220 vchat2L.exe)")) {
+            if (next_button("archive.org (2.0.0.220 vchat2L.exe)")) {
                 if (cb.on_open_url) cb.on_open_url("https://archive.org/details/2.0.0.220-vchat-2-l");
             }
-            ImGui::SameLine();
-            if (ImGui::Button("archive.org (Worlds ZIP)")) {
+            if (next_button("archive.org (Worlds ZIP)")) {
                 if (cb.on_open_url) cb.on_open_url("https://archive.org/details/vchatreleasesworlds");
             }
 
@@ -575,12 +675,10 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
             if (ImGui::Button("Auto-Detect Installed V-Chat")) {
                 if (cb.on_autodetect_vchat) cb.on_autodetect_vchat();
             }
-            ImGui::SameLine();
-            if (ImGui::Button("Browse V-Chat Folder...")) {
+            if (next_button("Browse V-Chat Folder...")) {
                 if (cb.on_browse_vchat_folder) cb.on_browse_vchat_folder();
             }
-            ImGui::SameLine();
-            if (ImGui::Button("Import Installer / Archive (.zip / .exe / .cab)...")) {
+            if (next_button("Import Installer / Archive (.zip / .exe / .cab)...")) {
                 if (cb.on_import_vchat_archive) cb.on_import_vchat_archive();
             }
             if (asset_setup.busy) {
@@ -644,8 +742,9 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
     }
 
     if (show_a11y_log_) {
-        ImGui::SetNextWindowSize(ImVec2(420 * px, 260 * px), ImGuiCond_FirstUseEver);
+        next_dialog(420, 260);
         if (ImGui::Begin("Accessible Transcript", &show_a11y_log_)) {
+            dialog_focus(show_a11y_log_);
             for (const auto& a : a11y_log) {
                 ImGui::TextWrapped("[%s] %s", a.category.c_str(), shown(a.text).c_str());
             }
@@ -655,6 +754,8 @@ ImDrawData* ClientUi::build_frame(ClientConfig& cfg,
         }
         ImGui::End();
     }
+
+    shared_dialogs(cfg, scene, irc, cb);
 
     ImGui::Render();
 #ifdef __EMSCRIPTEN__

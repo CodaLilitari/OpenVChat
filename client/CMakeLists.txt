@@ -63,7 +63,7 @@ endif()
 
 # 3. Optional OpenSSL for IRC over TLS (port 6697; browsers use wss:// via WebSocket)
 if(NOT EMSCRIPTEN)
-    find_package(OpenSSL QUIET)
+    find_package(OpenSSL 1.1.1 QUIET)
 endif()
 
 # Emoji come with the program, so that everyone sees the same ones: assets/emoji.bin as eight-byte numbers.
@@ -100,6 +100,8 @@ add_library(openvchat_client_core STATIC
     src/renderer_modern.cpp
     src/agent_bridge.cpp
     src/ui_imgui.cpp
+    src/ui_classic.cpp
+    src/classic_art.cpp
     src/client_app.cpp
 )
 
@@ -131,7 +133,7 @@ else()
 endif()
 
 if(WIN32)
-    target_link_libraries(openvchat_client_core PRIVATE ws2_32 crypt32 ole32 advapi32 shell32)
+    target_link_libraries(openvchat_client_core PRIVATE ws2_32 crypt32 ole32 advapi32 shell32 gdi32)
     target_compile_definitions(openvchat_client_core PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
 endif()
 
@@ -180,15 +182,23 @@ if(OPENVCHAT_BUILD_TESTS AND BUILD_TESTING AND NOT EMSCRIPTEN)
     add_test(NAME client_e2e COMMAND test_client_e2e)
 
     if(OPENVCHAT_CLIENT_IMGUI)
-        add_executable(test_client_ui tests/test_client_ui.cpp)
-        target_link_libraries(test_client_ui PRIVATE openvchat_client_core)
-        if(MSVC)
-            target_compile_options(test_client_ui PRIVATE /W4 /permissive- /utf-8)
-            target_compile_definitions(test_client_ui PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
-        else()
-            target_compile_options(test_client_ui PRIVATE -Wall -Wextra -Wpedantic)
-        endif()
-        file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/pictures)
-        add_test(NAME client_ui COMMAND test_client_ui ${CMAKE_CURRENT_BINARY_DIR}/pictures)
+        set(pictures ${CMAKE_CURRENT_BINARY_DIR}/pictures)
+        file(MAKE_DIRECTORY ${pictures}/classic ${pictures}/classic-150)
+        foreach(name test_client_ui test_classic_ui)
+            add_executable(${name} tests/${name}.cpp)
+            target_link_libraries(${name} PRIVATE openvchat_client_core)
+            if(MSVC)
+                target_compile_options(${name} PRIVATE /W4 /permissive- /utf-8)
+                target_compile_definitions(${name} PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+            else()
+                target_compile_options(${name} PRIVATE -Wall -Wextra -Wpedantic)
+            endif()
+        endforeach()
+        add_test(NAME client_ui COMMAND test_client_ui ${pictures})
+        add_test(NAME classic_ui COMMAND test_classic_ui)
+        add_test(NAME classic_ui_scaled COMMAND test_classic_ui)
+        set_tests_properties(classic_ui PROPERTIES TIMEOUT 300 ENVIRONMENT "OPENVCHAT_TEST_DIALOG_DIR=${pictures}/classic")
+        set_tests_properties(classic_ui_scaled PROPERTIES TIMEOUT 300
+            ENVIRONMENT "OPENVCHAT_TEST_SCALE=1.5;OPENVCHAT_TEST_DIALOG_DIR=${pictures}/classic-150")
     endif()
 endif()

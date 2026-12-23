@@ -10,6 +10,13 @@
 
 #include <SDL3/SDL_keyboard.h>
 
+#ifdef _WIN32
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#endif
+
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -194,6 +201,7 @@ bool ClientConfig::load_ini(const std::string& path) {
         else if (k == "avatar") avatar = v;
         else if (k == "renderer") renderer = (vchat::ascii_lower(v) == "classic") ? RendererMode::Classic : RendererMode::Modern;
         else if (k == "classic_palette") classic_palette = (v != "0" && v != "false");
+        else if (k == "classic_transcript_height") classic_transcript_height = std::clamp(std::atoi(v.c_str()), 0, 600);
         else if (k == "msaa_samples") msaa_samples = std::atoi(v.c_str());
         else if (k == "master_volume") master_volume = std::strtof(v.c_str(), nullptr);
         else if (k == "muted") muted = (v == "1" || v == "true");
@@ -242,6 +250,7 @@ bool ClientConfig::save_ini(const std::string& path) const {
         << "avatar=" << avatar << "\n"
         << "renderer=" << (renderer == RendererMode::Classic ? "classic" : "modern") << "\n"
         << "classic_palette=" << (classic_palette ? 1 : 0) << "\n"
+        << "classic_transcript_height=" << classic_transcript_height << "\n"
         << "msaa_samples=" << msaa_samples << "\n"
         << "master_volume=" << master_volume << "\n"
         << "muted=" << (muted ? 1 : 0) << "\n"
@@ -288,6 +297,15 @@ void ClientConfig::pin_certificate(const std::string& host, int tcp_port, const 
         return vchat::ascii_lower(c).rfind(key, 0) == 0;
     }), all.end());
     all.push_back(key + text::one_line(sha256));
+}
+
+bool running_on_wine() {
+#ifdef _WIN32
+    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    return ntdll && GetProcAddress(ntdll, "wine_get_version") != nullptr;
+#else
+    return false;
+#endif
 }
 
 } // namespace openvchat

@@ -27,6 +27,7 @@ struct RemoteMember {
     std::string active_gesture_name;
     std::chrono::steady_clock::time_point gesture_started{};
     bool gesture_active = false;
+    bool ignored = false;                       // see set_ignored
 };
 
 struct ClientEvent {
@@ -41,6 +42,15 @@ struct ClientEvent {
     std::string gesture;
     double x = 0.0, y = 0.0, z = 0.0;
     bool has_pos = false;
+};
+
+// What the server has to say to everyone who connects. It belongs to the connection, not to a room.
+struct MessageOfTheDay {
+    enum class State { Waiting, Receiving, Complete, Missing };
+    State state = State::Waiting;
+    std::string heading, text, footer;          // without colours and the like
+    unsigned lines = 0;
+    bool truncated = false;                     // it was longer than anyone would read
 };
 
 // One V-Chat presence on an IRC server. A thread of its own does everything that waits (looking up
@@ -92,7 +102,14 @@ public:
     bool whisper(const std::string& target_nick, const std::string& text);
     bool send_gesture(const std::string& gesture_name);
     bool send_action(const std::string& action_text);
+    // The name changes when the server says so: a "renamed" or "refused" event follows.
     bool change_nick(const std::string& nick);
+    static bool valid_nickname(const std::string& nick);
+    // Hides what someone in this room says and does from now on, but not where they are. It follows them
+    // when they change their name, and ends when they or we leave.
+    bool set_ignored(const std::string& nick, bool ignored);
+    // Asks for the message of the day anew.
+    bool request_motd();
     void set_avatar(const std::string& avatar_file, const std::string& world_folder = "");
 
     // Updates our own place and broadcasts to the channel respecting V-Chat 2.0's
@@ -118,6 +135,7 @@ public:
     int port() const;
     std::string channel() const;
     std::string topic_world_name() const;
+    MessageOfTheDay message_of_the_day() const;
     std::string avatar_file() const;
     vchat::chatproto::Place my_place() const;
     std::vector<RemoteMember> members() const;

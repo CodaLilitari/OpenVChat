@@ -1,6 +1,7 @@
 // OpenVChat SDL3 Client — Classic V-Chat Renderer & RGBA PNG encoder.
 // Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
 #include "renderer_classic.hpp"
+#include "classic_layout.hpp"
 
 #include <zlib.h>
 
@@ -138,7 +139,7 @@ void eval_lighting(const std::vector<SceneLight>& lights,
 }
 
 inline void sample_texture(const TextureData& tex, float u, float v,
-                           bool wrap_u, bool wrap_v, bool bilinear,
+                           bool wrap_u, bool wrap_v, bool bilinear, bool weight_alpha,
                            int anim_frames, int anim_frame_idx,
                            float& r, float& g, float& b, float& a) {
     if (wrap_u) {
@@ -177,9 +178,12 @@ inline void sample_texture(const TextureData& tex, float u, float v,
         x = wrap_u ? ((x % tex.width) + tex.width) % tex.width : std::clamp(x, 0, tex.width - 1);
         y = wrap_v ? ((y % tex.height) + tex.height) % tex.height : std::clamp(y, 0, tex.height - 1);
         const size_t idx = (static_cast<size_t>(y) * tex.width + x) * 4;
-        cr += tex.rgba[idx + 0] * w_factor;
-        cg += tex.rgba[idx + 1] * w_factor;
-        cb += tex.rgba[idx + 2] * w_factor;
+        // Modern's software fallback must ignore the RGB of transparent
+        // avatar pixels during filtering, just like the GPU upload.
+        const float color_weight = weight_alpha ? w_factor * tex.rgba[idx + 3] : w_factor;
+        cr += tex.rgba[idx + 0] * color_weight;
+        cg += tex.rgba[idx + 1] * color_weight;
+        cb += tex.rgba[idx + 2] * color_weight;
         ca += tex.rgba[idx + 3] * w_factor;
     };
     r = g = b = a = 0.0f;
@@ -187,9 +191,10 @@ inline void sample_texture(const TextureData& tex, float u, float v,
     fetch(x0 + 1, y0, tx * (1 - ty), r, g, b, a);
     fetch(x0, y0 + 1, (1 - tx) * ty, r, g, b, a);
     fetch(x0 + 1, y0 + 1, tx * ty, r, g, b, a);
-    r *= (1.0f / 255.0f);
-    g *= (1.0f / 255.0f);
-    b *= (1.0f / 255.0f);
+    const float scale = weight_alpha && a > 0.0f ? 1.0f / (a * 255.0f) : 1.0f / 255.0f;
+    r *= scale;
+    g *= scale;
+    b *= scale;
     a *= (1.0f / 255.0f);
 }
 
@@ -286,7 +291,31 @@ bool ClassicRenderer::init(SDL_Window* window, int width, int height, bool headl
     return true;
 }
 
+void ClassicRenderer::reset_portrait() {
+    if (portrait_) SDL_DestroyTexture(portrait_);
+    portrait_ = nullptr;
+    portrait_key_.clear();
+}
+
+SDL_Texture* ClassicRenderer::portrait(const AvatarSheet& sheet) {
+    if (!sdl_renderer_) return nullptr;
+    if (portrait_ && portrait_key_ == sheet.key) return portrait_;
+    reset_portrait();
+    const auto& tex = sheet.texture;
+    portrait_ = SDL_CreateTexture(sdl_renderer_, SDL_PIXELFORMAT_RGBA32,
+                                  SDL_TEXTUREACCESS_STATIC, tex.width, tex.height);
+    if (portrait_) {
+        SDL_SetTextureBlendMode(portrait_, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(portrait_, SDL_SCALEMODE_NEAREST);
+        if (SDL_UpdateTexture(portrait_, nullptr, tex.rgba.data(), tex.width * 4))
+            portrait_key_ = sheet.key;
+        else reset_portrait();
+    }
+    return portrait_;
+}
+
 void ClassicRenderer::shutdown() {
+    reset_portrait();
 #ifdef OPENVCHAT_HAS_IMGUI
     if (imgui_inited_) {
         ImGui_ImplSDLRenderer3_Shutdown();
@@ -365,7 +394,8 @@ void ClassicRenderer::render_software(WorldScene& scene,
 
     auto rasterize_tri = [&](const ClipVert& v0, const ClipVert& v1, const ClipVert& v2,
                              const TextureData* tex, bool wrap_u, bool wrap_v,
-                             int anim_frames, int anim_idx, bool wireframe, bool alpha_blend) {
+                             int anim_frames, int anim_idx, bool wireframe, bool alpha_blend,
+                             bool weight_alpha = false) {
         ClipVert in[3] = {v0, v1, v2};
         ClipVert clipped[6];
         const int n = clip_near_plane(in, 3, clipped);
@@ -426,7 +456,8 @@ void ClassicRenderer::render_software(WorldScene& scene,
                         const float u = (e0 * tri[0]->u * inv_w[0] + e1 * tri[1]->u * inv_w[1] + e2 * tri[2]->u * inv_w[2]) * persp_w;
                         const float v = (e0 * tri[0]->v * inv_w[0] + e1 * tri[1]->v * inv_w[1] + e2 * tri[2]->v * inv_w[2]) * persp_w;
                         float tr, tg, tb, ta;
-                        sample_texture(*tex, u, v, wrap_u, wrap_v, bilinear_filter, anim_frames, anim_idx, tr, tg, tb, ta);
+                        sample_texture(*tex, u, v, wrap_u, wrap_v, bilinear_filter, weight_alpha,
+                                       anim_frames, anim_idx, tr, tg, tb, ta);
                         r *= tr; g *= tg; b *= tb; a *= ta;
                     }
 
@@ -554,9 +585,7 @@ void ClassicRenderer::render_software(WorldScene& scene,
         const float hw = bb->width * 0.5f;
         const float y_bot = bb->y - bb->height * 0.72f;
         const float y_top = y_bot + bb->height;
-        const int frame = std::clamp(bb->frame_index, 0, sheet->frame_count - 1);
-        const float v0 = static_cast<float>(frame) / static_cast<float>(sheet->frame_count);
-        const float v1 = static_cast<float>(frame + 1) / static_cast<float>(sheet->frame_count);
+        const auto [v0, v1] = sheet->frame_v(bb->frame_index, bilinear_filter);
 
         auto project_pt = [&](float wx, float wy, float wz, float u, float v) -> ClipVert {
             ClipVert cv{};
@@ -573,9 +602,9 @@ void ClassicRenderer::render_software(WorldScene& scene,
         const ClipVert br = project_pt(bb->x + rx * hw, y_bot, bb->z + rz * hw, 1.0f, v1);
         const ClipVert tr = project_pt(bb->x + rx * hw, y_top, bb->z + rz * hw, 1.0f, v0);
         const ClipVert tl = project_pt(bb->x - rx * hw, y_top, bb->z - rz * hw, 0.0f, v0);
-        const bool blend = sheet->texture.is_hd;
-        rasterize_tri(bl, br, tr, &sheet->texture, false, false, 1, 0, false, blend);
-        rasterize_tri(bl, tr, tl, &sheet->texture, false, false, 1, 0, false, blend);
+        const bool blend = sheet->texture.is_hd || bilinear_filter;
+        rasterize_tri(bl, br, tr, &sheet->texture, false, false, 1, 0, false, blend, bilinear_filter);
+        rasterize_tri(bl, tr, tl, &sheet->texture, false, false, 1, 0, false, blend, bilinear_filter);
     }
 }
 
@@ -584,6 +613,16 @@ void ClassicRenderer::render_frame(WorldScene& scene,
                                    const std::vector<AvatarBillboard>& billboards,
                                    float elapsed_seconds,
                                    ImDrawData* imgui_draw_data) {
+    pane_ = {};
+#ifdef OPENVCHAT_HAS_IMGUI
+    if (imgui_inited_ && imgui_draw_data && viewport_.w > 0 && viewport_.h > 0) {
+        const auto scale = imgui_draw_data->FramebufferScale;
+        const auto& r = viewport_;
+        pane_ = {std::round(r.x * scale.x), std::round(r.y * scale.y),
+                 std::round(r.w * scale.x), std::round(r.h * scale.y)};
+        resize(static_cast<int>(pane_.w), static_cast<int>(pane_.h));
+    }
+#endif
     render_software(scene, cam, billboards, elapsed_seconds,
                     /*bilinear_filter=*/false,
                     /*use_palette=*/opts_.classic_palette);
@@ -608,7 +647,7 @@ void ClassicRenderer::present(ImDrawData* imgui_draw_data) {
     }
     SDL_RenderClear(sdl_renderer_);
     if (fb_texture_) {
-        SDL_RenderTexture(sdl_renderer_, fb_texture_, nullptr, nullptr);
+        SDL_RenderTexture(sdl_renderer_, fb_texture_, nullptr, pane_.w > 0 ? &pane_ : nullptr);
     }
     if (imgui_inited_ && imgui_draw_data) draw_panels(imgui_draw_data, sdl_renderer_);
     SDL_RenderPresent(sdl_renderer_);

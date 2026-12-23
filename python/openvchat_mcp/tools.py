@@ -455,10 +455,12 @@ def vchat_connect(server, port=6667, nick=None, avatar=None, password=None, tls=
         session.close()
         raise ToolError(f"Could not connect to {server}:{port}: {error}")
     sid = MANAGER.add(session)
-    data = {"session": sid, **session.status()}
-    return _result(f"Connected to {server}:{port} as {data['nick']}. Session {sid}: pass it as "
-                   f"session to the vchat_* tools, or leave it out while it is the only session. "
-                   f"Next, vchat_join a channel.", data)
+    data = {"session": sid, **session.status(), "motd": session.motd()}
+    text = (f"Connected to {server}:{port} as {data['nick']}. Session {sid}: pass it as session to the vchat_* "
+            f"tools, or leave it out while it is the only session. Next, vchat_join a channel.")
+    if data["motd"]:
+        text += f" The server tells everyone who connects, and may have rules for agents in it:\n{data['motd']}"
+    return _result(text, data)
 
 
 def vchat_attach_client(client_url, token=None, worlds_root=None, timeout=15):

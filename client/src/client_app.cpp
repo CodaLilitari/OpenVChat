@@ -2,6 +2,7 @@
 // Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
 #include "client_app.hpp"
 
+#include "renderer_classic.hpp"
 #include "text.hpp"
 #include "vchat/avatar.hpp"
 #include "vchat/chatproto.hpp"
@@ -123,6 +124,7 @@ bool ClientApp::create_window_for_mode(RendererMode mode, std::string* err_out) 
                           std::min(static_cast<int>(static_cast<float>(cfg_.height) * larger), room.h * 9 / 10));
         SDL_SetWindowPosition(window_, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
     }
+    SDL_SetWindowMinimumSize(window_, 540, 360);            // less has no room for the classic window's parts
     SDL_ShowWindow(window_);
     SDL_SyncWindow(window_);
     return true;
@@ -308,6 +310,7 @@ void ClientApp::poll_pending_dialogs_and_imports() {
 
 bool ClientApp::init(const ClientConfig& cfg, std::string* err_out) {
     cfg_ = cfg;
+    scene_.set_avatar_profile(cfg_.config_path);
     quit_requested_ = false;
     elapsed_ = 0.0f;
 
@@ -464,13 +467,11 @@ bool ClientApp::load_world(const std::string& world_path_or_name, std::string* e
     if (!scene_.load(world_path_or_name, cfg_.vchat_root, cfg_.hd_pack_dir, err_out)) {
         return false;
     }
-    const auto ep = scene_.folder()->entry_viewpoint();
-    avatar_cam_.x = static_cast<float>(ep.x);
-    avatar_cam_.y = static_cast<float>(ep.y);
-    avatar_cam_.z = static_cast<float>(ep.z);
-    avatar_cam_.yaw = static_cast<float>(ep.bearing * kPi / 180.0);
-    avatar_cam_.pitch = 0.0f;
-
+    // Two worlds may have different pictures for avatars of the same name.
+    if (renderer_ && renderer_->mode() == RendererMode::Classic) {
+        static_cast<ClassicRenderer*>(renderer_.get())->reset_portrait();
+    }
+    stand_at_entry();
     if (auto ov = scene_.folder()->viewpoint("camera1")) {
         overview_cam_.x = static_cast<float>(ov->x);
         overview_cam_.y = static_cast<float>(ov->y);
@@ -492,15 +493,58 @@ bool ClientApp::load_world(const std::string& world_path_or_name, std::string* e
         if (l.kind == vchat::hotlinks::kPortal) ++portal_count;
     }
     a11y_.announce_world(scene_.name(), portal_count);
-
-    // Sync our entry place with IRC if already joined.
-    vchat::chatproto::Place p;
-    p.x = avatar_cam_.x;
-    p.y = avatar_cam_.y;
-    p.z = avatar_cam_.z;
-    p.heading = vchat::chatproto::heading_from_bearing(avatar_cam_.yaw * 180.0 / kPi);
-    irc_.update_place(p, true);
+    tell_place();
     return true;
+}
+
+void ClientApp::stand_at_entry() {
+    hovered_hotlink_ = -1;                      // what was under the mouse is somewhere else now
+    hovered_status_.clear();
+    const auto ep = scene_.folder()->entry_viewpoint();
+    avatar_cam_.x = static_cast<float>(ep.x);
+    avatar_cam_.y = static_cast<float>(ep.y);
+    avatar_cam_.z = static_cast<float>(ep.z);
+    avatar_cam_.yaw = static_cast<float>(ep.bearing * kPi / 180.0);
+    avatar_cam_.pitch = 0.0f;
+}
+
+void ClientApp::go_to_entry() {
+    if (!scene_.loaded()) return;
+    overview_mode_ = false;
+    stand_at_entry();
+    tell_place();
+}
+
+void ClientApp::walk_up_to(const RemoteMember& member) {
+    if (!scene_.loaded() || !member.place) return;
+    const double dx = double{member.place->x} - avatar_cam_.x, dz = double{member.place->z} - avatar_cam_.z;
+    const double distance = std::hypot(dx, dz);
+    if (!std::isfinite(distance)) return;
+    overview_mode_ = false;
+    constexpr double kBeside = 1.5;             // near enough to talk, and to see all of them
+    if (distance > kBeside) {
+        const auto there = scene_.folder()->clip_move(avatar_cam_.x, avatar_cam_.z,
+                                                      member.place->x - kBeside * dx / distance,
+                                                      member.place->z - kBeside * dz / distance);
+        avatar_cam_.x = static_cast<float>(there.x);
+        avatar_cam_.z = static_cast<float>(there.z);
+    }
+    if (distance > 0.001) avatar_cam_.yaw = static_cast<float>(std::atan2(dx, dz));
+    avatar_cam_.pitch = 0.0f;
+    hovered_hotlink_ = -1;
+    hovered_status_.clear();
+    tell_place();
+}
+
+void ClientApp::tell_place() {
+    irc_.update_place({avatar_cam_.x, avatar_cam_.y, avatar_cam_.z,
+                       vchat::chatproto::heading_from_bearing(avatar_cam_.yaw * 180.0 / kPi)}, true);
+}
+
+void ClientApp::set_avatar(const std::string& avatar_file) {
+    cfg_.avatar = avatar_file;
+    irc_.set_avatar(avatar_file, scene_.folder() ? scene_.folder()->folder() : "");
+    persist_config_if_interactive();
 }
 
 bool ClientApp::load_world_named(const std::string& world_name, std::string* err_out) {
@@ -516,7 +560,20 @@ bool ClientApp::load_world_named(const std::string& world_name, std::string* err
 }
 
 RenderCamera ClientApp::active_camera() const {
-    return overview_mode_ ? overview_cam_ : avatar_cam_;
+    RenderCamera cam = overview_mode_ ? overview_cam_ : avatar_cam_;
+    // The original enlarges the scene with its pane's width; more height only shows more above and below.
+    // Drawing and picking both want the angle from top to bottom.
+    const Pane view = ui_.classic_viewport();
+    if (view.w > 0 && view.h > 0) {
+        cam.fov_deg = std::atan2(static_cast<float>(view.h), 2.0f * static_cast<float>(view.w)) * (360.0f / kPi);
+    }
+    return cam;
+}
+
+void ClientApp::gesture(const std::string& name) {
+    ui_.preview_gesture(name);
+    // On a channel an event follows, and is announced like everyone else's.
+    if (!irc_.send_gesture(name)) a11y_.announce_gesture(cfg_.nick, name);
 }
 
 void ClientApp::handle_chat_command(const std::string& input) {
@@ -583,7 +640,7 @@ void ClientApp::open_web_link(const std::string& address) {
 
 void ClientApp::activate_hotlink(int hotlink_idx) {
     if (hotlink_idx < 0 || static_cast<size_t>(hotlink_idx) >= scene_.hotlinks().size()) return;
-    const auto& link = scene_.hotlinks()[static_cast<size_t>(hotlink_idx)];
+    const auto link = scene_.hotlinks()[static_cast<size_t>(hotlink_idx)];      // a copy: portals replace the world
     if (link.kind == vchat::hotlinks::kWebLink) {
         if (!link.address.empty()) open_web_link(link.address);
         return;
@@ -616,8 +673,7 @@ void ClientApp::stand_at(const std::array<double, 6>& d) {
     if (std::hypot(d[3], d[5]) > 1e-4) {
         avatar_cam_.yaw = static_cast<float>(vchat::worldfolder::bearing_from_dir(d[3], d[5]) * kPi / 180.0);
     }
-    irc_.update_place({avatar_cam_.x, avatar_cam_.y, avatar_cam_.z,
-                       vchat::chatproto::heading_from_bearing(avatar_cam_.yaw * 180.0 / kPi)}, true);
+    tell_place();
 }
 
 void ClientApp::arrive(const Travel& travel) {
@@ -629,6 +685,16 @@ void ClientApp::arrive(const Travel& travel) {
     }
     arrived_ = travel;
     arrived_->until = Clock::now() + kTravelTime;
+}
+
+int ClientApp::link_at(float x, float y) const {
+    if (!window_ || !scene_.loaded() || ui_.wants_mouse()) return -1;
+    Pane view = ui_.classic_viewport();
+    if (view.w <= 0) SDL_GetWindowSize(window_, &view.w, &view.h);
+    if (!view.contains(x, y)) return -1;
+    const auto hit = scene_.pick_hotlink(active_camera(), view.w, view.h, x - static_cast<float>(view.x),
+                                         y - static_cast<float>(view.y));
+    return hit ? hit->hotlink_index : -1;
 }
 
 void ClientApp::handle_sdl_events(bool& running) {
@@ -657,6 +723,11 @@ void ClientApp::handle_sdl_events(bool& running) {
                 running = false;
                 quit_requested_ = true;
                 break;
+#if defined(OPENVCHAT_HAS_IMGUI) && !defined(__EMSCRIPTEN__)
+            case SDL_EVENT_DROP_FILE:
+                if (ev.drop.data) ui_.offer_custom_avatar(ev.drop.data);
+                break;
+#endif
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
             case SDL_EVENT_WINDOW_RESIZED: {
                 int pw = 0, ph = 0;
@@ -676,6 +747,8 @@ void ClientApp::handle_sdl_events(bool& running) {
                 }
                 break;
             case SDL_EVENT_KEY_DOWN:
+                // With Ctrl or Alt they are the classic window's commands and menus.
+                if (cfg_.renderer == RendererMode::Classic && (ev.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT))) break;
                 if (!ui_.uses_key(ev.key.scancode) && !ev.key.repeat) {
                     const SDL_Scancode sc = ev.key.scancode;
                     if (sc == cfg_.keys.focus_chat || sc == SDL_SCANCODE_KP_ENTER) {
@@ -686,21 +759,21 @@ void ClientApp::handle_sdl_events(bool& running) {
                         const RendererMode next = (cfg_.renderer == RendererMode::Classic)
                             ? RendererMode::Modern : RendererMode::Classic;
                         (void)switch_renderer(next);
-                    } else if (sc == cfg_.keys.gesture_wave) irc_.send_gesture("wave");
-                    else if (sc == cfg_.keys.gesture_happy) irc_.send_gesture("happy");
-                    else if (sc == cfg_.keys.gesture_flirt) irc_.send_gesture("flirt");
-                    else if (sc == cfg_.keys.gesture_shrug) irc_.send_gesture("shrug");
-                    else if (sc == cfg_.keys.gesture_sad) irc_.send_gesture("sad");
-                    else if (sc == cfg_.keys.gesture_angry) irc_.send_gesture("angry");
-                    else if (sc == cfg_.keys.gesture_silly) irc_.send_gesture("silly");
+                    } else if (sc == cfg_.keys.gesture_wave) gesture("wave");
+                    else if (sc == cfg_.keys.gesture_happy) gesture("happy");
+                    else if (sc == cfg_.keys.gesture_flirt) gesture("flirt");
+                    else if (sc == cfg_.keys.gesture_shrug) gesture("shrug");
+                    else if (sc == cfg_.keys.gesture_sad) gesture("sad");
+                    else if (sc == cfg_.keys.gesture_angry) gesture("angry");
+                    else if (sc == cfg_.keys.gesture_silly) gesture("silly");
                 }
                 break;
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
                 if (!ui_.wants_mouse()) {
                     if (ev.button.button == SDL_BUTTON_RIGHT) {
                         mouse_looking_ = true;
-                    } else if (ev.button.button == SDL_BUTTON_LEFT && hovered_hotlink_ >= 0) {
-                        activate_hotlink(hovered_hotlink_);
+                    } else if (ev.button.button == SDL_BUTTON_LEFT) {
+                        activate_hotlink(link_at(ev.button.x, ev.button.y));
                     }
                 }
                 break;
@@ -713,19 +786,15 @@ void ClientApp::handle_sdl_events(bool& running) {
                 if (mouse_looking_) {
                     avatar_cam_.yaw += ev.motion.xrel * 0.005f;
                     avatar_cam_.pitch = std::clamp(avatar_cam_.pitch - ev.motion.yrel * 0.004f, -1.2f, 1.2f);
-                } else if (!ui_.wants_mouse() && window_ && scene_.loaded()) {
-                    int ww = 0, wh = 0;
-                    SDL_GetWindowSize(window_, &ww, &wh);
-                    auto hit = scene_.pick_hotlink(active_camera(), ww, wh, ev.motion.x, ev.motion.y);
-                    if (hit.has_value()) {
-                        hovered_hotlink_ = hit->hotlink_index;
+                } else {
+                    hovered_hotlink_ = link_at(ev.motion.x, ev.motion.y);
+                    if (hovered_hotlink_ >= 0) {
                         const auto& l = scene_.hotlinks()[static_cast<size_t>(hovered_hotlink_)];
                         hovered_status_ = l.description.empty()
                             ? (l.kind + ": " + l.object)
                             : l.description;
                         if (l.kind == vchat::hotlinks::kWebLink) hovered_status_ += " (" + l.address + ")";
                     } else {
-                        hovered_hotlink_ = -1;
                         hovered_status_.clear();
                     }
                 }
@@ -741,8 +810,9 @@ void ClientApp::update_movement(float dt) {
 
     int num_keys = 0;
     const bool* keys = SDL_GetKeyboardState(&num_keys);
+    const bool command = cfg_.renderer == RendererMode::Classic && (SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_ALT));
     auto held = [&](SDL_Scancode sc) {
-        return sc > 0 && static_cast<int>(sc) < num_keys && keys[sc] && !ui_.uses_key(sc);
+        return sc > 0 && static_cast<int>(sc) < num_keys && keys[sc] && !command && !ui_.uses_key(sc);
     };
 
     float forward = 0.0f;
@@ -960,11 +1030,11 @@ std::string ClientApp::build_state_json() const {
             << ",\"walk_in\":" << (l.walk_in ? "true" : "false")
             << ",\"enabled\":" << (l.enabled ? "true" : "false") << "}";
     }
-    oss << "],\"events\":[";
-    const size_t ev_start = chat_log_.size() > 50 ? chat_log_.size() - 50 : 0;
-    for (size_t i = ev_start; i < chat_log_.size(); ++i) {
-        const auto& e = chat_log_[i];
-        if (i > ev_start) oss << ",";
+    oss << "],\"events\":[";                    // not chat_log_, which the person at the window can clear
+    const auto events = irc_.events_since(last_seen_event_ > 50 ? last_seen_event_ - 50 : 0);
+    for (size_t i = 0; i < events.size(); ++i) {
+        const auto& e = events[i];
+        if (i > 0) oss << ",";
         oss << "{\"n\":" << e.seq
             << ",\"kind\":\"" << json_escape(e.kind) << "\""
             << ",\"time\":\"" << json_escape(e.time_str) << "\""
@@ -988,11 +1058,6 @@ void ClientApp::handle_agent_command(const std::string& body_json, AgentReply& r
     const auto cmd = text::JsonObject::parse(body_json);
     if (!cmd) return refuse(reply, 400, "the command is not a JSON object");
     const std::string op = cmd->string("op");
-
-    auto tell_place = [this]() {
-        irc_.update_place({avatar_cam_.x, avatar_cam_.y, avatar_cam_.z,
-                           vchat::chatproto::heading_from_bearing(avatar_cam_.yaw * 180.0 / kPi)}, true);
-    };
     std::string problem;
 
     if (op == "say") {
@@ -1110,6 +1175,20 @@ void ClientApp::handle_agent_command(const std::string& body_json, AgentReply& r
             (void)now(reply);
         }
         return;
+    } else if (op == "motd") {                  // a server's house rules, often
+        if (!irc_.is_connected()) return refuse(reply, 400, "not connected");
+        const auto until = Clock::now() + std::chrono::seconds(3);
+        reply.more = [this, until](AgentReply& r) {
+            using State = MessageOfTheDay::State;
+            const MessageOfTheDay motd = irc_.message_of_the_day();
+            if ((motd.state == State::Waiting || motd.state == State::Receiving) && Clock::now() < until) return false;
+            r.json = build_state_json();
+            r.json.back() = ',';
+            r.json += "\"motd\":{\"heading\":\"" + json_escape(motd.heading) + "\",\"text\":\"" + json_escape(motd.text) +
+                      "\",\"complete\":" + (motd.state == State::Complete && !motd.truncated ? "true" : "false") + "}}";
+            return true;
+        };
+        return;
     } else if (op == "leave") {
         irc_.leave_channel();
         if (cmd->boolean("disconnect").value_or(false)) irc_.disconnect();
@@ -1142,27 +1221,48 @@ bool ClientApp::step_frame(float dt_seconds) {
     ImDrawData* draw_data = nullptr;
     if (renderer_) {
         renderer_->begin_imgui_frame();
+        // The window's frame still has pictures of the world and the renderer it was built with, so what
+        // replaces those waits until it was shown. Chat too: "/world Den" is such a thing.
+        std::vector<std::function<void()>> afterwards;
         UiCallbacks cb;
-        cb.on_send_chat = [this](const std::string& t) { handle_chat_command(t); };
+        cb.on_send_chat = [&](const std::string& t) { afterwards.push_back([this, t]() { handle_chat_command(t); }); };
         cb.on_send_whisper = [this](const std::string& n, const std::string& t) {
             if (!irc_.whisper(n, t)) irc_.note("refused", "That whisper to " + n + " was not sent.");
         };
-        cb.on_gesture = [this](const std::string& g) {
-            irc_.send_gesture(g);
-            a11y_.announce_gesture(irc_.nick(), g);
+        cb.on_gesture = [this](const std::string& g) { gesture(g); };
+        cb.on_open_world = [&](const std::string& p) {
+            afterwards.push_back([this, p]() {
+                std::string problem;
+                if (!load_world(p, &problem)) irc_.note("error", "Could not open that world: " + problem);
+            });
         };
-        cb.on_open_world = [this](const std::string& p) {
-            std::string problem;
-            if (!load_world(p, &problem)) irc_.note("error", "Could not open that world: " + problem);
-        };
-        cb.on_activate_hotlink = [this](int idx) { activate_hotlink(idx); };
+        cb.on_activate_hotlink = [&](int idx) { afterwards.push_back([this, idx]() { activate_hotlink(idx); }); };
         cb.on_disconnect = [this]() { irc_.disconnect(); };
         cb.on_join_channel = [this](const std::string& ch) {
             std::string problem;
             if (!irc_.start_join(ch, &problem)) irc_.note("refused", problem);
         };
-        cb.on_switch_renderer = [this](RendererMode m) { (void)switch_renderer(m); };
+        cb.on_switch_renderer = [&](RendererMode m) {
+            if (m != cfg_.renderer) afterwards.push_back([this, m]() { (void)switch_renderer(m); });
+        };
         cb.on_toggle_camera = [this]() { overview_mode_ = !overview_mode_; };
+        cb.on_go_to_entry = [this]() { go_to_entry(); };
+        cb.on_find_member = [this](const RemoteMember& member) { walk_up_to(member); };
+        cb.on_set_ignored = [this](const std::string& nick, bool ignored) {
+            if (!irc_.set_ignored(nick, ignored)) irc_.note("refused", nick + " is not here any more.");
+        };
+        cb.on_clear_history = [this]() { chat_log_.clear(); };
+        cb.on_problem = [this](const std::string& problem) { irc_.note("error", problem); };
+        cb.on_exit = [this]() { quit_requested_ = true; };
+        cb.on_request_motd = [this]() { return irc_.request_motd(); };
+        cb.on_change_nick = [this](const std::string& nick) { return irc_.change_nick(nick); };
+        cb.on_set_avatar = [this](const std::string& file) { set_avatar(file); };
+        cb.on_avatar_files_changed = [this](const std::string& file) { scene_.refresh_avatar(file); };
+        cb.portrait = [this]() -> void* {
+            if (renderer_->mode() != RendererMode::Classic) return nullptr;
+            const AvatarSheet* sheet = scene_.get_or_load_avatar(cfg_.avatar);
+            return sheet ? static_cast<ClassicRenderer*>(renderer_.get())->portrait(*sheet) : nullptr;
+        };
         cb.on_connect = [this]() { connect_from_settings(); };
         cb.on_trust_certificate = [this]() {
             cfg_.pin_certificate(irc_.server(), irc_.port(), irc_.untrusted_certificate());
@@ -1211,6 +1311,9 @@ bool ClientApp::step_frame(float dt_seconds) {
         draw_data = ui_.build_frame(cfg_, scene_, irc_, renderer_->backend_name(),
                                     hovered_status_, discovered_worlds_, chat_log_,
                                     a11y_.recent(60), asset_setup_, overview_mode_, display_scale(), cb);
+        if (renderer_->mode() == RendererMode::Classic) {
+            static_cast<ClassicRenderer*>(renderer_.get())->set_viewport(ui_.classic_viewport());
+        }
 
         const auto billboards = build_billboards();
         renderer_->render_frame(scene_, active_camera(), billboards, elapsed_, draw_data);
@@ -1221,6 +1324,7 @@ bool ClientApp::step_frame(float dt_seconds) {
             const bool got = agent_bridge_.frame_wanted() && renderer_->readback_rgba(rgba, rw, rh);
             agent_bridge_.publish_state(build_state_json(), got ? rgba.data() : nullptr, rw, rh);
         }
+        for (const auto& what : afterwards) what();
     }
 
     return !quit_requested_;

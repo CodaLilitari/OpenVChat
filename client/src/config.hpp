@@ -59,6 +59,7 @@ struct ClientConfig {
 
     RendererMode renderer = RendererMode::Modern;
     bool classic_palette = true;      // Apply world.pal quantization in Classic backend
+    int classic_transcript_height = 0; // Of the Classic window's chat, at scale 1. 0: as the original has it
     int msaa_samples = 4;             // 1, 2, or 4 in Modern SDL3 GPU backend
     int width = 1280;
     int height = 720;
@@ -82,5 +83,8 @@ struct ClientConfig {
     std::string pinned_certificate(const std::string& host, int tcp_port) const;
     void pin_certificate(const std::string& host, int tcp_port, const std::string& sha256);
 };
+
+// The Windows program on Linux or a Mac, with Wine in between. Some things look or work differently there.
+bool running_on_wine();
 
 } // namespace openvchat

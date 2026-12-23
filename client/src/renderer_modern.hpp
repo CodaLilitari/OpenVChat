@@ -12,6 +12,13 @@
 
 namespace openvchat {
 
+namespace detail {
+// nullptr leaves SDL in charge, including any explicit SDL_GPU_DRIVER hint.
+constexpr const char* modern_gpu_default(bool on_wine, const char* driver_hint) {
+    return on_wine && !driver_hint ? "vulkan" : nullptr;
+}
+} // namespace detail
+
 class ModernRenderer : public IRenderer {
 public:
     ModernRenderer() = default;
@@ -58,8 +65,8 @@ private:
     void release_targets();
     bool recreate_targets(int w, int h);
     void sync_world_gpu(WorldScene& scene);
-    SDL_GPUTexture* upload_rgba_texture(const TextureData& tex);
-    SDL_GPUTexture* get_or_upload_avatar(WorldScene& scene, const std::string& file);
+    SDL_GPUTexture* upload_rgba_texture(const TextureData& tex, bool premultiply = false);
+    SDL_GPUTexture* get_or_upload_avatar(const AvatarSheet& sheet);
 
     SDL_Window* window_ = nullptr;
     SDL_GPUDevice* gpu_ = nullptr;
@@ -67,6 +74,7 @@ private:
     SDL_GPUShader* frag_shader_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_opaque_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_alpha_ = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_avatar_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_wire_ = nullptr;
     SDL_GPUSampler* sampler_wrap_ = nullptr;
     SDL_GPUSampler* sampler_clamp_ = nullptr;

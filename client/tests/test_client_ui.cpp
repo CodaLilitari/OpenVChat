@@ -272,7 +272,8 @@ void test_field_and_picker(const std::string& pictures) {
     ImGui::DestroyContext();
 }
 
-void test_window(const std::string& pictures, const std::string& name, float display_scale, float density) {
+void test_window(RendererMode mode, const std::string& pictures, const std::string& name, float display_scale, float density) {
+    const bool classic = mode == RendererMode::Classic;
     const auto settings = std::filesystem::temp_directory_path() / "openvchat-ui-test";
     std::error_code ec;
     std::filesystem::remove_all(settings, ec);
@@ -283,6 +284,7 @@ void test_window(const std::string& pictures, const std::string& name, float dis
         Screen screen(size(1000), size(640), density);
         ImGui_ImplSDLRenderer3_Init(screen.renderer);
         ClientConfig cfg;
+        cfg.renderer = mode;
         WorldScene scene;
         IrcSession irc;
         UiCallbacks cb;
@@ -316,7 +318,12 @@ void test_window(const std::string& pictures, const std::string& name, float dis
             std::string out;
             for (size_t i = 0; i < lines; ++i) {
                 for (const char32_t letter : text::letters(emoji::packed(log[i].who + log[i].text))) {
-                    if (letter > ' ' && !ImGui::GetFont()->IsGlyphInFont(static_cast<ImWchar>(letter))) text::append_letter(out, letter);
+                    if (letter <= ' ') continue;
+                    for (int f = classic ? 1 : 0; f < (classic ? fonts::kFaces : 1); ++f) {
+                        if (fonts::face(static_cast<fonts::Face>(f))->IsGlyphInFont(static_cast<ImWchar>(letter))) continue;
+                        text::append_letter(out, letter);
+                        break;
+                    }
                 }
             }
             return out;
@@ -328,26 +335,74 @@ void test_window(const std::string& pictures, const std::string& name, float dis
         CHECK(screen.count(0xDD, 0x2E, 0x44) > size(10));           // the red heart
         CHECK(screen.count(0x00, 0x5B, 0xBB) + screen.count(0x00, 0x5B, 0xBF) > size(10));      // the flag's blue
         CHECK(screen.count(0xFF, 0xCC, 0x4D) > size(10));           // the yellow face
-        // Clicking a button leaves the world its keys, all but those that move about in the panel.
+        // Clicking a button leaves the world its keys, all but those that move about in the panel. The
+        // classic window has no such keys.
+        const auto layout = ClassicLayout::measure(static_cast<int>(ImGui::GetIO().DisplaySize.x),
+                                                   static_cast<int>(ImGui::GetIO().DisplaySize.y), display_scale);
+        if (classic) {
+            CHECK(std::abs(layout.scale - display_scale) < 0.01f);
+            CHECK(ui.classic_viewport().w == layout.world.w && ui.classic_viewport().h == layout.world.h);
+            click(ImVec2(352 * layout.scale, static_cast<float>(layout.toolbar.y) + 14 * layout.scale), frames);
+        } else {
+            CHECK(ui.classic_viewport().w == 0);
+        }
         for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) {
             if (std::string(w->Name) == "Gestures") click(ImVec2(w->Pos.x + w->Size.x / 9, w->Pos.y + w->Size.y * 0.7f), frames);
         }
         CHECK_IS(gesture, std::string("Wave"));
-        CHECK(!ui.uses_key(SDL_SCANCODE_W) && !ui.uses_key(SDL_SCANCODE_RETURN) && ui.uses_key(SDL_SCANCODE_UP));
+        CHECK(!ui.uses_key(SDL_SCANCODE_W) && !ui.uses_key(SDL_SCANCODE_RETURN) && ui.uses_key(SDL_SCANCODE_UP) != classic);
+        press(ImGuiKey_RightArrow);
+        frames(3);
+        CHECK(!classic || (!ui.uses_key(SDL_SCANCODE_RETURN) && !ImGui::GetIO().NavVisible));   // it only walked
         ui.focus_chat();
         frames(3);
         CHECK(ui.uses_key(SDL_SCANCODE_W) && ui.uses_key(SDL_SCANCODE_RETURN));
-        ImGui::GetIO().AddInputCharactersUTF8("Привет, мир 🖤");
-        frames(2);
+        const auto type = [&](const char* words) {
+            ImGui::GetIO().AddInputCharactersUTF8(words);
+            frames(2);
+        };
+        type("/me Привет, мир 🖤");             // the classic window keeps what nobody would hear, but not commands
         press(ImGuiKey_Enter);
         frames(3);
-        CHECK_IS(sent, std::string("Привет, мир 🖤"));
+        CHECK_IS(sent, std::string("/me Привет, мир 🖤"));
         // It keeps the keyboard, for the next line.
-        ImGui::GetIO().AddInputCharactersUTF8("ещё");
-        frames(2);
+        type("/me ещё");
         press(ImGuiKey_Enter);
         frames(3);
-        CHECK_IS(sent, std::string("ещё"));
+        CHECK_IS(sent, std::string("/me ещё"));
+        if (classic) {                          // an emoji with the keyboard alone
+            type("/me рад ");
+            ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+            press(ImGuiKey_Period);
+            frames(2);
+            ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+            frames(4);
+            type("черное сердце");
+            screen.save(pictures, "picker_" + name);
+            press(ImGuiKey_Enter);
+            frames(5);
+            type("!");
+            press(ImGuiKey_Enter);
+            frames(3);
+            CHECK_IS(sent, std::string("/me рад 🖤!"));
+            // Cut and paste, from the menu.
+            type("Щука 👩‍🚀");
+            ImGui::GetIO().AddKeyEvent(ImGuiMod_Alt, true);
+            press(ImGuiKey_E);
+            frames(3);
+            ImGui::GetIO().AddKeyEvent(ImGuiMod_Alt, false);
+            frames(3);
+            press(ImGuiKey_T);
+            frames(4);
+            char* clip = SDL_GetClipboardText();
+            CHECK_IS(std::string(clip ? clip : ""), std::string("Щука 👩‍🚀"));
+            SDL_free(clip);
+            type("/me Привет, мир 🖤 и 🇺🇦");
+            press(ImGuiKey_Enter);
+            frames(3);
+            CHECK_IS(sent, std::string("/me Привет, мир 🖤 и 🇺🇦"));
+            type("И дальше 🖤");
+        }
         screen.save(pictures, name);
         std::cout << name << " uses";
         for (const auto& source : ImGui::GetIO().Fonts->Sources) std::cout << " " << source.Name << ";";
@@ -371,9 +426,12 @@ int main(int argc, char** argv) {
     test_language();
     test_wire();
     test_field_and_picker(pictures);
-    test_window(pictures, "window.bmp", 1.0f, 1.0f);
-    test_window(pictures, "window_large.bmp", 2.5f, 1.0f);          // Windows at 250 %
-    test_window(pictures, "window_dense.bmp", 1.0f, 2.0f);          // a Mac, or a browser
+    for (const auto mode : {RendererMode::Modern, RendererMode::Classic}) {
+        const std::string name = mode == RendererMode::Classic ? "classic" : "window";
+        test_window(mode, pictures, name + ".bmp", 1.0f, 1.0f);
+        test_window(mode, pictures, name + "_large.bmp", 2.5f, 1.0f);       // Windows at 250 %
+        test_window(mode, pictures, name + "_dense.bmp", 1.0f, 2.0f);       // a Mac, or a browser
+    }
     SDL_Quit();
     std::cout << (failures ? "FAILED: " + std::to_string(failures) : std::string("client UI tests passed")) << "\n";
     return failures ? 1 : 0;

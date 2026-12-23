@@ -14,6 +14,13 @@ Standalone 64-bit multi-platform V-Chat 2.0 client built on `libvchat` and SDL3 
 
 The programs are not signed. Windows SmartScreen says so once: **More info**, then **Run anyway**. macOS refuses until you allow it under **System Settings → Privacy & Security**, or run `xattr -d com.apple.quarantine openvchat-client`.
 
+## Two windows
+
+`F2` changes between them, and so does `--renderer classic` or `modern`.
+
+- **Classic** looks and works like the [window of V-Chat 2.0](../docs/images/vchat20-interop-duggan-wave.png): its menus and shortcuts, its toolbar, the conversation above the world, members and your own picture on the right. [Classic controls](../docs/classic-controls.md) describes it. If you have the original program, version 2.0.0.220, its own toolbar pictures are used: they are read from your copy, which is not started. OpenVChat brings none of Microsoft's files; without them, and in high contrast, it draws its own.
+- **Modern** has the world all over the window, drawn by the graphics card, with panels for chat, members and portals over it.
+
 ## Architecture
 
 - **Windowing, Input, Audio:** SDL3 (resizable High-DPI windows, keyboard, mouse look & object picking, gamepad support, and SDL3 multi-stream WAV mixing driven by each world's `Sounds/sound.htm` MediaGraph).
@@ -43,9 +50,11 @@ ctest --test-dir build -C Release --output-on-failure
 
 The tests beside the client:
 
-- `client_e2e` and `client_ui`, part of `ctest`. The second types, picks emoji and draws the panels without a window, and saves pictures of them in `build/client/pictures`; CI keeps those from Windows, Linux and macOS.
+- `client_e2e`, `client_ui` and `classic_ui`, part of `ctest`. The last two use both windows as a person would, with keys, clicks and emoji, but without a screen, and save pictures of them in `build/client/pictures`; CI keeps those from Windows, Linux and macOS.
 - `client/tests/test_client_network.py <client>`: the real program against rude servers, false certificates and pushy callers.
 - `client/tests/test_two_clients_miniircd.py <client>`: two of them in one room (`pip install miniircd`).
+- `client/tests/test_classic_chat.py <test_classic_ui>`: the Classic window in a room with other people.
+- `client/tests/test_classic_art.py <test_classic_ui> <V-Chat folder>`: the original's toolbar, for those who have it.
 - `client/tests/test_web_client.py <folder of the browser build>`: the browser version in Chrome (`pip install playwright`).
 
 ## Connecting
@@ -59,13 +68,15 @@ The tests beside the client:
 | --- | --- |
 | `/me waves` | an action; V-Chat's own words play gestures |
 | `/w name text` or `/msg name text` | a whisper |
-| `/join #channel` | another channel |
+| `/join #channel` or `/join #channel password` | another channel |
 | `/nick name` | another name |
 | `/world name` | another world, on your side only |
 | `/gesture wave` | a gesture |
 | `:black_heart:` | 🖤, as you type |
 
-A right click on a line copies it.
+In the modern window, a right click on a line copies it.
+
+**Ignoring** somebody hides what they say and do from now on, until they or you leave. In the modern window, click their name under **Room & Portals → Members**.
 
 ## Languages and emoji
 

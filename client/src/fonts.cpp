@@ -17,6 +17,8 @@
 #include <cstdlib>
 #include <deque>
 #include <filesystem>
+#include <iterator>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -66,6 +68,8 @@ namespace fs = std::filesystem;
 namespace openvchat::fonts {
 
 namespace {
+
+ImFont* faces[kFaces]{};
 
 // Emoji ----------------------------------------------------------------------------------------------
 
@@ -166,12 +170,14 @@ const ImFontLoader* emoji_loader() {
     return &loader;
 }
 
-void add_loader(const ImFontLoader* loader, bool merge) {
+// A new font, or more letters for the last one.
+ImFont* add_loader(const ImFontLoader* loader, bool merge, int number = 0) {
     ImFontConfig cfg;
     cfg.MergeMode = merge;
     cfg.FontLoader = loader;
+    cfg.FontNo = static_cast<ImU32>(number);
     ImStrncpy(cfg.Name, loader->Name, IM_COUNTOF(cfg.Name));
-    ImGui::GetIO().Fonts->AddFont(&cfg);
+    return ImGui::GetIO().Fonts->AddFont(&cfg);
 }
 
 #ifdef __EMSCRIPTEN__
@@ -180,30 +186,41 @@ void add_loader(const ImFontLoader* loader, bool merge) {
 //
 // A page cannot read the computer's fonts, but it can draw with them, in every language.
 
-EM_JS(double, browser_measure, (const char* letter, double em, int what), {
+// The faces, in the order of Face, as the browser knows them. $ is their size.
+constexpr const char* kStyles[kFaces] = {
+    "$ system-ui, \"Segoe UI\", Roboto, sans-serif",
+    "$ Tahoma, Verdana, \"DejaVu Sans\", sans-serif",
+    "$ Arial, \"Liberation Sans\", Helvetica, sans-serif",
+    "bold $ Arial, \"Liberation Sans\", Helvetica, sans-serif",
+    "italic $ Arial, \"Liberation Sans\", Helvetica, sans-serif",
+};
+
+EM_JS(double, browser_measure, (const char* style, const char* letter, double em, int what), {
     if (!Module.letters) {
         const canvas = typeof OffscreenCanvas == 'undefined' ? document.createElement('canvas') : new OffscreenCanvas(8, 8);
         Module.letters = canvas.getContext('2d', {willReadFrequently: true});
     }
-    Module.letters.font = em + 'px system-ui, "Segoe UI", Roboto, sans-serif';
+    Module.letters.font = UTF8ToString(style).replace('$', em + 'px');
     const m = Module.letters.measureText(UTF8ToString(letter));
     return what == 0 ? m.width
         : what == 1 ? (m.fontBoundingBoxAscent || em * 0.93) : (m.fontBoundingBoxDescent || em * 0.24);
 });
 
-EM_JS(void, browser_draw, (const char* letter, double em, double x, double y, int w, int h, uint8_t* out), {
+EM_JS(void, browser_draw, (const char* style, const char* letter, double em, double x, double y, int w, int h, uint8_t* out), {
     const c = Module.letters;
     c.canvas.width = w;                 // this also clears it
     c.canvas.height = h;
-    c.font = em + 'px system-ui, "Segoe UI", Roboto, sans-serif';
+    c.font = UTF8ToString(style).replace('$', em + 'px');
     c.fillStyle = '#fff';
     c.fillText(UTF8ToString(letter), x, y);
     HEAPU8.set(c.getImageData(0, 0, w, h).data, out);
 });
 
 // The em that makes a line of text `size` high.
-double em_for(float size) {
-    static const double line = browser_measure("M", 100.0, 1) + browser_measure("M", 100.0, 2);
+double em_for(const char* style, float size) {
+    static std::map<const char*, double> lines;
+    double& line = lines[style];
+    if (line <= 0.0) line = browser_measure(style, "M", 100.0, 1) + browser_measure(style, "M", 100.0, 2);
     return static_cast<double>(size) * 100.0 / (line > 0.0 ? line : 120.0);
 }
 
@@ -212,10 +229,11 @@ bool browser_has(ImFontAtlas*, ImFontConfig*, ImWchar letter) {
     return letter >= 0x20 && letter != 0x7F && look != emoji::Look::Picture && look != emoji::Look::Hidden;
 }
 
-bool browser_metrics(ImFontAtlas*, ImFontConfig*, ImFontBaked* baked, void*) {
-    const double em = em_for(baked->Size);
-    baked->Ascent = static_cast<float>(std::ceil(browser_measure("M", em, 1)));
-    baked->Descent = -static_cast<float>(std::ceil(browser_measure("M", em, 2)));
+bool browser_metrics(ImFontAtlas*, ImFontConfig* src, ImFontBaked* baked, void*) {
+    const char* style = kStyles[src->FontNo];
+    const double em = em_for(style, baked->Size);
+    baked->Ascent = static_cast<float>(std::ceil(browser_measure(style, "M", em, 1)));
+    baked->Descent = -static_cast<float>(std::ceil(browser_measure(style, "M", em, 2)));
     return true;
 }
 
@@ -224,8 +242,9 @@ bool browser_bake(ImFontAtlas* atlas, ImFontConfig* src, ImFontBaked* baked, voi
     if (!browser_has(atlas, src, letter)) return false;
     std::string utf8;
     text::append_letter(utf8, letter);
-    const double em = em_for(baked->Size);
-    const float advance = static_cast<float>(browser_measure(utf8.c_str(), em, 0));
+    const char* style = kStyles[src->FontNo];
+    const double em = em_for(style, baked->Size);
+    const float advance = static_cast<float>(browser_measure(style, utf8.c_str(), em, 0));
     if (only_advance) {
         *only_advance = advance;
         return true;
@@ -237,7 +256,7 @@ bool browser_bake(ImFontAtlas* atlas, ImFontConfig* src, ImFontBaked* baked, voi
     const int w = static_cast<int>(std::ceil(advance * density)) + pad * 2;
     const int h = static_cast<int>(std::ceil(baked->Size * density)) + pad * 2;
     std::vector<uint8_t> all(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
-    browser_draw(utf8.c_str(), em * density, pad, pad + baked->Ascent * density, w, h, all.data());
+    browser_draw(style, utf8.c_str(), em * density, pad, pad + baked->Ascent * density, w, h, all.data());
     int left = w, right = -1, top = h, bottom = -1;
     bool coloured = false;
     for (int y = 0; y < h; ++y) {
@@ -384,6 +403,9 @@ std::vector<fs::path> font_folders() {
     return out;
 }
 
+// What a window's own font must have; the last two are é and я.
+const std::vector<uint32_t> kUsual = {'A', 'z', 0xE9, 0x44F};
+
 // Good ones, in the order in which they are tried; all others come after them.
 const char* const kGood[] = {
 #if defined(_WIN32)
@@ -407,7 +429,26 @@ struct FontFile {
     fs::path path;
     std::string name;           // in small letters; what is not ASCII does not matter
     int rank = 0;               // small is good
-    bool used = false;
+    Mapped file;                // for as long as the program runs, once it is in use
+    int number = 0;             // the font in the file
+    bool everywhere = false;    // every face has its letters by now
+};
+
+// Arial, by the names it has on Windows, on a Mac and on Linux, and what is most like it.
+struct Family {
+    const char* regular;
+    const char* bold;
+    const char* italic;
+};
+const Family kArial[] = {
+    {"arial.ttf", "arialbd.ttf", "ariali.ttf"},
+    {"arial.ttf", "arial bold.ttf", "arial italic.ttf"},
+    {"arial.ttf", "arial_bold.ttf", "arial_italic.ttf"},
+    {"liberationsans-regular.ttf", "liberationsans-bold.ttf", "liberationsans-italic.ttf"},
+    {"arimo-regular.ttf", "arimo-bold.ttf", "arimo-italic.ttf"},
+    {"freesans.ttf", "freesansbold.ttf", "freesansoblique.ttf"},
+    {"notosans-regular.ttf", "notosans-bold.ttf", "notosans-italic.ttf"},
+    {"dejavusans.ttf", "dejavusans-bold.ttf", "dejavusans-oblique.ttf"},
 };
 
 std::string plain_name(const fs::path& path) {
@@ -442,7 +483,7 @@ std::vector<FontFile>& all_fonts() {
                     if (has("bold") || has("italic") || has("oblique") || has("black") || has("light") ||
                         has("thin") || has("mono") || has("cond")) rank += 4;
                 }
-                out.push_back({it->path(), name, rank, false});
+                out.push_back({it->path(), name, rank, {}, 0, false});
             }
         }
         std::sort(out.begin(), out.end(), [](const FontFile& a, const FontFile& b) {
@@ -453,25 +494,61 @@ std::vector<FontFile>& all_fonts() {
     return fonts;
 }
 
-// Font files are mapped for as long as the program runs, once they are in use.
-bool add_font(FontFile& font, const std::vector<uint32_t>& letters, const ImFontLoader* loader, bool merge) {
-    if (font.used) return false;
-    const Mapped m = map_file(font.path);
-    const int face = m.data ? face_with(m, letters) : -1;
-    if (face < 0) {
-        unmap(m);
+// Has it all these letters?
+bool open_font(FontFile& font, const std::vector<uint32_t>& letters) {
+    const Mapped m = font.file.data ? font.file : map_file(font.path);
+    const int number = m.data ? face_with(m, letters) : -1;
+    if (number < 0) {
+        if (!font.file.data) unmap(m);
         return false;
     }
+    font.file = m;
+    font.number = number;
+    return true;
+}
+
+// A new font, or more letters for the one given.
+ImFont* add_font(const FontFile& font, const ImFontLoader* loader, ImFont* into = nullptr) {
     ImFontConfig cfg;
-    cfg.MergeMode = merge;
-    cfg.FontNo = static_cast<ImU32>(face);
+    cfg.MergeMode = into != nullptr;
+    cfg.DstFont = into;
+    cfg.FontNo = static_cast<ImU32>(font.number);
     cfg.FontDataOwnedByAtlas = false;
     cfg.FontLoader = loader;
     ImStrncpy(cfg.Name, font.name.c_str(), IM_COUNTOF(cfg.Name));
-    font.used = true;
-    return ImGui::GetIO().Fonts->AddFontFromMemoryTTF(const_cast<uint8_t*>(m.data), static_cast<int>(m.size), 0.0f,
-                                                      &cfg) != nullptr;
+    return ImGui::GetIO().Fonts->AddFontFromMemoryTTF(const_cast<uint8_t*>(font.file.data),
+                                                      static_cast<int>(font.file.size), 0.0f, &cfg);
 }
+
+#ifdef _WIN32
+// Wine lends its programs typefaces for names that no file has. On Windows itself the files are there.
+bool lent_font(const wchar_t* family, bool bold, bool italic, FontFile& out) {
+    static std::deque<std::vector<uint8_t>> all;            // they stay in use
+    const HDC dc = CreateCompatibleDC(nullptr);
+    const HFONT font = CreateFontW(-13, 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, italic, FALSE, FALSE, DEFAULT_CHARSET,
+                                   OUT_TT_ONLY_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                                   DEFAULT_PITCH | FF_SWISS, family);
+    std::vector<uint8_t> data;
+    if (dc && font) {
+        const HGDIOBJ before = SelectObject(dc, font);
+        const DWORD size = GetFontData(dc, 0, 0, nullptr, 0);
+        if (size > 100 && size <= 32u * 1024u * 1024u) {    // GDI_ERROR is larger
+            data.resize(size);
+            if (GetFontData(dc, 0, 0, data.data(), size) != size) data.clear();
+        }
+        SelectObject(dc, before);
+    }
+    if (font) DeleteObject(font);
+    if (dc) DeleteDC(dc);
+    const int number = data.empty() ? -1 : face_with({data.data(), data.size()}, kUsual);
+    if (number < 0) return false;
+    all.push_back(std::move(data));
+    out.file = {all.back().data(), all.back().size()};
+    out.number = number;
+    out.name = "lent by Wine";
+    return true;
+}
+#endif
 
 // The first font comes before the emoji, but some have one-colour versions of them.
 const ImFontLoader* without_emoji() {
@@ -527,23 +604,66 @@ const ImFontLoader* missing_loader() {
 
 void load() {
     drawn_instead().clear();
+    std::fill(std::begin(faces), std::end(faces), nullptr);
 #ifdef __EMSCRIPTEN__
-    add_loader(browser_loader(), false);
-    add_loader(emoji_loader(), true);
+    for (int i = 0; i < kFaces; ++i) {
+        faces[i] = add_loader(browser_loader(), false, i);
+        add_loader(emoji_loader(), true);
+    }
 #else
     wanted.clear();
     hopeless.clear();
     looking_at = 0;
-    for (auto& font : all_fonts()) font.used = false;
-    bool found = false;
-    for (auto& font : all_fonts()) {
-        found = add_font(font, {'A', 'z', 0xE9, 0x44F}, without_emoji(), false);        // é and я
-        if (found) break;
-    }
-    if (!found) ImGui::GetIO().Fonts->AddFontDefaultVector();
-    add_loader(emoji_loader(), true);
-    add_loader(missing_loader(), true);
+    auto& fonts = all_fonts();
+    for (auto& font : fonts) font.everywhere = false;
+    const auto set = [](Face which, ImFont* font) {
+        if (!font) return;
+        faces[static_cast<int>(which)] = font;
+        add_loader(emoji_loader(), true);
+        add_loader(missing_loader(), true);
+    };
+    const auto named = [&](const char* name) {
+        const auto it = std::find_if(fonts.begin(), fonts.end(),
+                                     [&](FontFile& f) { return f.name == name && open_font(f, kUsual); });
+        return it == fonts.end() ? nullptr : &*it;
+    };
+    const auto use = [&](Face which, const FontFile* font) {
+        if (font) set(which, add_font(*font, without_emoji()));
+    };
+
+    const auto first = std::find_if(fonts.begin(), fonts.end(), [](FontFile& f) { return open_font(f, kUsual); });
+    if (first != fonts.end()) use(Face::Window, &*first);
+#ifdef _WIN32
+    FontFile lent;
+    if (!faces[0] && lent_font(L"Tahoma", false, false, lent)) use(Face::Window, &lent);
 #endif
+    if (!faces[0]) set(Face::Window, ImGui::GetIO().Fonts->AddFontDefaultVector());
+
+    use(Face::Classic, named("tahoma.ttf"));
+    for (const Family& family : kArial) {
+        const FontFile* regular = named(family.regular);
+        const FontFile* bold = regular ? named(family.bold) : nullptr;
+        if (!bold) continue;
+        use(Face::Chat, regular);
+        use(Face::ChatBold, bold);
+        use(Face::ChatItalic, named(family.italic));
+        break;
+    }
+#ifdef _WIN32
+    struct Lent { Face which; const wchar_t* family; bool bold, italic; };
+    for (const Lent& l : {Lent{Face::Classic, L"Tahoma", false, false}, Lent{Face::Chat, L"Arial", false, false},
+                          Lent{Face::ChatBold, L"Arial", true, false}, Lent{Face::ChatItalic, L"Arial", false, true}}) {
+        if (!faces[static_cast<int>(l.which)] && lent_font(l.family, l.bold, l.italic, lent)) use(l.which, &lent);
+    }
+#endif
+#endif
+}
+
+ImFont* face(Face which) {
+    ImFont* chat = faces[static_cast<int>(Face::Chat)];
+    ImFont* font = faces[static_cast<int>(which)];
+    if (!font && which != Face::Window) font = chat;
+    return font ? font : faces[0];
 }
 
 void find_missing() {
@@ -555,8 +675,8 @@ void find_missing() {
     auto& fonts = all_fonts();
     while (!wanted.empty()) {
         const uint32_t letter = wanted.front();
-        const bool room = atlas->Sources.Size < 15;         // ImGui's limit is 16
-        if (looking_at >= fonts.size() || !room) {
+        const auto full = [](const ImFont* font) { return font->Sources.Size >= 15; };      // ImGui's limit is 16
+        if (looking_at >= fonts.size() || std::all_of(atlas->Fonts.begin(), atlas->Fonts.end(), full)) {
             hopeless.insert(letter);
             wanted.pop_front();
             looking_at = 0;
@@ -567,12 +687,17 @@ void find_missing() {
             continue;
         }
         if (Clock::now() > until) return;                   // the rest in the next frame
-        if (add_font(fonts[looking_at], {letter}, nullptr, true)) {
-            wanted.clear();                                 // it may have the others too; if not, they come back
-            looking_at = 0;
-            return;
+        FontFile& next = fonts[looking_at++];
+        if (next.everywhere || !open_font(next, {letter})) continue;
+        next.everywhere = true;
+        for (ImFont* font : atlas->Fonts) {
+            const bool has_it = std::any_of(font->Sources.begin(), font->Sources.end(),
+                                            [&](const ImFontConfig* src) { return src->FontData == next.file.data; });
+            if (!has_it && !full(font)) add_font(next, nullptr, font);
         }
-        ++looking_at;
+        wanted.clear();                                     // it may have the others too; if not, they come back
+        looking_at = 0;
+        return;
     }
 #endif
 }

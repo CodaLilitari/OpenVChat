@@ -390,6 +390,29 @@ class ChatTests(unittest.TestCase):
         client.do("say", text="Привет")
         self.assertEqual(self.said(2), ["Καλημέρα κι από εμένα".encode("cp1253"), "Привет".encode()])
 
+    def test_the_message_of_the_day(self):
+        client = self.join()
+        notice = lambda: client.do("motd")[1]["motd"]                       # noqa: E731
+        self.irc.sock.sendall(b":irc 375 Pip :News\r\n:irc 37")                # it may arrive in any pieces
+        time.sleep(0.1)
+        self.irc.sock.sendall(b"2 Pip :\x0304,00Caf\xe9\x03\r\n")
+        for line in (b"372 Pip :", b"372 Pip :100% ## \x02local\x02", b"376 Pip :End of notice"):
+            self.irc.send(b":irc " + line)
+        client.wait(lambda s: notice()["complete"])
+        self.assertEqual(notice(), {"heading": "News", "text": "Café\n\n100% ## local", "complete": True})
+        # A new one takes its place, up to what anyone would read.
+        self.irc.send(b":irc 375 Pip :Updated")
+        for _ in range(400):
+            self.irc.send(b":irc 372 Pip :a line")
+        self.irc.send(b":irc 376 Pip :End")
+        client.wait(lambda s: notice()["heading"] == "Updated" and notice()["text"].count("a line") == 256)
+        self.assertFalse(notice()["complete"])
+        self.irc.send(b":irc 422 Pip :There is none")
+        client.wait(lambda s: notice() == {"heading": "", "text": "", "complete": False})
+        # It belongs to the connection.
+        client.do("leave", disconnect=True)
+        self.assertEqual(client.do("motd")[0], 400)
+
     def test_where_everyone_has_the_original(self):
         """Then emoji become what people wrote before there were any."""
         settings = tempfile.NamedTemporaryFile("w", suffix=".ini", delete=False)

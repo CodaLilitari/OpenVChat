@@ -4,6 +4,7 @@
 
 #include "vchat/vchat.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -71,6 +72,15 @@ struct AvatarSheet {
     std::string key;
     TextureData texture;       // 128 x 2560 (or HD scaled 20-frame vertical strip)
     int frame_count = 20;
+
+    std::array<float, 2> frame_v(int index, bool linear) const {
+        const int frame = std::clamp(index, 0, frame_count - 1);
+        // A clamped sampler only clamps the whole strip. With linear filtering,
+        // stay between the centers of the first and last rows of this pose.
+        const float inset = linear ? 0.5f / std::max(texture.height, frame_count) : 0.0f;
+        return {static_cast<float>(frame) / frame_count + inset,
+                static_cast<float>(frame + 1) / frame_count - inset};
+    }
 };
 
 struct AvatarBillboard {
@@ -117,6 +127,11 @@ public:
     // Load or fetch cached avatar sprite sheet (.png, .vwp, or HD 32-bit PNG override).
     const AvatarSheet* get_or_load_avatar(const std::string& filename,
                                           const std::string& password = "");
+    // An uncached lookup never substitutes Default for a broken selection.
+    std::optional<AvatarSheet> preview_avatar(const std::string& filename) const;
+    void set_avatar_profile(const std::string& config_path);
+    bool has_builtin_avatar(const std::string& filename) const;
+    void refresh_avatar(const std::string& filename);
 
     bool loaded() const { return world_folder_ != nullptr; }
     const vchat::worldfolder::WorldFolder* folder() const { return world_folder_.get(); }
@@ -144,6 +159,8 @@ public:
     static std::array<float, 16> mat4_perspective_lh(float fov_rad, float aspect, float zn, float zf);
 
 private:
+    bool read_avatar(AvatarSheet& sheet, const std::string& req, const std::string& password,
+                     bool allow_fallback) const;
     void recompute_world_matrices();
     int load_texture(const std::string& filename);
     std::optional<std::string> find_hd_override(const std::string& sub, const std::string& filename) const;
@@ -165,6 +182,8 @@ private:
     std::vector<vchat::hotlinks::Hotlink> hotlinks_;
     std::vector<std::string> channel_bytes_;
     std::unordered_map<std::string, AvatarSheet> avatars_;
+    std::string avatar_profile_;
+    uint64_t avatar_revision_ = 0;
     uint64_t upload_gen_ = 0;
     float elapsed_time_ = 0.0f;
 };
