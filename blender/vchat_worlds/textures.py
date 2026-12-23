@@ -9,7 +9,7 @@ import os
 
 import numpy as np
 
-from .vchatfmt import gif, png8
+from .vchatfmt import gif, png8, quantize as vquantize
 from .vchatfmt.png8 import IndexedImage
 
 GREEN = (0, 255, 0)
@@ -204,16 +204,19 @@ def quantize(rgba, max_colours=255):
     return IndexedImage(w, h, bytearray(indices.tobytes()), palette)
 
 
-def world_palette(colour_counts):
-    """A 256-colour world palette: Windows' static colours at both ends, 236 picked from the textures."""
+def world_palette(colour_counts, plain=()):
+    """A 256-colour world palette: Windows' static colours at both ends, the colours of surfaces
+    without a texture, and the rest of the 236 between picked from the textures."""
+    plain = vquantize.kept(plain)
+    room = 236 - len(plain)
     if colour_counts:
         packed = np.array(list(colour_counts.keys()), np.int64)
         counts = np.array(list(colour_counts.values()), np.float64)
         colours = np.stack([(packed >> 16) & 255, (packed >> 8) & 255, packed & 255], axis=1)
-        picked = median_cut(colours, counts, 236) if len(packed) > 236 else [tuple(int(v) for v in c) for c in colours]
+        picked = median_cut(colours, counts, room) if len(packed) > room else [tuple(int(v) for v in c) for c in colours]
     else:
         picked = []
-    picked = [c for c in picked if c != GREEN]
+    picked = plain + [c for c in picked if c != GREEN and c not in plain]
     while len(picked) < 236:
         v = len(picked) * 255 // 235
         picked.append((v, v, v))

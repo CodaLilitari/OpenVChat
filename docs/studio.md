@@ -52,6 +52,8 @@ Each drag makes one edit when you release. If a change would put the shape outsi
 
 Studio draws an orthographic cutaway using the exported object geometry with simplified materials and shadows. Build the room and choose **Open in 3D** in the inspector to see the textures, walls and classic palette from a visitor's perspective. Camera adjustments stay in the editor.
 
+V-Chat shows a room in 256 colors. Studio puts every object's own color into the room's palette, so Classic and the original program show it exactly, and gives the rest to the floor and the walls. Avatars use the same palette there.
+
 ### Save your work
 
 **Save plan** writes a separate editable JSON file without building. **Open plan** reads these files, including original version 1 grid plans. New version 2 plans store individual positions, rotations, dimensions, colors and collision settings.

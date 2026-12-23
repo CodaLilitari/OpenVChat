@@ -104,6 +104,8 @@ Coda had built a good deal on Andrei's PC that was in no repository. It is on `m
 
 **What stayed out, because `main` had it already:** her connecting in the background and checking of certificates, with their two tests, and the separate OpenSSL DLLs. OpenSSL is linked into the client since v0.3.0.
 
+**Found on the way:** worlds made by Studio, the agents' tools or the Blender add-on had a palette from their textures only, so surfaces in a plain color came out in the nearest one there was, in Classic and in the original. Their colors are in the palette now.
+
 **How far it is tested.** Coda had the original 2.0.0.220 and her client talk, wave and whisper both ways, on plain IRC in Wine, with a third person who saw no whispers. CI uses the merged window on Windows, Linux and macOS, talks through it, installs the package, updates and removes it. **Not yet done by hand:** the Classic window next to the original on real Windows, and the installer's own pages.
 
 **Where Classic still differs from the original:** how letters are drawn, the framing of the camera by a little, scrollbars, and dialogs that are its own. There is no list of the server's rooms, only of those visited.

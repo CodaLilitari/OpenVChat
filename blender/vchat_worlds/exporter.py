@@ -8,7 +8,7 @@ import bpy
 import numpy as np
 
 from . import space, textures
-from .vchatfmt import gif, hotlinks, letters, palette as vpalette, png8, wdb
+from .vchatfmt import gif, hotlinks, letters, palette as vpalette, png8, quantize, wdb
 
 TRAILING_COPY = re.compile(r"\.\d{3}$")
 ANIM = re.compile(r"^anim\d{4}", re.IGNORECASE)
@@ -550,7 +550,8 @@ class WorldExporter:
             else:
                 self.notes.append(f"{source}: not used as the palette ({problem})")
         if not palette_written:
-            vpalette.Palette(textures.world_palette(colours)).save(os.path.join(data, "world.pal"))
+            colours = textures.world_palette(colours, quantize.plain_colours(world))
+            vpalette.Palette(colours).save(os.path.join(data, "world.pal"))
         sounds = bpy.path.abspath(self.settings.sounds_folder) if self.settings.sounds_folder else ""
         if sounds and os.path.isdir(sounds):
             out = os.path.join(self.folder, "Sounds")

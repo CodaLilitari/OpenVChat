@@ -714,7 +714,8 @@ class Builder:
         unused = [name for name, t in self.textures.items() if not t["file"]]
         if unused:
             self.notes.append("textures not used by anything: " + ", ".join(unused))
-        vpalette.Palette(quantize.world_palette(counts)).save(os.path.join(data, "world.pal"))
+        colours = quantize.world_palette(counts, quantize.plain_colours(world))
+        vpalette.Palette(colours).save(os.path.join(data, "world.pal"))
         written_sounds = self._write_sounds(folder)
         return {"folder": os.path.abspath(folder), "things": len(world.root.children), "walls": len(self.walls),
                 "hotlinks": len(self.links), "textures": written, "sounds": written_sounds,

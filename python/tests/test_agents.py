@@ -117,6 +117,13 @@ class Palettes(unittest.TestCase):
         self.assertEqual(len(pal), 256)
         self.assertEqual(pal[250], (0, 255, 0))
         self.assertIsNone(palette.client_problem(palette.Palette(pal).to_bytes()))
+        # Plain colours are there exactly, however colourful the textures are, but don't take all the room.
+        textures = {(r, g, 40): 9 for r in range(0, 256, 5) for g in range(0, 250, 5)}
+        plain = [(71, 239, 182), (0, 255, 0), (255, 255, 255)] + [(1, i, 200) for i in range(200)]
+        pal = quantize.world_palette(textures, plain)
+        self.assertEqual((len(pal), pal[250], pal.count((255, 255, 255))), (256, (0, 255, 0), 1))
+        self.assertIn((71, 239, 182), pal)
+        self.assertEqual(sum(c[2] == 200 for c in pal), 117)
 
 
 SPEC = {

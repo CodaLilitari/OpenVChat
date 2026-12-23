@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
-from vchatfmt import avatar, image, originals, studio, worldfolder
+from vchatfmt import avatar, image, originals, palette, studio, worldfolder
 
 
 class StudioTests(unittest.TestCase):
@@ -66,6 +66,10 @@ class StudioTests(unittest.TestCase):
             folder = path.parent.parent
             self.assertEqual(json.loads((folder / "studio.json").read_text()), plan)
             self.assertTrue((folder / "Sounds/sound.htm").is_file())
+            colors = palette.load(folder / "Data/world.pal").colours       # Classic shows no others
+            for shape in set(studio.START.values()):
+                tint = studio.THEMES["Courtyard"][2 + list(studio.SHAPES).index(shape)]
+                self.assertIn(tuple(bytes.fromhex(tint[1:])), colors, shape)
             world = worldfolder.open_world(path)
             self.assertEqual(world.describe()["entry"]["position"], [0, 1.6, -8])
             self.assertEqual(world.describe()["counts"]["objects"], 1 + len(studio.START))

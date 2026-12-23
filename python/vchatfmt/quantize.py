@@ -6,6 +6,7 @@ its own box, so no nearest-colour search is needed.
     indexed = quantize.to_indexed(pic)               # pure green where pic is see-through
     pal = quantize.world_palette(colour_counts)      # 256 colours for world.pal
 """
+from . import wdb
 from .png8 import IndexedImage
 
 GREEN = (0, 255, 0)
@@ -95,10 +96,40 @@ def to_indexed(img, max_colours=255, threshold=128, transparent=GREEN):
     return IndexedImage(img.width, img.height, pixels, palette)
 
 
-def world_palette(counts):
-    """A 256-colour world palette: Windows' static colours at both ends, 236 picked from the textures."""
-    counts = {c: n for c, n in counts.items() if c != GREEN}
-    picked = sorted(counts) if len(counts) <= 236 else median_cut(counts, 236)[0]
+def plain_colours(world):
+    """The colours in a wdb.World that come from no texture: its background and its surfaces, then
+    the darker shades that lights make of them."""
+    full, shades = [world.background], []
+    for frame, _ in world.walk():
+        for mesh in frame.meshes:
+            if mesh.colour_source == wdb.COLOUR_FROM_FACE:
+                used = {f.surface for f in mesh.faces if f.surface < len(mesh.surfaces)}
+                colours = [mesh.surfaces[i].colour for i in sorted(used) if not mesh.surfaces[i].texture]
+            else:
+                colours = mesh.vertex_colours
+            full += colours
+            if mesh.quality >= wdb.QUALITY_FLAT:
+                shades += colours
+    split = [[(c >> 16 & 255, c >> 8 & 255, c & 255) for c in group] for group in (full, shades)]
+    dark = [tuple(v * part // 5 for v in c) for part in (4, 3, 2) for c in split[1]]
+    return list(dict.fromkeys(split[0] + dark))
+
+
+def kept(colours):
+    """The colours that a world palette has exactly as they are. If they would take more than half
+    of its room, the 118 that are closest to them all."""
+    there = {*STATIC_LOW, *STATIC_HIGH}
+    own = dict.fromkeys((c for c in colours if c not in there), 1)
+    return list(own) if len(own) <= 118 else median_cut(own, 118)[0]
+
+
+def world_palette(counts, plain=()):
+    """A 256-colour world palette: Windows' static colours at both ends, the plain colours, and the
+    rest of the 236 between picked from the textures."""
+    plain = kept(plain)
+    counts = {c: n for c, n in counts.items() if c != GREEN and c not in plain}
+    room = 236 - len(plain)
+    picked = plain + (sorted(counts) if len(counts) <= room else median_cut(counts, room)[0])
     picked = [c for c in picked if c != GREEN]
     while len(picked) < 236:
         v = len(picked) * 255 // 235
