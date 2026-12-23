@@ -1,0 +1,126 @@
+name: Try a release
+
+# Fetches what people download from a release's page and uses it on fresh machines, with the tests that CI has for its
+# own builds. Start it by hand once the release has its files: gh workflow run try-release.yml -f tag=v0.4.0
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release, such as v0.4.0
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  FROM: https://github.com/${{ github.repository }}/releases/download/${{ inputs.tag }}
+
+jobs:
+  checksums:
+    name: Checksums
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" --dir files
+          cd files && ls -l
+          sha256sum --check --strict SHA256SUMS.txt
+          test "$(ls | wc -l)" -eq "$(($(wc -l < SHA256SUMS.txt) + 1))"      # and every file is listed
+
+  windows:
+    name: Windows (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Fetch
+        shell: bash
+        run: curl --fail --location --remote-name-all "$FROM/openvchat-client-windows-x64.zip" "$FROM/OpenVChat-Setup-x64.exe"
+      - name: Use what is in the zip
+        run: python client/tests/test_package.py openvchat-client-windows-x64.zip -v
+      - name: Install it, use it and remove it
+        shell: pwsh
+        run: |
+          pip install --quiet miniircd
+          $dir = "$env:LOCALAPPDATA\OpenVChat"
+          Start-Process .\OpenVChat-Setup-x64.exe /S -Wait
+          Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\OpenVChat" | Select-Object Name | Out-Host
+          python client/tests/test_client_network.py "$dir\openvchat-client.exe"
+          if ($LASTEXITCODE) { throw "The network tests failed" }
+          python client/tests/test_two_clients_miniircd.py "$dir\openvchat-client.exe"
+          if ($LASTEXITCODE) { throw "Two clients didn't get along" }
+          Start-Process "$dir\Uninstall.exe" "/S _?=$dir" -Wait
+          $left = @(Get-ChildItem $dir -Recurse -File | Where-Object Extension -notin ".exe", ".ini")
+          if ($left) { $left.FullName | Out-Host; throw "The uninstaller left these" }
+
+  linux:
+    name: Linux (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:22.04", "ubuntu:24.04", "debian:12"]
+    steps:
+      - name: It starts with nothing else installed
+        working-directory: /tmp
+        run: |
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates curl unzip > /dev/null
+          curl --fail --location --remote-name "$FROM/openvchat-client-linux-x64.zip"
+          unzip -q openvchat-client-linux-x64.zip -d unpacked
+          unpacked/*/openvchat-client --version
+          echo "CLIENT=$(echo /tmp/unpacked/*/openvchat-client)" >> "$GITHUB_ENV"
+      - name: What Studio and the tests need
+        run: |
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git openssl python3 python3-tk \
+            python3-pip xvfb xauth fonts-dejavu-core > /dev/null
+          python3 -m pip install --quiet miniircd || python3 -m pip install --quiet --break-system-packages miniircd
+      - uses: actions/checkout@v7
+      - name: Use what is in the zip
+        run: xvfb-run -a -s "-screen 0 1280x900x24" python3 client/tests/test_package.py /tmp/openvchat-client-linux-x64.zip -v
+      - name: On the network
+        run: |
+          python3 client/tests/test_client_network.py "$CLIENT"
+          python3 client/tests/test_two_clients_miniircd.py "$CLIENT"
+
+  mac:
+    name: Mac (macos-15)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: |
+          curl --fail --location --remote-name "$FROM/openvchat-client-macos-arm64.zip"
+          python client/tests/test_package.py openvchat-client-macos-arm64.zip -v
+          unzip -q openvchat-client-macos-arm64.zip -d unpacked
+          python client/tests/test_client_network.py unpacked/*/openvchat-client
+
+  browser-and-blender:
+    name: Chrome and Blender
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"            # Blender 4's
+      - name: In Chrome
+        run: |
+          pip install --quiet playwright
+          curl --fail --location --remote-name "$FROM/openvchat-client-web-wasm.zip"
+          unzip -q openvchat-client-web-wasm.zip -d web
+          python client/tests/test_web_client.py "$(dirname "$(find web -name index.wasm)")" -v
+      - name: In Blender
+        run: |
+          pip install --quiet "bpy==4.2.*" --extra-index-url https://download.blender.org/pypi/
+          TAG="${{ inputs.tag }}"
+          curl --fail --location --remote-name "$FROM/vchat_worlds-${TAG#v}.zip"
+          VCHAT_ADDON="$PWD/vchat_worlds-${TAG#v}.zip" python -m unittest discover -s blender/tests

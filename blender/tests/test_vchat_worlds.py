@@ -4,13 +4,15 @@
 
 The round-trip tests import every world.wdb under OPENVCHAT_ORIGINALS, export it
 again and compare the two worlds; without that variable they are skipped. The
-other tests build worlds from scratch and need nothing else.
+other tests build worlds from scratch and need nothing else. VCHAT_ADDON can name
+a finished zip of the add-on, to be tested instead of this folder's.
 """
 import math
 import os
 import sys
 import tempfile
 import unittest
+import zipfile
 
 try:
     import bpy
@@ -35,7 +37,12 @@ def setUpModule():
         return
     import build_blender_addon
     _tmp = tempfile.TemporaryDirectory()
-    build_blender_addon.assemble(os.path.join(_tmp.name, "vchat_worlds"))
+    package = os.path.join(_tmp.name, "vchat_worlds")
+    if os.environ.get("VCHAT_ADDON"):
+        with zipfile.ZipFile(os.environ["VCHAT_ADDON"]) as z:
+            z.extractall(package)
+    else:
+        build_blender_addon.assemble(package)
     sys.path.insert(0, _tmp.name)
     import vchat_worlds
     addon = vchat_worlds
