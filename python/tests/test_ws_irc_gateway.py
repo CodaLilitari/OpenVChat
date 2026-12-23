@@ -61,6 +61,7 @@ class WsIrcGatewayTests(unittest.TestCase):
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
+            self.addCleanup(ircd.wait, timeout=5)
             self.addCleanup(ircd.terminate)
             deadline = time.time() + 15
             while time.time() < deadline:

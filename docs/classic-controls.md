@@ -61,7 +61,7 @@ Room members need the matching file to see that artwork. Selecting an avatar doe
 
 ## Use your own avatar
 
-1. Export a **public PNG** from OpenVChat Studio. Give it a distinctive filename such as **Lagoon.png**. The name before the extension can have 1–60 English letters, numbers, hyphens, underscores and internal spaces. Default.png and Windows device names are reserved.
+1. Export a **public PNG** from OpenVChat Studio. Give it a distinctive filename such as **Lagoon.png**. The name before the extension can have letters of any language, numbers, hyphens, underscores and internal spaces, up to 60 English letters or 30 Cyrillic ones. Default.png and Windows device names are reserved.
 2. Drop the PNG onto the client's window. In Classic you can also choose **Avatar → Custom Avatar → Install from File** with **Alt+A**, **U**, **I**. Paste the full local path and press **Enter** or click **Preview**. A path copied with quotation marks works too.
 3. Use **Previous** and **Next** to inspect the poses. Choose **Install and Use** to copy the displayed artwork and change your portrait. Escape cancels without installing. The avatar will be available under **Select Avatar** on your next visit.
 

@@ -168,6 +168,7 @@ int main(int argc, char** argv) {
         const auto dir=custom::library(cfg.config_path);
         CHECK(!custom::public_name("Default.png") && !custom::public_name("NUL.PNG"));
         CHECK(!custom::public_name("../Jetty.png") && !custom::public_name("Other\\Jetty.png"));
+        CHECK(custom::public_name("Чайка 🖤.png") && !custom::public_name("\xCF\xF0.png"));
         auto rejected=[&](const fs::path& p) {
             try { (void)custom::read(p); }
             catch (const vchat::FormatError&) { return true; }

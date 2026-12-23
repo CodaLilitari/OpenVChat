@@ -25,7 +25,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..", "..", "python")))
 
-from vchatfmt import build, chatproto, hotlinks  # noqa: E402
+from vchatfmt import build, chatproto, hotlinks, image, studio  # noqa: E402
 
 CLIENT = None           # set from the command line
 WORLDS = None           # a V-Chat folder made for these tests
@@ -317,6 +317,22 @@ class AgentPortTests(unittest.TestCase):
             self.assertEqual(self.client.state()["camera_mode"], mode)
         status, png = self.client.ask("GET", "/frame.png")
         self.assertEqual((status, png[:8]), (200, b"\x89PNG\r\n\x1a\n"))
+
+    def test_what_studio_makes(self):
+        """A room and an avatar from OpenVChat Studio, with a name of 2026."""
+        with tempfile.TemporaryDirectory() as root:
+            for folder in ("Worlds", "Shared/Avatars"):
+                os.makedirs(os.path.join(root, folder))
+            studio.export_world(os.path.join(root, "Worlds"),
+                                studio.make_plan("Лунный зал 🌙", "Midnight", True, studio.START))
+            strip, _ = studio.make_avatar(studio.CHARACTER_COLORS, "lantern")
+            studio.save_png(os.path.join(root, "Shared/Avatars/Люмен.png"), strip)
+            client = Client(self, "--vchat-root", root, "--avatar", "Люмен.png", world="Лунный зал 🌙")
+            state = client.state()
+            self.assertEqual((state["world"], state["me"]["avatar"]), ("Лунный зал 🌙", "Люмен.png"))
+            view = image.read_png(client.ask("GET", "/frame.png")[1])
+            self.assertGreater(len({view.pixel(x, y) for x in range(0, 128, 4) for y in range(0, 96, 4)}), 12)
+            client.stop()                                   # before its folder goes
 
     def test_a_token_keeps_others_out(self):
         locked = Client(self, env={"OPENVCHAT_AGENT_TOKEN": "Secret"})

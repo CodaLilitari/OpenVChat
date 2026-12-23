@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import queue
 import subprocess
 import sys
 import threading
@@ -24,10 +25,11 @@ import webbrowser
 from pathlib import Path
 
 # Allow running directly from tools/ or from a packaged portable/installed folder
-_HERE = Path(__file__).resolve()
-for _cand in (_HERE.parents[1] / "python", _HERE.parent / "python", _HERE.parent):
-    if (_cand / "vchatfmt").is_dir() and str(_cand) not in sys.path:
-        sys.path.insert(0, str(_cand))
+_HERE = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve()
+if not getattr(sys, "frozen", False):
+    for _cand in (_HERE.parents[1] / "python", _HERE.parent / "python", _HERE.parent):
+        if (_cand / "vchatfmt").is_dir() and str(_cand) not in sys.path:
+            sys.path.insert(0, str(_cand))
 
 from vchatfmt import letters, originals  # noqa: E402
 
@@ -119,8 +121,9 @@ def run_cli(args: argparse.Namespace) -> int:
 
     # Default CLI action (--scan or --show): inspect current configured root
     root = args.root or originals.get_configured_root(config_path=cfg_path, auto_detect=True)
-    bdir = originals.get_configured_binaries_dir(config_path=cfg_path, auto_detect=True)
-    if not root:
+    # An explicit scan must not pick up binaries from a different saved install.
+    bdir = None if args.root else originals.get_configured_binaries_dir(config_path=cfg_path, auto_detect=True)
+    if not root or not os.path.isdir(os.path.expanduser(root)):
         if args.json:
             print(json.dumps({"configured": False, "config_path": str(cfg_path or originals.default_config_path())}))
         else:
@@ -165,7 +168,7 @@ def run_cli(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_gui(config_path: Path | None = None) -> int:
+def run_gui(config_path: Path | None = None, *, smoke_test: bool = False) -> int:
     try:
         import tkinter as tk
         from tkinter import filedialog, messagebox, ttk
@@ -179,6 +182,8 @@ def run_gui(config_path: Path | None = None) -> int:
         return 1
 
     root = tk.Tk()
+    if smoke_test:
+        root.withdraw()
     root.title("OpenVChat — V-Chat 2.0 Assets & Binaries Setup")
     root.geometry("760x660")
     root.minsize(660, 560)
@@ -290,29 +295,32 @@ def run_gui(config_path: Path | None = None) -> int:
     )
 
     cols = ("module", "status", "detail")
-    tree = ttk.Treeview(inv_frame, columns=cols, show="headings", height=8)
+    table = ttk.Frame(inv_frame)
+    table.pack(fill=tk.BOTH, expand=True)
+    tree = ttk.Treeview(table, columns=cols, show="headings", height=8)
     tree.heading("module", text="Binary")
     tree.heading("status", text="Status")
     tree.heading("detail", text="Verified Build / Path")
     tree.column("module", width=130, stretch=False)
     tree.column("status", width=100, stretch=False)
     tree.column("detail", width=460, stretch=True)
-    tree.pack(fill=tk.BOTH, expand=True)
+    scrollbar = ttk.Scrollbar(table, orient=tk.VERTICAL, command=tree.yview)
+    scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+    tree.configure(yscrollcommand=scrollbar.set)
+    tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
     # Progress log
-    log_text = tk.Text(inv_frame, height=5, state=tk.DISABLED, wrap=tk.WORD)
-    log_text.pack(fill=tk.X, pady=(6, 0))
+    log_text = tk.Text(inv_frame, height=3, state=tk.DISABLED, wrap=tk.WORD)
+    log_text.pack(side=tk.BOTTOM, before=table, fill=tk.X, pady=(6, 0))
 
     def append_log(msg: str) -> None:
-        def _do() -> None:
-            log_text.configure(state=tk.NORMAL)
-            log_text.insert(tk.END, msg + "\n")
-            log_text.see(tk.END)
-            log_text.configure(state=tk.DISABLED)
-            status_var.set(msg)
-        root.after(0, _do)
+        log_text.configure(state=tk.NORMAL)
+        log_text.insert(tk.END, msg + "\n")
+        log_text.see(tk.END)
+        log_text.configure(state=tk.DISABLED)
+        status_var.set(msg)
 
-    def refresh_scan() -> None:
+    def refresh_scan(report=None) -> None:
         folder = vchat_root_var.get().strip()
         bdir = binaries_dir_var.get().strip() or None
         for row in tree.get_children():
@@ -322,11 +330,9 @@ def run_gui(config_path: Path | None = None) -> int:
             for mod in originals.CORE_BINARIES:
                 tree.insert("", tk.END, values=(mod, "missing", ""))
             return
-        rep = originals.scan_originals(folder, binaries_dir=bdir)
-        sample_worlds = ", ".join(rep.worlds[:6]) + ("..." if len(rep.worlds) > 6 else "")
+        rep = report or originals.scan_originals(folder, binaries_dir=bdir)
         summary_var.set(
             f"Worlds: {len(rep.worlds)}"
-            + (f" ({sample_worlds})" if sample_worlds else "")
             + f"  |  Avatars: {rep.avatar_count}  |  GIFs: {rep.texture_count}  |  WAVs: {rep.sound_count}"
             + f"  |  Binaries verified: {rep.verified_binary_count}/{len(rep.binaries)}"
         )
@@ -339,71 +345,89 @@ def run_gui(config_path: Path | None = None) -> int:
                 detail = "Not found"
             tree.insert("", tk.END, values=(b.name, b.status.upper(), detail))
 
-    busy = {"flag": False}
+    busy = False
+    scanned_root = vchat_root_var.get()
+
+    def set_busy(value: bool) -> None:
+        nonlocal busy
+        busy = value
+        for panel in (*imp_frame.winfo_children(), bottom):
+            for control in panel.winfo_children():
+                if isinstance(control, (ttk.Button, ttk.Checkbutton, ttk.Entry)):
+                    control.state(["disabled" if value else "!disabled"])
+
+    def finish_import(result) -> None:
+        nonlocal scanned_root
+        set_busy(False)
+        if isinstance(result, originals.InnoExtractUnavailableError):
+            append_log(str(result))
+            if os.name != "nt":
+                messagebox.showwarning("innoextract Needed", str(result))
+                return
+            if messagebox.askyesno(
+                "Inno Setup Installer Detected",
+                f"{os.path.basename(result.installer_path)} needs innoextract for extraction.\n\n"
+                "Launch this installer normally? After setup, click Auto-Detect Installed V-Chat.",
+                default="no",
+            ):
+                try:
+                    os.startfile(result.installer_path)
+                    append_log("Launched installer. Click Auto-Detect Installed V-Chat when finished.")
+                except OSError as exc:
+                    messagebox.showerror("Launch Failed", str(exc))
+        elif isinstance(result, Exception):
+            append_log(f"ERROR: {result}")
+            messagebox.showerror("Import Failed", str(result))
+        else:
+            scanned_root = result.vchat_root
+            vchat_root_var.set(scanned_root)
+            binaries_dir_var.set(result.binaries_dir)
+            for note in result.notes:
+                append_log(note)
+            refresh_scan(result.report)
+            append_log(f"Saved shared config to {config_path or originals.default_config_path()}")
 
     def run_import_async(source: str, copy_folder: bool) -> None:
-        if busy["flag"]:
+        if busy:
             return
-        busy["flag"] = True
+        set_busy(True)
         append_log(f"Importing from: {source}")
+        dest = dest_dir_var.get().strip() or None
+        set_env = set_env_var.get() and os.name == "nt"
+        messages = queue.SimpleQueue()
 
         def _worker() -> None:
             try:
                 res = originals.import_from_source(
                     source,
-                    dest_dir=dest_dir_var.get().strip() or None,
+                    dest_dir=dest,
                     copy_folder=copy_folder,
                     save_config=True,
                     config_path=config_path,
-                    progress_cb=append_log,
+                    progress_cb=messages.put,
                 )
-                if set_env_var.get() and os.name == "nt":
+                if set_env:
                     originals.set_windows_user_env(res.vchat_root)
-                    append_log(f"Updated user OPENVCHAT_ORIGINALS={res.vchat_root}")
+                    messages.put(f"Updated user OPENVCHAT_ORIGINALS={res.vchat_root}")
+                messages.put(res)
+            except Exception as err:
+                # Python clears 'err' after this block. Queue the object, not a closure.
+                messages.put(err)
 
-                def _done() -> None:
-                    vchat_root_var.set(res.vchat_root)
-                    binaries_dir_var.set(res.binaries_dir)
-                    for n in res.notes:
-                        append_log(f"  {n}")
-                    append_log(
-                        f"Done! Saved shared config to {config_path or originals.default_config_path()}."
-                    )
-                    refresh_scan()
-                    busy["flag"] = False
+        def _poll() -> None:
+            while True:
+                try:
+                    item = messages.get_nowait()
+                except queue.Empty:
+                    root.after(50, _poll)
+                    return
+                if not isinstance(item, str):
+                    finish_import(item)
+                    return
+                append_log(item)
 
-                root.after(0, _done)
-            except originals.InnoExtractUnavailableError as err:
-                def _prompt_inno() -> None:
-                    busy["flag"] = False
-                    append_log(str(err))
-                    if os.name == "nt":
-                        run_it = messagebox.askyesno(
-                            "Inno Setup Installer Detected",
-                            f"{os.path.basename(err.installer_path)} is a Windows Inno Setup installer "
-                            "and 'innoextract' is not installed on this PC.\n\n"
-                            "Would you like to launch the installer now? Once it finishes, click "
-                            "'Auto-Detect Installed V-Chat' to link OpenVChat to it automatically.",
-                        )
-                        if run_it:
-                            try:
-                                os.startfile(err.installer_path)  # type: ignore[attr-defined]
-                                append_log("Launched installer; click 'Auto-Detect Installed V-Chat' when finished.")
-                            except OSError as exc:
-                                messagebox.showerror("Launch Failed", str(exc))
-                    else:
-                        messagebox.showwarning("innoextract Needed", str(err))
-
-                root.after(0, _prompt_inno)
-            except Exception as err:  # noqa: BLE001
-                def _fail() -> None:
-                    busy["flag"] = False
-                    append_log(f"ERROR: {err}")
-                    messagebox.showerror("Import Failed", str(err))
-
-                root.after(0, _fail)
-
-        threading.Thread(target=_worker, daemon=True).start()
+        threading.Thread(target=_worker).start()
+        root.after(50, _poll)
 
     def _pick_dest() -> None:
         chosen = filedialog.askdirectory(title="Choose folder to extract V-Chat files into", initialdir=dest_dir_var.get() or None)
@@ -443,28 +467,39 @@ def run_gui(config_path: Path | None = None) -> int:
         append_log(f"Detected V-Chat folder: {found[0]}")
         run_import_async(found[0], copy_folder=copy_folder_var.get())
 
-    def _save_now() -> None:
+    def _save_now() -> bool:
+        nonlocal scanned_root
         folder = vchat_root_var.get().strip()
         if not folder or not os.path.isdir(folder):
             messagebox.showwarning("Missing Folder", "Please select or import a valid V-Chat folder first.")
-            return
-        saved = originals.save_configured_paths(
-            folder,
-            binaries_dir=binaries_dir_var.get().strip() or None,
-            config_path=config_path,
-        )
-        if set_env_var.get() and os.name == "nt":
-            originals.set_windows_user_env(folder)
-        append_log(f"Saved configuration to {saved}")
-        refresh_scan()
+            return False
+        if scanned_root != folder:
+            binaries = Path(folder) / "Binaries"
+            binaries_dir_var.set(str(binaries) if binaries.is_dir() else folder)
+            scanned_root = folder
+        try:
+            saved = originals.save_configured_paths(
+                folder, binaries_dir=binaries_dir_var.get().strip() or folder, config_path=config_path)
+            if set_env_var.get() and os.name == "nt":
+                originals.set_windows_user_env(folder)
+            append_log(f"Saved configuration to {saved}")
+            refresh_scan()
+            return True
+        except OSError as err:
+            messagebox.showerror("Setup Failed", str(err))
+            return False
 
     def _launch_client() -> None:
         exe = _find_nearby_client()
         if not exe:
             messagebox.showinfo("Client Not Found", "Could not find openvchat-client next to this tool.")
             return
-        _save_now()
-        subprocess.Popen([str(exe)])
+        if _save_now():
+            try:
+                subprocess.Popen([str(exe), "--config", str(config_path or originals.default_config_path()),
+                                  "--vchat-root", vchat_root_var.get().strip()])
+            except OSError as err:
+                messagebox.showerror("Launch Failed", str(err))
 
     ttk.Button(act_row, text="Auto-Detect Installed V-Chat", command=_auto_detect).pack(side=tk.LEFT, padx=(0, 8))
     ttk.Button(act_row, text="Use Existing Folder...", command=_pick_existing_folder).pack(side=tk.LEFT, padx=(0, 8))
@@ -472,16 +507,24 @@ def run_gui(config_path: Path | None = None) -> int:
 
     # Bottom action bar
     bottom = ttk.Frame(main)
-    bottom.pack(fill=tk.X)
-    ttk.Label(bottom, textvariable=status_var, foreground="#444444").pack(side=tk.LEFT, fill=tk.X, expand=True)
+    # Reserve the action bar before the expanding table, including on a 720p display.
+    bottom.pack(side=tk.BOTTOM, before=inv_frame, fill=tk.X)
+    # A long folder name must never push Save and Close out of the window.
+    ttk.Label(bottom, width=1, textvariable=status_var, foreground="#444444").pack(side=tk.LEFT, fill=tk.X, expand=True)
     if _find_nearby_client():
         ttk.Button(bottom, text="Launch OpenVChat Client", command=_launch_client).pack(side=tk.RIGHT, padx=(8, 0))
     ttk.Button(bottom, text="Save & Apply", command=_save_now).pack(side=tk.RIGHT, padx=(8, 0))
     ttk.Button(bottom, text="Close", command=root.destroy).pack(side=tk.RIGHT)
+    root.protocol("WM_DELETE_WINDOW", lambda: append_log("Please wait for the import to finish.")
+                  if busy else root.destroy())
 
     refresh_scan()
     append_log(f"Shared config file: {config_path or originals.default_config_path()}")
-    root.mainloop()
+    if smoke_test:
+        root.update_idletasks()
+        root.destroy()
+    else:
+        root.mainloop()
     return 0
 
 
@@ -501,6 +544,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--set-env", action="store_true", help="On Windows, also set user OPENVCHAT_ORIGINALS environment variable.")
     ap.add_argument("--config", help="Override path to openvchat.ini.")
     ap.add_argument("--json", action="store_true", help="Output CLI results as JSON.")
+    ap.add_argument("--smoke-test", action="store_true", help="Build and close the setup window without saving changes.")
     return ap
 
 
@@ -511,7 +555,7 @@ def main(argv: list[str] | None = None) -> int:
     cli_mode = any([args.detect, args.scan, args.import_path, args.json])
     if cli_mode and not args.gui:
         return run_cli(args)
-    return run_gui(config_path=Path(args.config) if args.config else None)
+    return run_gui(config_path=Path(args.config) if args.config else None, smoke_test=args.smoke_test)
 
 
 if __name__ == "__main__":

@@ -1,8 +1,10 @@
-// Public avatar sheets installed alongside a local OpenVChat profile.
+// OpenVChat SDL3 Client — public avatar sheets installed alongside a local OpenVChat profile.
 // Apache-2.0 with OpenVChat AI Attribution Addendum (see LICENSE and NOTICE).
 #pragma once
 
+#include "text.hpp"
 #include "vchat/avatar.hpp"
+#include "vchat/letters.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
@@ -14,16 +16,20 @@ namespace fs = std::filesystem;
 
 // Only this leaf is advertised to the room. Never derive a local path from
 // unchecked peer input. Keep device names and path separators out on all OSes.
+// Letters may be of any language.
 inline bool public_name(const std::string& leaf) {
-    if (leaf.size() < 5 || leaf.size() > 64) return false;
-    const auto lower = vchat::ascii_lower(leaf);
+    if (leaf.size() < 5 || leaf.size() > 64 || text::valid_utf8(leaf) != leaf) return false;
+    const auto lower = vchat::letters::lower(leaf);
     if (lower.substr(lower.size() - 4) != ".png") return false;
     const auto name = lower.substr(0, lower.size() - 4);
     if (name.front() == ' ' || name.back() == ' ' || name == "con" || name == "prn" ||
         name == "aux" || name == "nul" || name == "default") return false;
     if (name.size() == 4 && (name.substr(0, 3) == "com" || name.substr(0, 3) == "lpt") &&
         name[3] >= '0' && name[3] <= '9') return false;
-    return name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789 -_") == std::string::npos;
+    return std::all_of(name.begin(), name.end(), [](char c) {
+        return static_cast<unsigned char>(c) >= 0x80 || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+               c == ' ' || c == '-' || c == '_';
+    });
 }
 
 inline fs::path library(const std::string& profile) {
@@ -49,9 +55,9 @@ inline std::vector<std::string> names(const fs::path& dir) {
 
 inline fs::path find(const fs::path& dir, const std::string& leaf) {
     if (public_name(leaf)) {
-        const auto key = vchat::ascii_lower(leaf);
+        const auto key = vchat::letters::lower(leaf);
         for (const auto& entry : names(dir))
-            if (vchat::ascii_lower(entry) == key) return dir / entry;
+            if (vchat::letters::lower(entry) == key) return dir / entry;
     }
     return {};
 }
@@ -102,7 +108,8 @@ inline Sheet read(const fs::path& path) {
     Sheet sheet;
     sheet.name = path.filename().u8string();
     if (!public_name(sheet.name))
-        throw vchat::FormatError("Use a public .png with a unique name of 1-60 letters, numbers, spaces, - or _. Default is reserved.");
+        throw vchat::FormatError("Use a public .png whose name has only letters of any language, numbers, spaces, - or _, "
+                                 "and is not too long. Default is reserved.");
     std::error_code ec;
     if (!fs::is_regular_file(fs::symlink_status(path, ec)))
         throw vchat::FormatError("File not found. Choose a local PNG file.");
